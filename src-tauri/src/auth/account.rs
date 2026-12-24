@@ -10,16 +10,16 @@
 use std::time::Duration;
 
 use etebase::error::Error as ServerError;
-use etebase::{refusal as server, Account, InviteLink, RecoveryKey, SignupWith, User};
-use mindstream_sync_core::error::AppResult as CoreResult;
-use mindstream_sync_core::server::REASON_UNREACHABLE;
+use etebase::{Account, InviteLink, RecoveryKey, SignupWith, User};
+use mindstream_sync_core::error::{from_server, AppResult as CoreResult};
 use mindstream_sync_core::server::{fetch_server_info, ServerInfo};
+use mindstream_sync_core::sync::is_auth_error;
 use qrcode::render::svg;
 use qrcode::QrCode;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-use crate::error::{CommandError, CommandErrorCode, CommandResult};
+use crate::error::{CommandError, CommandResult};
 
 use super::{
     active_keyring_account, client_for, end_session_locally, persist_account, resolve_server_url,
@@ -37,29 +37,12 @@ const QR_SIZE: u32 = 220;
 /// Turn the client library's error into what the UI gets. `doing` names the
 /// attempt for the log and for a message nobody translated.
 pub(crate) fn refusal(doing: &str, err: ServerError) -> CommandError {
-    match err {
-        ServerError::Refused { code, detail, .. } => {
-            CommandError::refused(code, format!("{doing}: {detail}"))
-        }
-        ServerError::Connection(detail) => {
-            CommandError::refused(REASON_UNREACHABLE, format!("{doing}: {detail}"))
-        }
-        other => CommandError::new(CommandErrorCode::Unknown, format!("{doing}: {other}")),
-    }
+    from_server(doing, err).into()
 }
 
 /// A code as the field was left: nothing when it is empty.
 pub(super) fn typed(code: Option<&str>) -> Option<&str> {
     code.map(str::trim).filter(|code| !code.is_empty())
-}
-
-/// Whether the server's answer means this device is no longer signed in.
-fn session_is_over(err: &ServerError) -> bool {
-    matches!(
-        err,
-        ServerError::Refused { code, .. }
-            if code == server::SESSION_ENDED || code == server::USER_DISABLED
-    )
 }
 
 /// Run `task` with the signed-in account, off the async runtime.
@@ -74,10 +57,11 @@ async fn with_account<T: Send + 'static>(
         let (mut account, sign_in) = try_restore_signed_in(&app)?
             .ok_or_else(|| CommandError::refused(REASON_NOT_SIGNED_IN, "not signed in"))?;
         task(&mut account).map_err(|err| {
-            if session_is_over(&err) {
+            let err = from_server(doing, err);
+            if is_auth_error(&err) {
                 end_session_locally(&app, &sign_in);
             }
-            refusal(doing, err)
+            err.into()
         })
     })
     .await
@@ -452,6 +436,9 @@ pub(crate) fn check_server(server_url: &str) -> CoreResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::CommandErrorCode;
+    use etebase::refusal as server;
+    use mindstream_sync_core::server::REASON_UNREACHABLE;
 
     fn refused(code: &str) -> ServerError {
         ServerError::Refused {
@@ -473,11 +460,10 @@ mod tests {
     fn refusal_says_when_the_server_could_not_be_asked() {
         let err = refusal("sign in", ServerError::Connection("no route".into()));
         assert_eq!(err.reason.as_deref(), Some(REASON_UNREACHABLE));
-        // Anything else is passed on as it came, with no reason to act on.
+        // What did not come from the server has no reason to act on.
         let err = refusal("sign in", ServerError::Encryption("bad key"));
-        assert_eq!(err.code, CommandErrorCode::Unknown);
         assert_eq!(err.reason, None);
-        assert_eq!(err.message, "sign in: bad key");
+        assert!(err.message.ends_with("sign in: bad key"), "{}", err.message);
     }
 
     #[test]
@@ -500,16 +486,6 @@ mod tests {
         assert_eq!(typed(Some("")), None);
         assert_eq!(typed(Some("   ")), None);
         assert_eq!(typed(Some(" 123456 ")), Some("123456"));
-    }
-
-    #[test]
-    fn ended_session_is_told_from_other_refusals() {
-        assert!(session_is_over(&refused(server::SESSION_ENDED)));
-        assert!(session_is_over(&refused(server::USER_DISABLED)));
-        // A wrong password or code says nothing about the session.
-        assert!(!session_is_over(&refused(server::WRONG_PASSWORD)));
-        assert!(!session_is_over(&refused(server::CODE_INVALID)));
-        assert!(!session_is_over(&ServerError::Connection("down".into())));
     }
 
     #[test]

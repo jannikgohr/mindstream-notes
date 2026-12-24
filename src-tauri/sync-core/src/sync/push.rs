@@ -74,7 +74,7 @@ async fn fetch_existing(
                         continue;
                     }
                     None => {
-                        return Err(AppError::InvalidArg(format!("fetch items to push: {e}")));
+                        return Err(crate::error::from_server("fetch items to push", e));
                     }
                 },
             };

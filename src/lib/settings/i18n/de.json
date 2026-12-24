@@ -57,7 +57,7 @@
     "nativeDialog.recovery.setAside": "Eine gespeicherte Fenstersitzung konnte nicht fortgesetzt werden und wurde beiseitegelegt. Deine Tresore sind unverändert.\n\n{path}",
     "nativeDialog.recovery.failed": "Die Wiederherstellung beim Start konnte nicht abgeschlossen werden. Deine Tresore sind unverändert und lassen sich normal öffnen.\n\n{error}",
     "nativeDialog.update.title": "Update fehlgeschlagen",
-    "nativeDialog.update.message": "Das Update konnte nicht abgeschlossen werden. Deine Wiederherstellungsdaten bleiben erhalten.\n\n{error}",
+    "nativeDialog.update.message": "Das Update konnte nicht abgeschlossen werden. Deine Wiederherstellungsdaten bleiben erhalten.",
     "nativeDialog.stickyNotes.message": "Auf Notizzetteln steht noch Text. Beim Beenden wird er gelöscht.",
     "nativeDialog.stickyNotes.quit": "Beenden und löschen",
     "nativeDialog.stickyNotes.cancel": "Abbrechen",

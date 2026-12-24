@@ -95,58 +95,33 @@ const KIND_FAVOURITES: &str = "favourites";
 // eight bytes of an epoch, and a salt for a note in a shared folder.
 const LIVE_COLLAB_KEY_INFO: &[u8] = b"mindstream-live-collab-key/v2";
 
-/// True for the `400 bad_stoken` etebase returns when our cached
-/// sync cursor refers to a state the server no longer recognises —
-/// typically because the user switched accounts/servers, or because
-/// the collection was rebuilt server-side. Sample error message:
-///
-///   list folders: HTTP error 400! Code: 'bad_stoken'. Detail: 'Invalid stoken.'
-///
-/// The etebase SDK packs all of this into a single string we then
-/// wrap in `AppError::InvalidArg`. Matching on `'bad_stoken'` (with
-/// the quotes) is precise enough to avoid colliding with unrelated
-/// errors that happen to mention the substring.
+/// Whether the server does not know the cursor a listing named: the user
+/// switched accounts or servers, or the collection was made again there. The
+/// client library gives the server's code for it only inside its message.
 fn is_bad_stoken_error(err: &AppError) -> bool {
     matches!(
         err,
-        AppError::InvalidArg(message) if message.contains("'bad_stoken'")
+        AppError::Refused { reason: crate::server::REASON_SERVER_FAILED, message }
+            if message.contains("'bad_stoken'")
     )
 }
 
-/// Last-resort message for a session that can no longer authenticate at
-/// all. A merely-forgotten token does *not* reach here:
-/// [`run_with_reauth`] silently mints a new one from the stored main key
-/// first. This is what's left when that re-authentication is itself
-/// refused — the password changed, or the user was deleted — where no
-/// amount of retrying helps and only a real sign-in will do.
-///
-/// Says the automatic attempt already happened, so it can't be read as
-/// "you should have reconnected sooner". Signing in is only ever
-/// advised once the silent path has actually been tried and failed.
-///
-/// Safe to prescribe sign-out: [`crate::session::reset_sync_cursors`] keeps
-/// what this device knows of the server's items (`sync_items`), so signing
-/// back in to the same account carries on where it was. Only another
-/// account signing in drops it, see [`changes::sign_in`].
+/// Signing in to the same account carries on where it was: the device keeps
+/// what it knows of the server's items (`sync_items`), see
+/// [`crate::session::reset_sync_cursors`]. Only another account signing in
+/// drops it, see [`changes::sign_in`].
 const SESSION_ENDED_MESSAGE: &str =
     "the server ended this device's session; sign in again to keep syncing";
 
-/// True for the `401` etebase returns when the stored session token is
-/// no longer recognised by the server — the account was logged out
-/// elsewhere, the password changed, or the server's DB was rebuilt.
-/// The SDK maps that response to `Error::Unauthorized(detail)` whose
-/// `Display` is the bare DRF detail, so the wrapped message reads:
-///
-///   list mindstream.folders: Invalid token.
-///
-/// Unlike [`is_bad_stoken_error`] this is not self-healing: every
-/// subsequent request fails the same way until the user re-authenticates.
+/// Whether the server no longer takes this device's session: it was signed
+/// out elsewhere, the password changed, the account was disabled, or the
+/// server was set up again. Every later request fails the same way until the
+/// user signs in.
 pub fn is_auth_error(err: &AppError) -> bool {
+    use etebase::refusal::{SESSION_ENDED, USER_DISABLED};
     matches!(
         err,
-        AppError::InvalidArg(message)
-            if message.contains("Invalid token")
-                || message.contains("User inactive or deleted")
+        AppError::ServerRefused { reason, .. } if reason == SESSION_ENDED || reason == USER_DISABLED
     )
 }
 
