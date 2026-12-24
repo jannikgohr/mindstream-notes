@@ -28,7 +28,7 @@ pub enum VaultRequest {
     },
     CreateNote {
         input: notes::CreateNote,
-        /// The note the body was made from, see `notes::create_from`.
+        /// The note this one is made from, see `notes::create_from`.
         #[serde(default)]
         source_note_id: Option<String>,
     },

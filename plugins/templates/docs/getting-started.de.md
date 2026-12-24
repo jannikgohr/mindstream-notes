@@ -20,9 +20,14 @@ Einstellung und zeigt **Ordner nicht verfügbar**. Das Tag bleibt gewählt, auch
 solange keine Notiz es trägt.
 
 Eine Vorlage kann jede Art von Notiz sein, etwa eine Markdown-Notiz, ein
-Kanban-Board oder ein Typst-Dokument. Die neue Notiz ist von derselben Art.
+Typst-Dokument oder ein Kanban-Board mit seinen Karten. Die neue Notiz ist von
+derselben Art.
 Solange das Plugin einer Art deaktiviert ist, werden ihre Notizen nicht als
 Vorlagen angeboten.
+
+Ein Kanban-Board, eine Zeichnung, eine handschriftliche Notiz oder ein PDF wird
+unverändert kopiert, Platzhalter auf den Karten oder Seiten bleiben also stehen.
+Im Titel werden sie ausgefüllt.
 
 ## Eine Notiz aus einer Vorlage machen
 
@@ -33,8 +38,9 @@ Vorlagen angeboten.
 - Klicke mit der rechten Maustaste auf einen Ordner und wähle
   **Neu aus Vorlage**, um die Notiz in diesem Ordner anzulegen.
 - Die Befehlspalette bietet für jede Vorlage **Neue Notiz aus …** und
-  **… in Notiz einfügen**. Letzteres fügt den Inhalt der Vorlage am Cursor der
-  geöffneten Markdown-Notiz ein.
+  **… in Notiz einfügen**. Letzteres fügt den Text der Vorlage am Cursor der
+  geöffneten Markdown-Notiz ein. Zeichnungen, handschriftliche Notizen und PDFs
+  haben keinen Text zum Einfügen.
 - Auf dem Handy listet das Erstellen-Menü jede Vorlage mit Namen.
 
 Die neue Notiz erhält die Tags der Vorlage, außer dem Vorlagen-Tag, damit sie

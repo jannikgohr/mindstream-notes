@@ -107,16 +107,20 @@ pub fn write_pulled<'a, R>(
     written
 }
 
+/// The error for a note [`content_writable`] says no to.
+pub(crate) fn unknown_version() -> AppError {
+    AppError::Refused {
+        reason: REASON,
+        message: "This note was made by a newer version of Mindstream. Update the app to edit it."
+            .into(),
+    }
+}
+
 /// The refusal the trigger raised, as the error the app reports.
 pub(crate) fn refusal(err: &rusqlite::Error) -> Option<AppError> {
     match err {
         rusqlite::Error::SqliteFailure(_, Some(message)) if message == REASON => {
-            Some(AppError::Refused {
-                reason: REASON,
-                message: "This note was made by a newer version of Mindstream. Update the app \
-                          to edit it."
-                    .into(),
-            })
+            Some(unknown_version())
         }
         _ => None,
     }

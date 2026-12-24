@@ -17,12 +17,16 @@
  *
  * The folder setting clears when its folder is deleted; the tag setting stays
  * (settings/pickers.svelte.ts). Creating a note from a user template
- * copies the source note's tags (minus the template tag) and its body and
- * title with `{{…}}` placeholders
+ * copies the source note's tags (minus the template tag) and its title and
+ * body with `{{…}}` placeholders
  * (`{{date}}`, `{{uuid}}`, `{{date+7d:YYYY-MM-DD}}`, …) interpolated by the
  * **Templates plugin's component** (`renderTemplate`) — the plugin owns the macro
  * engine; the app only performs the note write. The web build runs the same
  * component in the page (`plugins/browser-runtime.ts`).
+ *
+ * The content of a board, a drawing, a handwritten note or a PDF is its editor
+ * document, not its body. The backend copies that as it is, without filling in
+ * placeholders (`notes::create_from`).
  */
 
 import { loadNote } from '$lib/api/notes';

@@ -352,8 +352,18 @@ export const mockApi = {
     if (!n) throw new Error(`note ${id} not found`);
     return { ...n };
   },
-  async createNote(input: CreateNoteInput): Promise<Note> {
+  async createNote(
+    input: CreateNoteInput,
+    sourceNoteId?: string
+  ): Promise<Note> {
     const t = nowIso();
+    const source = sourceNoteId ? notes.get(sourceNoteId) : undefined;
+    // As `notes::create_from`: these kinds keep their content in the document.
+    const document =
+      source?.note_kind === input.note_kind &&
+      ['kanban', 'freeform', 'ink', 'pdf'].includes(source?.note_kind ?? '')
+        ? source
+        : undefined;
     const siblings = [...notes.values()].filter(
       (n) => n.parent_collection_id === (input.parent_collection_id ?? null)
     );
@@ -361,7 +371,7 @@ export const mockApi = {
       id: randId('note'),
       parent_collection_id: input.parent_collection_id ?? null,
       title: input.title ?? 'Untitled',
-      body: input.body ?? '',
+      body: document?.body ?? input.body ?? '',
       position: maxPosition(siblings) + 1,
       created: t,
       modified: t,
@@ -370,7 +380,7 @@ export const mockApi = {
       favourite: false,
       pushed: false,
       note_kind: input.note_kind ?? 'markdown',
-      yrs_state: []
+      yrs_state: [...(document?.yrs_state ?? [])]
     };
     notes.set(n.id, n);
     if (input.plugin_data)

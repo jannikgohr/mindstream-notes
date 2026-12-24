@@ -148,6 +148,7 @@ describe('renderTemplateEntryBody', () => {
     const body = await renderTemplateEntryBody({
       kind: 'user',
       noteId: 'note-42',
+      noteKind: 'markdown',
       label: 'My template'
     });
     expect(renderUserTemplateBody).toHaveBeenCalledWith('note-42');
@@ -186,7 +187,7 @@ describe('templateMenuEntries', () => {
   it('lists plugin templates first, then user templates', () => {
     register();
     userTemplateEntries.mockReturnValue([
-      { noteId: 'note-7', label: 'My note template' }
+      { noteId: 'note-7', noteKind: 'kanban', label: 'My note template' }
     ]);
     const entries = templateMenuEntries();
     expect(entries).toHaveLength(2);
@@ -194,6 +195,7 @@ describe('templateMenuEntries', () => {
     expect(entries[1]).toEqual({
       kind: 'user',
       noteId: 'note-7',
+      noteKind: 'kanban',
       label: 'My note template'
     });
   });
@@ -217,7 +219,7 @@ describe('runTemplateEntry', () => {
 
   it('delegates a user entry to the user-templates module', async () => {
     await runTemplateEntry(
-      { kind: 'user', noteId: 'note-9', label: 'x' },
+      { kind: 'user', noteId: 'note-9', noteKind: 'markdown', label: 'x' },
       'folder-3'
     );
     expect(createNoteFromUserTemplate).toHaveBeenCalledWith(
@@ -229,7 +231,10 @@ describe('runTemplateEntry', () => {
   it('shows an error from a failing entry instead of throwing', async () => {
     createNoteFromUserTemplate.mockRejectedValue(new Error('boom'));
     await expect(
-      runTemplateEntry({ kind: 'user', noteId: 'x', label: 'x' }, null)
+      runTemplateEntry(
+        { kind: 'user', noteId: 'x', noteKind: 'markdown', label: 'x' },
+        null
+      )
     ).resolves.toBeUndefined();
     expect(pushToast).toHaveBeenCalledWith('boom', { variant: 'error' });
   });

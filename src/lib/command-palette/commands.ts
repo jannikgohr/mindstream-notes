@@ -90,6 +90,14 @@ function applicationCommands(): PaletteCommand[] {
   return out;
 }
 
+/** A drawing, handwritten note or PDF has no text for its body to insert. */
+function hasText(entry: TemplateMenuEntry): boolean {
+  return (
+    entry.kind === 'plugin' ||
+    !['freeform', 'ink', 'pdf'].includes(entry.noteKind)
+  );
+}
+
 /** Template create/insert actions as palette entries. */
 function templateCommands(): PaletteCommand[] {
   // Capture the active editor now (when the palette is built), not when an
@@ -111,7 +119,7 @@ function templateCommands(): PaletteCommand[] {
         void runTemplateEntry(entry, null);
       }
     });
-    if (canInsert) {
+    if (canInsert && hasText(entry)) {
       out.push({
         id: `template.insert.${key}`,
         label: withName('commandPalette.template.insert', entry.label),

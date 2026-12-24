@@ -35,6 +35,13 @@ impl NoteKind {
         }
     }
 
+    /// Whether the note's content is the document in `yrs_state`, with `body`
+    /// only the text or the attachment it names. The body is the content of
+    /// the other kinds, and their editor document can be made from it.
+    fn is_document(&self) -> bool {
+        !matches!(self, Self::Markdown | Self::Plugin(_))
+    }
+
     pub fn is_markdown(&self) -> bool {
         self == &Self::Markdown
     }
@@ -784,15 +791,46 @@ pub fn create(conn: &Connection, input: CreateNote) -> AppResult<Note> {
     create_as(conn, format!("note_{}", uuid::Uuid::new_v4()), input, None)
 }
 
-/// [`create`] for a note whose body was made from the note `source`, such as a
-/// template. In another space than `source` it takes copies of the attachments
-/// it shows.
-pub fn create_from(conn: &Connection, input: CreateNote, source: &str) -> AppResult<Note> {
+/// [`create`] for a note made from the note `source`, such as a template. A
+/// kind whose content is its editor document gets a copy of the document and
+/// its text, whatever body `input` has; the others start from that body. In
+/// another space than `source` it takes copies of the attachments it shows.
+pub fn create_from(conn: &Connection, mut input: CreateNote, source: &str) -> AppResult<Note> {
     let tx = conn.unchecked_transaction()?;
-    let note = create(&tx, input)?;
-    if let Some(from) = crate::assets::note_space(&tx, source)? {
-        crate::sharing::bring_shown_assets(&tx, &note.summary.id, &from)?;
+    let found: Option<(NoteKind, String, Option<Vec<u8>>, String)> = tx
+        .query_row(
+            "SELECT note_kind, body, yrs_state, space_id FROM notes WHERE id = ?1",
+            params![source],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    let Some((kind, body, state, from)) = found else {
+        let note = create(&tx, input)?;
+        tx.commit()?;
+        return Ok(note);
+    };
+    let mut document = None;
+    if kind.is_document() && input.note_kind.as_ref() == Some(&kind) {
+        if !crate::note_schema::content_writable(&tx, source)? {
+            return Err(crate::note_schema::unknown_version());
+        }
+        document = state
+            .filter(|state| !state.is_empty())
+            .map(|state| {
+                yrs_doc::copy(&state).ok_or_else(|| {
+                    AppError::InvalidArg(format!("the document of note {source} cannot be read"))
+                })
+            })
+            .transpose()?;
+        input.body = Some(body);
     }
+    let id = format!("note_{}", uuid::Uuid::new_v4());
+    let note = create_as(&tx, id.clone(), input, document)?;
+    if note.summary.space_id != from {
+        crate::sharing::bring_shown_assets(&tx, &id, &from)?;
+        crate::sharing::mark_drawings_shared(&tx, std::slice::from_ref(&id))?;
+    }
+    let note = load(&tx, &id)?;
     tx.commit()?;
     Ok(note)
 }
@@ -1569,5 +1607,292 @@ mod seed_tests {
             yrs_doc::to_markdown(&yrs_doc::merge_remote(&here, &there)),
             "here\nbase\nthere"
         );
+    }
+}
+
+#[cfg(test)]
+mod create_from_tests {
+    use super::*;
+    use std::collections::HashMap;
+    use yrs::types::ToJson;
+    use yrs::{Any, Array, Doc, Map, MapPrelim, ReadTxn, StateVector, Text, Transact};
+
+    fn vault() -> Connection {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&mut conn).unwrap();
+        crate::spaces::share_for_tests(&conn, "F", Some("read_write"), None, false).unwrap();
+        conn.execute(
+            "INSERT INTO collections (id, name, created, modified, space_id, anchor)
+             VALUES ('F', 'F', 1, 1, 'F', 1)",
+            [],
+        )
+        .unwrap();
+        conn
+    }
+
+    fn input(kind: &str, folder: Option<&str>, body: &str) -> CreateNote {
+        CreateNote {
+            title: Some("Copy".into()),
+            body: Some(body.into()),
+            parent_collection_id: folder.map(Into::into),
+            note_kind: Some(kind.into()),
+            tags: Vec::new(),
+            plugin_data: None,
+        }
+    }
+
+    fn object(fields: &[(&str, Any)]) -> Any {
+        let fields = fields.iter().map(|(k, v)| (k.to_string(), v.clone()));
+        Any::from(fields.collect::<HashMap<_, _>>())
+    }
+
+    fn encode(doc: &Doc) -> Vec<u8> {
+        doc.transact()
+            .encode_state_as_update_v1(&StateVector::default())
+    }
+
+    /// A document as the editor of `kind` writes it, showing `asset`.
+    fn document(kind: &str, asset: &str) -> Vec<u8> {
+        let doc = Doc::new();
+        let map = |root: &str, key: &str, value: Any| {
+            let root = doc.get_or_insert_map(root);
+            root.insert(&mut doc.transact_mut(), key, value);
+        };
+        let push = |root: &str, fields: &[(&str, Any)]| {
+            let root = doc.get_or_insert_array(root);
+            let fields = fields.iter().map(|(k, v)| (k.to_string(), v.clone()));
+            root.push_back(
+                &mut doc.transact_mut(),
+                MapPrelim::from_iter(fields.collect::<HashMap<_, _>>()),
+            );
+        };
+        match kind {
+            "kanban" => {
+                push(
+                    "kanban:columns",
+                    &[("id", "todo".into()), ("order", 0.0.into())],
+                );
+                push(
+                    "kanban:cards",
+                    &[("id", "gone".into()), ("column", "todo".into())],
+                );
+                for id in ["one", "two"] {
+                    push(
+                        "kanban:cards",
+                        &[
+                            ("id", id.into()),
+                            ("column", "todo".into()),
+                            ("tags", Any::from(vec![Any::from("blue")])),
+                        ],
+                    );
+                }
+                let cards = doc.get_or_insert_array("kanban:cards");
+                cards.remove(&mut doc.transact_mut(), 0);
+            }
+            "freeform" => {
+                map("excalidraw:scene", "elementOrder", vec!["el"].into());
+                map(
+                    "excalidraw:elements",
+                    "el",
+                    object(&[("id", "el".into()), ("fileId", "file".into())]),
+                );
+                map(
+                    "excalidraw:files",
+                    "file",
+                    object(&[("assetId", asset.into())]),
+                );
+            }
+            "ink" => {
+                map("ink:meta", "schema", 2.0.into());
+                let background = object(&[("assetId", asset.into()), ("pageIndex", 0.0.into())]);
+                let page = object(&[
+                    ("id", "p1".into()),
+                    ("width", 1190.0.into()),
+                    ("height", 1684.0.into()),
+                    ("background", background),
+                ]);
+                map("ink:pages", "p1", page);
+                for id in ["a", "b"] {
+                    push(
+                        "strokes",
+                        &[
+                            ("id", id.into()),
+                            ("pageId", "p1".into()),
+                            ("payload", Any::from(vec![2u8, 0, 255])),
+                        ],
+                    );
+                }
+            }
+            "pdf" => {
+                map(
+                    "pdf_annotations",
+                    "note",
+                    object(&[("text", "Read this".into())]),
+                );
+                map("pdf_form_values", "name", "Ada".into());
+                // An older app wrote the body into the state of any kind.
+                let text = doc.get_or_insert_text("body");
+                text.insert(&mut doc.transact_mut(), 0, "old");
+            }
+            other => panic!("{other} keeps its content in the body"),
+        }
+        encode(&doc)
+    }
+
+    /// What a document shows, by its roots.
+    fn content(state: &[u8]) -> HashMap<String, Any> {
+        let doc = Doc::new();
+        let update = <yrs::Update as yrs::updates::decoder::Decode>::decode_v1(state).unwrap();
+        doc.transact_mut().apply_update(update).unwrap();
+        for root in ["kanban:columns", "kanban:cards", "strokes"] {
+            doc.get_or_insert_array(root);
+        }
+        for root in [
+            "excalidraw:scene",
+            "excalidraw:elements",
+            "excalidraw:files",
+            "ink:meta",
+            "ink:pages",
+            "pdf_annotations",
+            "pdf_form_values",
+        ] {
+            doc.get_or_insert_map(root);
+        }
+        doc.get_or_insert_text("body");
+        let Any::Map(roots) = doc.to_json(&doc.transact()) else {
+            unreachable!()
+        };
+        let shown = |(root, _): &(&String, &Any)| *root != "excalidraw:shared";
+        let roots = roots.iter().filter(shown);
+        roots.map(|(k, v)| (k.clone(), v.clone())).collect()
+    }
+
+    const DOCUMENT_KINDS: [&str; 4] = ["kanban", "freeform", "ink", "pdf"];
+
+    /// A template of `kind` in `folder`, and the attachment it shows.
+    fn template(conn: &mut Connection, kind: &str, folder: Option<&str>) -> (String, String) {
+        let id = create(conn, input(kind, folder, "")).unwrap().summary.id;
+        let asset = crate::assets::store_deduped(conn, &id, "image/png", kind.as_bytes())
+            .unwrap()
+            .id;
+        let body = match kind {
+            "pdf" => serde_json::json!({ "pdfAssetId": asset }).to_string(),
+            "kanban" => format!("- one {{{{date}}}} ![](asset:mindstream/{asset})"),
+            _ => String::new(),
+        };
+        update(
+            conn,
+            UpdateNote {
+                id: id.clone(),
+                title: None,
+                body: Some(body),
+                parent_collection_id: None,
+                position: None,
+                tags: None,
+                yrs_state: Some(document(kind, &asset)),
+                base_revision: None,
+            },
+        )
+        .unwrap();
+        (id, asset)
+    }
+
+    /// The new note is a document of its own: it holds what the template
+    /// shows and shares no change with it, so nothing takes one for a later
+    /// version of the other. The attachment stays when the template goes.
+    #[test]
+    fn a_note_made_from_one_that_is_a_document_gets_a_copy_of_it() {
+        for kind in DOCUMENT_KINDS {
+            for folder in [None, Some("F")] {
+                let mut conn = vault();
+                let (source, asset) = template(&mut conn, kind, None);
+                let original = load(&conn, &source).unwrap();
+
+                let copy = create_from(&conn, input(kind, folder, "rendered"), &source).unwrap();
+                assert_eq!(copy.summary.title, "Copy");
+                assert_eq!(copy.body, original.body, "{kind}: the text of its document");
+                assert_eq!(
+                    content(&copy.yrs_state),
+                    content(&original.yrs_state),
+                    "{kind}"
+                );
+                assert!(!yrs_doc::share_history(
+                    &copy.yrs_state,
+                    &original.yrs_state
+                ));
+                assert_eq!(
+                    load(&conn, &source).unwrap().yrs_state,
+                    original.yrs_state,
+                    "{kind}: the template is as it was"
+                );
+
+                purge(&conn, &source).unwrap();
+                let shown = crate::assets::load_for_note(&conn, &copy.summary.id, &asset);
+                assert!(shown.is_ok(), "{kind} in {folder:?}");
+            }
+        }
+    }
+
+    /// Whoever could edit the drawing in the shared folder chose its web
+    /// embeds, and the copy has them too.
+    #[test]
+    fn a_drawing_made_from_one_in_a_shared_folder_remembers_the_folder() {
+        let mut conn = vault();
+        let (shared, _) = template(&mut conn, "freeform", Some("F"));
+        let copy = create_from(&conn, input("freeform", None, ""), &shared).unwrap();
+        assert!(yrs_doc::drawing_was_shared(&copy.yrs_state));
+
+        let second = create_from(&conn, input("freeform", None, ""), &copy.summary.id).unwrap();
+        assert!(yrs_doc::drawing_was_shared(&second.yrs_state));
+
+        let (own, _) = template(&mut conn, "freeform", None);
+        let copy = create_from(&conn, input("freeform", None, ""), &own).unwrap();
+        assert!(!yrs_doc::drawing_was_shared(&copy.yrs_state));
+    }
+
+    /// A note this app cannot copy makes no note, rather than an empty one.
+    #[test]
+    fn a_document_this_app_cannot_read_is_refused() {
+        let mut conn = vault();
+        let (newer, _) = template(&mut conn, "kanban", None);
+        let (broken, _) = template(&mut conn, "kanban", None);
+        conn.execute(
+            "UPDATE notes SET yrs_state = x'ff' WHERE id = ?1",
+            params![broken],
+        )
+        .unwrap();
+        crate::note_schema::write_pulled(&conn, [newer.as_str()], || {
+            conn.execute(
+                "UPDATE notes SET payload_schema = 99 WHERE id = ?1",
+                params![newer],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let count = |conn: &Connection| -> i64 {
+            conn.query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0))
+                .unwrap()
+        };
+        let before = count(&conn);
+        assert!(matches!(
+            create_from(&conn, input("kanban", None, ""), &newer),
+            Err(AppError::Refused {
+                reason: crate::note_schema::REASON,
+                ..
+            })
+        ));
+        assert!(create_from(&conn, input("kanban", None, ""), &broken).is_err());
+        assert_eq!(count(&conn), before);
+    }
+
+    /// The caller fills in the text of these, and the note starts from it.
+    #[test]
+    fn a_note_whose_body_is_its_text_is_made_from_the_body_it_is_given() {
+        let conn = vault();
+        for kind in ["markdown", "plugin.acme.board.doc"] {
+            let source = create(&conn, input(kind, None, "{{date}}")).unwrap();
+            let copy = create_from(&conn, input(kind, None, "today"), &source.summary.id).unwrap();
+            assert_eq!(copy.body, "today");
+        }
     }
 }

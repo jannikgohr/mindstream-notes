@@ -1,7 +1,9 @@
 # Platzhalter
 
 Schreibe einen Platzhalter in doppelten geschweiften Klammern in Titel oder
-Inhalt einer Vorlage. Beim Anlegen einer Notiz wird er ausgefüllt.
+Inhalt einer Vorlage. Beim Anlegen einer Notiz wird er ausgefüllt. In einem
+Kanban-Board, einer Zeichnung, einer handschriftlichen Notiz oder einem PDF
+kann nur der Titel Platzhalter haben.
 
 | Platzhalter    | Ergibt                               | Beispiel           |
 | -------------- | ------------------------------------ | ------------------ |

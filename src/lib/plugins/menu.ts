@@ -115,7 +115,13 @@ export function pluginTemplateDefaultTitle(
  */
 export type TemplateMenuEntry =
   | ({ kind: 'plugin' } & PluginTemplateEntry)
-  | { kind: 'user'; noteId: string; label: string; description?: string };
+  | {
+      kind: 'user';
+      noteId: string;
+      noteKind: string;
+      label: string;
+      description?: string;
+    };
 
 /**
  * Every template offered in the create menus: any plugin-contributed templates
@@ -129,6 +135,7 @@ export function templateMenuEntries(): TemplateMenuEntry[] {
   const user: TemplateMenuEntry[] = userTemplateEntries().map((entry) => ({
     kind: 'user',
     noteId: entry.noteId,
+    noteKind: entry.noteKind,
     label: entry.label
   }));
   return [...plugin, ...user];

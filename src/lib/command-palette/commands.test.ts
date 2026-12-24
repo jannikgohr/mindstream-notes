@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
     pluginId?: string;
     templateId?: string;
     noteId?: string;
+    noteKind?: string;
   }[],
   active: null as { kind: string; noteId?: string } | null,
   emitCommand: vi.fn(),
@@ -132,7 +133,7 @@ describe('application commands', () => {
 describe('template commands', () => {
   beforeEach(() => {
     h.templates = [
-      { kind: 'user', noteId: 'n1', label: 'Daily' },
+      { kind: 'user', noteId: 'n1', noteKind: 'markdown', label: 'Daily' },
       {
         kind: 'plugin',
         pluginId: 'com.x',
@@ -153,6 +154,30 @@ describe('template commands', () => {
     ids = paletteCommands().map((c) => c.id);
     expect(ids).toContain('template.insert.user:n1');
     expect(ids).toContain('template.insert.com.x:meeting');
+  });
+
+  it('offers insert only for templates with a text', () => {
+    h.active = { kind: 'markdown', noteId: 'n1' };
+    h.templates = [
+      'markdown',
+      'kanban',
+      'plugin.com.x.doc',
+      'freeform',
+      'ink',
+      'pdf'
+    ].map((noteKind) => ({
+      kind: 'user',
+      noteId: noteKind,
+      noteKind,
+      label: noteKind
+    }));
+    const ids = paletteCommands().map((c) => c.id);
+    expect(ids.filter((id) => id.startsWith('template.insert.'))).toEqual([
+      'template.insert.user:markdown',
+      'template.insert.user:kanban',
+      'template.insert.user:plugin.com.x.doc'
+    ]);
+    expect(ids).toContain('template.new.user:pdf');
   });
 
   it('does not offer insert when the active editor is not markdown', () => {

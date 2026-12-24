@@ -278,8 +278,10 @@ export function listNoteLinks(around?: NoteLinksAround): Promise<NoteLinks[]> {
   );
 }
 
-/** `sourceNoteId` is the note the body was made from, such as a template: in
- *  another space, the new note gets copies of the attachments it shows. */
+/** `sourceNoteId` is the note the body was made from, such as a template. A
+ *  board, drawing, handwritten note or PDF gets a copy of its document instead
+ *  of the body. In another space, the new note gets copies of the attachments
+ *  it shows. */
 export function createNote(
   input: CreateNoteInput,
   sourceNoteId?: string
@@ -288,7 +290,7 @@ export function createNote(
   return invokeOrFallback<Note>(
     TauriCommandName.CreateNote,
     { input, ...(sourceNoteId ? { sourceNoteId } : {}) },
-    () => mockApi.createNote(input),
+    () => mockApi.createNote(input, sourceNoteId),
     parseNote
   );
 }

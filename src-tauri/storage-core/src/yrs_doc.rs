@@ -18,9 +18,10 @@
 //! both ops survive the merge instead of one steamrolling the other.
 
 use similar::{ChangeTag, TextDiff};
+use yrs::types::AsPrelim;
 use yrs::updates::decoder::Decode;
 use yrs::{
-    Any, Array, Doc, GetString, Map, Out, ReadTxn, StateVector, Text, Transact, Update, Xml,
+    Any, Array, Doc, GetString, In, Map, Out, ReadTxn, StateVector, Text, Transact, Update, Xml,
     XmlFragment, XmlOut,
 };
 
@@ -576,6 +577,44 @@ pub fn apply_local_edit(state: &[u8], _prev_md: &str, new_md: &str) -> Vec<u8> {
             init_with_markdown(new_md)
         }
     }
+}
+
+/// A new document with what `state` shows now, as changes of its own: the two
+/// share no history. `None` for bytes this app cannot read, and for a root it
+/// cannot tell the type of. Not for a document with an editor fragment.
+pub fn copy(state: &[u8]) -> Option<Vec<u8>> {
+    let source = Doc::new();
+    let update = Update::decode_v1(state).ok()?;
+    source.transact_mut().apply_update(update).ok()?;
+    let source = source.transact();
+    let copy = Doc::new();
+    for (name, root) in source.root_refs() {
+        // A root nobody opened yet has no type, and this reads it off the content.
+        match root.as_prelim(&source) {
+            In::Map(entries) => {
+                let map = copy.get_or_insert_map(name);
+                let mut txn = copy.transact_mut();
+                for (key, value) in entries.iter() {
+                    map.insert(&mut txn, key.clone(), value.clone());
+                }
+            }
+            In::Array(items) => {
+                let array = copy.get_or_insert_array(name);
+                let mut txn = copy.transact_mut();
+                // Back to front: finding the end again for each item is slow.
+                for item in items.iter().rev() {
+                    array.insert(&mut txn, 0, item.clone());
+                }
+            }
+            In::Text(_) => {
+                let text = source.get_text(name)?.get_string(&source);
+                copy.get_or_insert_text(name)
+                    .insert(&mut copy.transact_mut(), 0, &text);
+            }
+            _ => return None,
+        }
+    }
+    Some(encode_state(&copy))
 }
 
 /// Merge a remote v1 update into a local state. Y.js / yrs guarantees
