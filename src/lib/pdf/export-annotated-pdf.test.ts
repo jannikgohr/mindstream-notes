@@ -177,6 +177,60 @@ describe('exportAnnotatedPdf', () => {
     expect(annots[0].get(PDFName.of('Subtype'))).toEqual(PDFName.of('Square'));
   });
 
+  it('brings along how highlights, comments and ink look', async () => {
+    const color = '#ff0000';
+    const rects = [
+      { x: 50, y: 720, width: 200, height: 14 },
+      { x: 50, y: 700, width: 80, height: 14 }
+    ];
+    const points = [
+      { x: 60, y: 60 },
+      { x: 80, y: 90 },
+      { x: 100, y: 60 }
+    ];
+    const out = await exportAnnotatedPdf(await makeBlankPdfBytes(), [
+      annotation({ type: 'highlight', color, opacity: 0.4, rects }),
+      annotation({ type: 'comment', color, opacity: 0.2, rects: [rects[0]] }),
+      annotation({
+        type: 'ink',
+        color,
+        opacity: 0.8,
+        strokes: [{ id: 's', color, width: 3, points }]
+      })
+    ]);
+    const doc = await PDFDocument.load(out);
+    const looks = (await readPageAnnots(out)).map((annot) => {
+      const appearance = annot.get(PDFName.of('AP')) as PDFDict;
+      const stream = doc.context.lookup(
+        appearance.get(PDFName.of('N'))
+      ) as unknown as { getContents(): Uint8Array; dict: PDFDict };
+      const state = stream.dict
+        .lookup(PDFName.of('Resources'), PDFDict)
+        .lookup(PDFName.of('ExtGState'), PDFDict)
+        .lookup(PDFName.of('GS0'), PDFDict);
+      return {
+        size: arrayNumbers(stream.dict.get(PDFName.of('BBox'))),
+        state: state.toString().replace(/\s+/g, ' '),
+        paint: inflateSync(stream.getContents()).toString('utf8').split('\n')
+      };
+    });
+    const [highlight, comment, ink] = looks;
+    expect(highlight.size).toEqual([0, 0, 200, 34]);
+    expect(highlight.state).toContain('/ca 0.4');
+    expect(highlight.state).toContain('/BM /Multiply');
+    expect(highlight.paint).toEqual(
+      expect.arrayContaining(['1 0 0 rg', '0 20 200 14 re', '0 0 80 14 re'])
+    );
+    // The frame stays fully opaque and inside the box.
+    expect(comment.state).toContain('/ca 0.2');
+    expect(comment.state).toContain('/CA 1');
+    expect(comment.paint).toEqual(
+      expect.arrayContaining(['1.5 w', '0.75 0.75 198.5 12.5 re', 'B'])
+    );
+    expect(ink.state).toContain('/CA 0.8');
+    expect(ink.paint).toEqual(expect.arrayContaining(['3 w', 'S']));
+  });
+
   it('falls back to black and a zero rect for malformed comment geometry', async () => {
     const source = await makeBlankPdfBytes();
     const out = await exportAnnotatedPdf(source, [
@@ -185,6 +239,7 @@ describe('exportAnnotatedPdf', () => {
     const [dict] = await readPageAnnots(out);
     expect(arrayNumbers(dict.get(PDFName.of('C')))).toEqual([0, 0, 0]);
     expect(arrayNumbers(dict.get(PDFName.of('Rect')))).toEqual([0, 0, 0, 0]);
+    expect(dict.get(PDFName.of('AP'))).toBeUndefined();
   });
 
   it('writes an /Ink annotation with an InkList for pen strokes', async () => {

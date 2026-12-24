@@ -9,10 +9,9 @@
  *   ink        -> the same strokes as a page-content Form XObject
  *   signature  -> the same image / outline paths, also painted directly
  *
- * Form fields are flattened too. Printers that render PDFs themselves
- * often skip annotations without an appearance stream (our highlights and
- * comment boxes have none) and never print popup text, so this export
- * leaves nothing for them to drop.
+ * Form fields are flattened too. Printers that render PDFs themselves may
+ * skip annotations and never print popup text, so this export leaves nothing
+ * for them to drop.
  *
  * Comment text uses the built-in Helvetica, which only covers WinAnsi.
  * Characters outside it are reduced to their base letter where possible
@@ -28,18 +27,17 @@ import type {
   PDFWidgetAnnotation
 } from 'pdf-lib';
 import {
+  COMMENT_BORDER_WIDTH,
+  buildPolylineInkAppearanceRef,
   buildSharedInkAppearanceRef,
   buildSignatureAppearanceRef,
   hexToRgb,
   inkBounds,
-  opacityFormRef,
-  pdfNumber,
   unionRects,
-  type PdfContext,
   type PdfDocument,
   type PdfLibModule
 } from './export-annotated-pdf';
-import type { PdfAnnotation, PdfInkStroke, PdfRect } from './types';
+import type { PdfAnnotation, PdfRect } from './types';
 import { isCommentLikeAnnotation } from './viewer-helpers';
 
 export interface PrintReadyLabels {
@@ -67,7 +65,6 @@ const ANNOT_FLAG_PRINT = 4;
 
 /** Matches `.pdf-app-annotation-resolved` in the viewer. */
 const RESOLVED_OPACITY = 0.36;
-const COMMENT_BORDER_WIDTH = 1.5;
 const BADGE_RADIUS = 6;
 /** Space between a badge and the left edge of its comment. */
 const BADGE_GAP = 2;
@@ -370,36 +367,6 @@ function paintAppearance(
     lib.drawObject(name),
     lib.popGraphicsState()
   );
-}
-
-/**
- * Legacy PDF-layer ink, drawn the way the viewer draws it: one polyline
- * per stroke at its nominal width with round caps and joins.
- */
-function buildPolylineInkAppearanceRef(
-  strokes: PdfInkStroke[],
-  fallbackColor: string,
-  opacity: number,
-  bbox: PdfRect,
-  context: PdfContext
-): PDFRef | null {
-  const commands = ['1 J', '1 j'];
-  for (const stroke of strokes) {
-    if (stroke.points.length < 2) continue;
-    const [r, g, b] = hexToRgb(stroke.color || fallbackColor);
-    commands.push(
-      `${pdfNumber(r)} ${pdfNumber(g)} ${pdfNumber(b)} RG`,
-      `${pdfNumber(stroke.width)} w`
-    );
-    stroke.points.forEach((point, index) => {
-      commands.push(
-        `${pdfNumber(point.x - bbox.x)} ${pdfNumber(point.y - bbox.y)} ${index === 0 ? 'm' : 'l'}`
-      );
-    });
-    commands.push('S');
-  }
-  if (commands.length === 2) return null;
-  return opacityFormRef(context, commands, bbox, opacity);
 }
 
 async function paintAnnotation(
