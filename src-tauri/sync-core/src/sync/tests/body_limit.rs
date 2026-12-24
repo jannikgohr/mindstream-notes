@@ -6,8 +6,15 @@ use super::quarantine::{signup, sync};
 use super::*;
 
 /// Every request the tests below let through weighs at most this. A note of
-/// 20 kB weighs about 33 kB as it goes up, so three fit and six do not.
+/// [`NOTE`] weighs about 20 kB as it goes up, so three fit and six do not.
 const LIMIT: usize = 110_000;
+
+/// Under 16 KiB, as [`SIGNATURE`] is, so that the weight hardly varies.
+/// Etebase cuts longer content where its bytes say, and pads a piece of
+/// exactly a whole number of KiB to twice its size.
+const NOTE: usize = 13_000;
+/// About 25 kB as it goes up: two weigh less than three notes, three more.
+const SIGNATURE: usize = 15_500;
 
 /// `len` bytes that do not repeat, so nothing on the way can shrink them.
 fn text(len: usize) -> String {
@@ -68,13 +75,13 @@ fn a_push_too_large_as_a_whole_goes_up_in_parts() {
         let (account, username) = signup("body-limit");
         let here = open_memory_for_tests();
         for n in 0..6 {
-            note(&here, &format!("note-{n}"), 20_000);
+            note(&here, &format!("note-{n}"), NOTE);
         }
         here.with_conn(|c| {
             for n in 0..4 {
                 c.execute(
                     "INSERT INTO signatures (id, data, created, modified) VALUES (?1, ?2, 1, 1)",
-                    params![format!("sig-{n}"), text(25_000)],
+                    params![format!("sig-{n}"), text(SIGNATURE)],
                 )?;
             }
             Ok(())
@@ -204,7 +211,7 @@ fn a_conflict_in_one_part_holds_back_only_its_note() {
     let account = std::rc::Rc::new(account);
     let here = open_memory_for_tests();
     for n in 0..6 {
-        note(&here, &format!("note-{n}"), 20_000);
+        note(&here, &format!("note-{n}"), NOTE);
     }
     sync(&here, &account, &username).unwrap();
     let there = open_memory_for_tests();
