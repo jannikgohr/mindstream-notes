@@ -159,7 +159,9 @@ _By design._ A link to a note that is in the trash, deleted, or not available
 to you gets an icon in front of it, and its tooltip says which. Mindstream
 can't tell a note kept in a folder you don't share from a note deleted there,
 so both read "This note isn't available to you." A note in the trash opens
-read-only.
+read-only. The text of a link is part of the note it stands in, so a link in a
+shared note shows everyone in that folder the title it was made with, even when
+the linked note is private.
 
 ### Title links pick the most recently edited note
 

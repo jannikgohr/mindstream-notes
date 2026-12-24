@@ -568,6 +568,9 @@ a link as in the trash, deleted, or unknown (`noteLinkTarget`).
   reader could ever open the note, and after a move the old link never leads
   to the conflict copy. The deleted items still carry `moved_to`, so it can
   be added later without a format change.
+- **A link's text gives away a title** — _accepted_. A note link is stored as
+  `[Title](mindstream://note/<id>)`, so in a shared note its members read the
+  title of a linked note they have no access to.
 - **Unknown is two cases.** A note in a space this device does not have, and
   a note deleted in such a space, look the same. The tooltip is worded to be
   true of both.

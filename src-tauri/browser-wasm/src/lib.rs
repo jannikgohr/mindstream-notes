@@ -94,6 +94,11 @@ const MAX_BACKUP_BYTES: i64 = 1 << 30;
 /// How long the worker is away from its messages at a time while it searches.
 const SEARCH_STEP_MS: f64 = 30.0;
 
+/// A search still running after this ends with the hits it has. Requests wait
+/// behind it, and the page ends a worker that leaves one waiting for 30 s
+/// (`timeoutMs` in src/lib/browser/client.ts).
+const SEARCH_LIMIT_MS: f64 = 15_000.0;
+
 /// What this device calls itself to the server: the app, the browser and
 /// the system, as the page reads them.
 #[wasm_bindgen]
@@ -166,6 +171,7 @@ pub struct BrowserDatabase {
     /// The token of the backup in `STAGED_BACKUP`, if one is waiting.
     staged: Option<String>,
     search: Option<RunningSearch>,
+    search_until: f64,
 }
 
 #[wasm_bindgen]
@@ -285,6 +291,7 @@ impl BrowserDatabase {
     /// Starts `search_notes`, in place of a search still running.
     pub fn search_start(&mut self, query: &str, filters_json: &str) -> Result<(), JsValue> {
         self.search = None;
+        self.search_until = js_sys::Date::now() + SEARCH_LIMIT_MS;
         let filters = serde_json::from_str(filters_json)
             .map_err(|e| command_error(AppError::InvalidArg(e.to_string())))?;
         let search = RunningSearch::start(&*self.connection()?, query, &filters);
@@ -298,7 +305,11 @@ impl BrowserDatabase {
         let Some(mut search) = self.search.take() else {
             return Ok(true);
         };
-        let until = js_sys::Date::now() + SEARCH_STEP_MS;
+        let now = js_sys::Date::now();
+        if now >= self.search_until {
+            search.cut_short();
+        }
+        let until = now + SEARCH_STEP_MS;
         let over = search
             .run(
                 &*self.connection()?,
@@ -623,6 +634,7 @@ impl BrowserDatabase {
                     is_proof,
                     staged: staged_token,
                     search: None,
+                    search_until: 0.0,
                 })
             }
             Err(err) => {

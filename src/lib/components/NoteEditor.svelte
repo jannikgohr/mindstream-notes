@@ -119,6 +119,7 @@
   import { MARKDOWN_ACTIONS } from '$lib/hotkeys/markdown-actions';
   import { Selection as ProseSelection } from '@milkdown/kit/prose/state';
   import { isEditorEndClick } from '$lib/editor/end-click';
+  import { trimTrailing } from '$lib/editor/trim-trailing';
   import {
     registerEditor,
     unregisterEditor,
@@ -1471,7 +1472,7 @@
   /** The text a save stores. History captures it too, so a pull can tell
    *  whether the note changed here since its last version. */
   function savedMarkdown(markdown: string) {
-    return trimTrailingOnSave ? markdown.replace(/[ \t]+$/gm, '') : markdown;
+    return trimTrailingOnSave ? trimTrailing(markdown) : markdown;
   }
 
   function currentNoteSaveInput() {

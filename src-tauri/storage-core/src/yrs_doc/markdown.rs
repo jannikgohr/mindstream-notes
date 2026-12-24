@@ -61,12 +61,48 @@ pub fn markdown_body(state: &[u8]) -> Option<String> {
     Some(trim_trailing(&markdown))
 }
 
-/// `markdown.replace(/[ \t]+$/gm, '')`: what a save stores with
-/// `editor.trimTrailing` on.
+/// What a save stores with `editor.trimTrailing` on: spaces and tabs at the
+/// end of a line go, except inside a code block. The same rule as
+/// `trimTrailing` in `src/lib/editor/trim-trailing.ts`.
 fn trim_trailing(markdown: &str) -> String {
     let mut out = String::with_capacity(markdown.len());
+    let mut fence = None;
+    for line in markdown.split_inclusive('\n') {
+        let text = line.strip_suffix('\n').unwrap_or(line);
+        if let Some(open) = fence {
+            // The fence is longer than any run of backticks in the code.
+            if text.trim_start_matches([' ', '\t', '>']) != open {
+                out.push_str(line);
+                continue;
+            }
+            fence = None;
+        } else {
+            fence = code_fence(text);
+        }
+        trim_line_ends(line, &mut out);
+    }
+    out
+}
+
+/// The fence of the code block that starts on `line`, behind the markers of
+/// the quotes, list items and footnotes it is in.
+fn code_fence(line: &str) -> Option<&str> {
+    static OPEN: OnceLock<Regex> = OnceLock::new();
+    OPEN.get_or_init(|| {
+        Regex::new(
+            r"^(?:[ \t>]|[*+-] |[0-9]+[.)] |\[[ xX]\] |\[\^(?:\\\]|[^\]])+\]: )*(`{3,})[^`]*$",
+        )
+        .unwrap()
+    })
+    .captures(line)
+    .and_then(|found| found.get(1))
+    .map(|fence| fence.as_str())
+}
+
+/// `text.replace(/[ \t]+$/gm, '')`, added to `out`.
+fn trim_line_ends(text: &str, out: &mut String) {
     let mut pending = String::new();
-    for c in markdown.chars() {
+    for c in text.chars() {
         match c {
             ' ' | '\t' => pending.push(c),
             '\n' | '\r' | '\u{2028}' | '\u{2029}' => {
@@ -80,7 +116,6 @@ fn trim_trailing(markdown: &str) -> String {
             }
         }
     }
-    out
 }
 
 // --- ProseMirror document from Yjs ------------------------------------------

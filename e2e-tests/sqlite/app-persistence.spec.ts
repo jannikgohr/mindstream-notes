@@ -629,7 +629,7 @@ test('a newer search ends the one still running', async ({ page }) => {
   test.setTimeout(60_000);
   // The snippets cost the search a pass over each body, which keeps it going
   // long after its first hits.
-  const body = 'needle and a long line of hay around it\n'.repeat(1250);
+  const body = 'needle and a long line of hay around it\n'.repeat(5000);
   for (let i = 0; i < 30; i++)
     await rpc(page, 'create_note', { input: { title: `Haystack ${i}`, body } });
   const { first, second } = await page.evaluate(() => {

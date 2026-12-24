@@ -24,8 +24,8 @@ The editor renders the fragment with Milkdown's serializer (`getMarkdown` in
 `NoteEditor.svelte`, from `serializerCtx`). storage-core has a port of that
 serializer for the schema the app ships (`markdown_body` in
 `src-tauri/storage-core/src/yrs_doc/markdown.rs`), with the editor's default
-settings: math on, trailing spaces trimmed. It returns nothing for content it
-does not know and for an empty fragment.
+settings: math on, trailing spaces trimmed except in code blocks. It returns
+nothing for content it does not know and for an empty fragment.
 
 The two must agree byte for byte, or devices rewrite each other's bodies.
 `yrs_doc/markdown_cases.json` pins them: `src/lib/editor/markdown-body.test.ts`
@@ -122,7 +122,9 @@ another account signing in marks every row for a push
 
 A device with `editor.math` or `editor.trimTrailing` off saves another spelling
 of the same document. After a merge it holds the default spelling until its
-next own save, and sends nothing because of it.
+next own save, and sends nothing because of it. An app up to 0.5.1 also trims
+inside code blocks, so its `body` can differ there from a newer app's, and
+neither sends the difference.
 
 A lagging `body` must never decide that an attachment is unused. Anything that
 does also reads the live Yjs content (`yrs_doc::live_strings`), and a remote

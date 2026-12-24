@@ -18,6 +18,7 @@ import * as Y from 'yjs';
 import cases from '../../../src-tauri/storage-core/src/yrs_doc/markdown_cases.json';
 import { buildCrepe } from './crepe-setup';
 import { createMarkdownSearchBridge } from './plugins';
+import { trimTrailing } from './trim-trailing';
 
 let crepe: Crepe;
 
@@ -58,5 +59,5 @@ it.each(cases)('$name', ({ doc, markdown }) => {
   prosemirrorToYXmlFragment(schema.nodeFromJSON(doc), fragment);
   const stored = yXmlFragmentToProseMirrorRootNode(fragment, schema);
   // What NoteEditor saves with `editor.trimTrailing` on, the default.
-  expect(serialize(stored).replace(/[ \t]+$/gm, '')).toBe(markdown);
+  expect(trimTrailing(serialize(stored))).toBe(markdown);
 });
