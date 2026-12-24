@@ -348,6 +348,7 @@ fn apply_folder_at(
             }
             let moving: Vec<String> = notes.iter().map(|(id, _)| id.clone()).collect();
             mindstream_storage_core::sharing::rehome_assets_for_notes(c, &moving, scope, true)?;
+            mindstream_storage_core::sharing::mark_drawings_shared(c, &moving)?;
             for (table, rows) in [("notes", &notes), ("collections", &folders)] {
                 for (id, depth) in rows {
                     mindstream_storage_core::moves::carried_row(c, table, id, *depth)?;

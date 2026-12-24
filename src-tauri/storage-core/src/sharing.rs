@@ -211,8 +211,9 @@ pub fn rehome_note_subtree(
 /// Record in the drawings among `notes`, which change space, that they were
 /// in a shared folder: one of the two spaces is one. Whoever could edit a
 /// drawing chose its web embeds, and the drawing's own document takes that
-/// along to the vault and to the user's other devices.
-pub(crate) fn mark_drawings_shared(conn: &Connection, notes: &[String]) -> AppResult<()> {
+/// along to the vault and to the user's other devices. The entry alone makes
+/// no row need a push: the move does, where the caller counts it.
+pub fn mark_drawings_shared(conn: &Connection, notes: &[String]) -> AppResult<()> {
     let mut drawing =
         conn.prepare("SELECT yrs_state FROM notes WHERE id = ?1 AND note_kind = 'freeform'")?;
     for id in notes {
@@ -225,7 +226,10 @@ pub(crate) fn mark_drawings_shared(conn: &Connection, notes: &[String]) -> AppRe
             crate::yrs_doc::mark_drawing_shared(state.as_deref().unwrap_or_default())
         {
             conn.execute(
-                "UPDATE notes SET yrs_state = ?2 WHERE id = ?1",
+                &format!(
+                    "UPDATE notes SET yrs_state = ?2, {} WHERE id = ?1",
+                    crate::sync_items::UNCHANGED
+                ),
                 params![id, marked],
             )?;
         }

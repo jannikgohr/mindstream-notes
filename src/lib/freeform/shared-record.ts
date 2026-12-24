@@ -9,7 +9,7 @@
  * `mark_drawing_shared` in `src-tauri/storage-core/src/yrs_doc.rs` adds an
  * entry whenever a drawing enters or leaves a shared folder, and says why the
  * record is an array. The editor adds one with an edit made in such a folder:
- * unsent edits can end up in the vault without a move.
+ * an app before 0.5.2 may be the one that moves the drawing out.
  */
 
 import type * as Y from 'yjs';
