@@ -97,7 +97,8 @@ pub fn around(
     // The trigram index finds the bodies that mention an ID, so this reads a
     // few bodies instead of every one. An ID's last 12 characters find the
     // same bodies at a tenth of the cost. An ID it can't find that way
-    // (shorter than a trigram, or escaped in a link) reads every body.
+    // (shorter than a trigram, or escaped in a link) reads every body. A link
+    // that escapes a plain letter or digit there is missed: nothing writes one.
     let indexed = linking_to.iter().all(|id| {
         id.len() >= 3
             && id
