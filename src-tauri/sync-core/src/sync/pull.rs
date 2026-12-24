@@ -323,11 +323,12 @@ pub(super) async fn pull_space(
             // An item that did not read before does now. What came while
             // it did not and depends on it, attachments of a note or
             // folders and notes in a folder, was passed over then and has
-            // not changed since. A pull from the start brings it, and
-            // never asks for another.
+            // not changed since. The same goes for what a delete queued here
+            // covered, once that is dropped (`restored`). A pull from the
+            // start brings it.
             Ok(Pass::FromStart) => {
                 log::info!(
-                    "[sync] {}: an item reads again, pulling the space from the start",
+                    "[sync] {}: items passed over before count now, pulling the space from the start",
                     spaces::id(space.scope)
                 );
             }
@@ -358,7 +359,10 @@ async fn pull_space_once(
     space: &SpacePull<'_>,
     delta: &mut SyncDelta,
 ) -> AppResult<Pass> {
+    read_again(db, space.scope)?;
     let stoken = load_cursor(db, space.scope)?;
+    #[cfg(test)]
+    super::tests::pulling(spaces::id(space.scope))?;
     let unfiled_before = delta.unfiled.len();
     let mut applier = Applier {
         db,
@@ -379,7 +383,7 @@ async fn pull_space_once(
     }
     let new_stoken = applier.pull_in_batches(im, stoken.as_deref()).await?;
 
-    if applier.reads_again && stoken.is_some() {
+    if (applier.reads_again && stoken.is_some()) || was_read(db, space.scope)? {
         return Ok(Pass::FromStart);
     }
     let refused = std::mem::take(&mut applier.refused);

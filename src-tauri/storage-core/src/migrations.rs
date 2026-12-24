@@ -818,6 +818,34 @@ const MIGRATIONS: &[Migration] = &[
         INSERT INTO trash_retention (id) VALUES (1);
     "#,
     },
+    Migration {
+        to: 10,
+        sql: r#"
+        -- A folder taken out of the trash while another device deletes it
+        -- for good (`restored`). `trashed_rev` and `restored_rev` are `rev`
+        -- as it was when the folder went to the trash and when it came out:
+        -- above `pushed_rev`, no sync has sent that. `restored_at` is when
+        -- one sent the restore.
+        ALTER TABLE collections ADD COLUMN trashed_rev INTEGER NOT NULL DEFAULT 0;
+        -- Any unsent change to a trashed folder may be the trashing.
+        UPDATE collections SET trashed_rev = rev
+            WHERE trashed_at IS NOT NULL AND rev > pushed_rev;
+        ALTER TABLE collections ADD COLUMN restored_rev INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE collections ADD COLUMN restored_at INTEGER NOT NULL DEFAULT 0;
+        -- A queued delete for good of a row that was in the trash with a
+        -- folder, or is that folder, as the server had it. `from_folder` is
+        -- the folder the row was in, unless it was trashed itself.
+        ALTER TABLE sync_items ADD COLUMN from_trash INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE sync_items ADD COLUMN from_folder TEXT;
+        CREATE INDEX idx_sync_items_from_folder ON sync_items(from_folder)
+            WHERE from_folder IS NOT NULL;
+        CREATE INDEX idx_sync_items_from_trash ON sync_items(row_id)
+            WHERE state = 'retiring' AND from_trash = 1;
+        -- The next pull starts over: items passed over before count now. 2
+        -- while it does, so that a pull that fails is tried again.
+        ALTER TABLE spaces ADD COLUMN read_again INTEGER NOT NULL DEFAULT 0;
+    "#,
+    },
 ];
 
 /// What a database file is to this app.
@@ -1155,6 +1183,27 @@ mod lineage_tests {
             [],
         )
         .unwrap();
+    }
+
+    #[test]
+    fn a_trashing_left_unsent_by_an_older_version_is_not_known_to_the_server() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for m in MIGRATIONS.iter().filter(|m| m.to <= 6) {
+            conn.execute_batch(m.sql).unwrap();
+        }
+        conn.pragma_update(None, "application_id", APPLICATION_ID)
+            .unwrap();
+        conn.execute_batch(
+            "INSERT INTO collections (id, name, created, modified, trashed_at, rev, pushed_rev)
+             VALUES ('unsent', '', 1, 1, 5, 2, 1), ('sent', '', 1, 1, 5, 2, 2);
+             PRAGMA user_version = 6;",
+        )
+        .unwrap();
+
+        run(&mut conn).unwrap();
+        let known = |id| crate::restored::in_known_trash(&conn, "collections", id).unwrap();
+        assert!(!known("unsent"));
+        assert!(known("sent"));
     }
 
     #[test]

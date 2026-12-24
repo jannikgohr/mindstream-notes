@@ -25,6 +25,7 @@ pub mod plugin_data;
 pub mod plugin_jobs;
 #[cfg(any(test, feature = "storage-proof"))]
 pub mod proof;
+pub mod restored;
 pub mod search;
 pub mod serde_helpers;
 pub mod sharing;

@@ -44,6 +44,8 @@ pub(in crate::sync) fn claim_folder_in(
     // would be written over by a decision that no longer holds.
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
+        let parent = payload.parent_folder_id.as_deref();
+        restored_elsewhere(&tx, &payload.id, parent, payload.trashed_at.is_some())?;
         let claim = may_write(
             &tx,
             "collections",

@@ -88,6 +88,11 @@ pub fn trash_many_items(conn: &mut Connection, items: Vec<TreeItemRef>) -> AppRe
 /// Mark the row `id` of `table` as trashed. A row already in the trash keeps
 /// the time it went there, which the retention sweep counts from.
 pub fn trash_row(conn: &Connection, table: &str, id: &str, now: i64) -> AppResult<()> {
+    let was_trashed: bool = conn.query_row(
+        &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id = ?1 AND trashed_at IS NOT NULL)"),
+        params![id],
+        |r| r.get(0),
+    )?;
     let changed = conn.execute(
         &format!(
             "UPDATE {table} SET trashed_at = COALESCE(trashed_at, ?1), modified = ?1, rev = rev + 1
@@ -98,7 +103,11 @@ pub fn trash_row(conn: &Connection, table: &str, id: &str, now: i64) -> AppResul
     if changed == 0 {
         return Err(AppError::NotFound(format!("{table} {id}")));
     }
-    crate::moves::moved(conn, table, id)
+    crate::moves::moved(conn, table, id)?;
+    if table == "collections" && !was_trashed {
+        crate::restored::trashed(conn, id)?;
+    }
+    Ok(())
 }
 
 /// Take items out of the trash. Each stays in its folder, or goes to the top
@@ -204,6 +213,8 @@ pub fn restore_row(conn: &Connection, table: &str, id: &str, now: i64) -> AppRes
             ));
         }
     }
+    let restored = table == "collections" && crate::restored::in_trash(conn, table, id)?;
+    let known = restored && crate::restored::in_known_trash(conn, table, id)?;
     conn.execute(
         &format!(
             "UPDATE {table} SET trashed_at = NULL, parent_collection_id = ?1, modified = ?2,
@@ -212,7 +223,11 @@ pub fn restore_row(conn: &Connection, table: &str, id: &str, now: i64) -> AppRes
         ),
         params![target, now, id],
     )?;
-    crate::moves::moved(conn, table, id)
+    crate::moves::moved(conn, table, id)?;
+    if restored {
+        crate::restored::mark(conn, id, known)?;
+    }
+    Ok(())
 }
 
 /// The space of the folder `id`, `None` if there is no such folder.
@@ -337,6 +352,7 @@ pub fn move_folder(
     now: i64,
 ) -> AppResult<()> {
     let was_in = crate::moves::folder_of(conn, "collections", id)?;
+    crate::restored::moving(conn, id)?;
     let changed = conn.execute(
         "UPDATE collections
          SET parent_collection_id = ?1, modified = ?2, rev = rev + 1

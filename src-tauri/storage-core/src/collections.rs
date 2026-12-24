@@ -139,6 +139,7 @@ pub fn update(conn: &Connection, input: UpdateCollection) -> AppResult<Collectio
     }
     if let Some(parent) = &input.parent_collection_id {
         let was_in = crate::moves::folder_of(conn, "collections", &input.id)?;
+        crate::restored::moving(conn, &input.id)?;
         conn.execute(
             "UPDATE collections SET parent_collection_id = ?1, modified = ?2 WHERE id = ?3",
             params![parent, now, input.id],

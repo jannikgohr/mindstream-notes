@@ -15,6 +15,7 @@ use std::collections::HashSet;
 
 use etebase::PrefetchOption;
 use mindstream_storage_core::moves::MoveKey;
+use mindstream_storage_core::restored;
 
 // ---------- Push ----------
 
@@ -1818,7 +1819,10 @@ async fn drain_pass(
                              AND r.space_id != t.space_id)
                 OR EXISTS(SELECT 1 FROM collections r
                            WHERE t.kind = 'folder' AND r.id = t.row_id AND NOT {}
-                             AND r.space_id != t.space_id)))",
+                             AND r.space_id != t.space_id)))
+               -- A note that shows the attachment may be about to come back.
+               AND NOT (t.kind = 'asset' AND EXISTS(
+                   SELECT 1 FROM spaces s WHERE s.id = t.space_id AND s.read_again > 0))",
             has_live_sql("note", "r.id"),
             has_live_sql("folder", "r.id")
         ))?;
@@ -2044,7 +2048,10 @@ fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()
             )?;
             return Ok(());
         }
-        _ => (", claim = 'home'", ""),
+        PushedKind::Folder => {
+            restored::sent(conn, receipt.id, receipt.rev)?;
+            (", claim = 'home'", "")
+        }
     };
     let sql =
         format!("UPDATE {table} SET pushed_rev = MAX(pushed_rev, ?2) {home} {tags} WHERE id = ?1");
