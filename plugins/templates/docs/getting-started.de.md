@@ -38,8 +38,9 @@ Im Titel werden sie ausgefüllt.
 - Klicke mit der rechten Maustaste auf einen Ordner und wähle
   **Neu aus Vorlage**, um die Notiz in diesem Ordner anzulegen.
 - Die Befehlspalette bietet für jede Vorlage **Neue Notiz aus …** und
-  **… in Notiz einfügen**. Letzteres fügt den Inhalt der Vorlage am Cursor der
-  geöffneten Markdown-Notiz ein.
+  **… in Notiz einfügen**. Letzteres fügt den Text der Vorlage am Cursor der
+  geöffneten Markdown-Notiz ein. Zeichnungen, handschriftliche Notizen und PDFs
+  haben keinen Text zum Einfügen.
 - Auf dem Handy listet das Erstellen-Menü jede Vorlage mit Namen.
 
 Die neue Notiz erhält die Tags der Vorlage, außer dem Vorlagen-Tag, damit sie

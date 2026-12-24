@@ -33,8 +33,9 @@ filled in.
 - Right-click a folder and pick **New from template** to make the note in that
   folder.
 - The command palette has **New note from …** for each template, and
-  **Insert … into note**, which adds the template's body at the cursor of the
-  open Markdown note.
+  **Insert … into note**, which adds the template's text at the cursor of the
+  open Markdown note. Drawings, handwritten notes and PDFs have no text to
+  insert.
 - On a phone, the create menu lists each template by name.
 
 The new note gets the template's tags, except the template tag, so it doesn't
