@@ -220,6 +220,12 @@ impl RunningSearch {
         }
         Ok(true)
     }
+
+    /// Leaves out the notes not read yet. The next run hands over the hits it
+    /// still holds and is the last.
+    pub fn cut_short(&mut self) {
+        self.rowids = Vec::new().into_iter();
+    }
 }
 
 /// [`SearchFilters`] on the note row `n`. A filter that is not set is NULL.
@@ -727,7 +733,7 @@ mod tests {
     }
 
     #[test]
-    fn a_search_left_after_each_note_finds_what_one_run_does() {
+    fn a_search_left_after_each_note_finds_what_one_run_does_until_cut_short() {
         let conn = vault();
         for i in 0..FIRST_BATCH + 5 {
             note(
@@ -760,6 +766,19 @@ mod tests {
         }
         assert_eq!(runs, FIRST_BATCH + 5);
         assert_eq!(ids(&hits), whole);
+
+        let mut running = RunningSearch::start(&conn, "needle", &filters).unwrap();
+        let mut hits = Vec::new();
+        let checks = Cell::new(0);
+        let three_notes = || checks.replace(checks.get() + 1) == 3;
+        assert!(!running
+            .run(&conn, &three_notes, &mut |batch| hits.extend(batch))
+            .unwrap());
+        running.cut_short();
+        assert!(running
+            .run(&conn, &|| true, &mut |batch| hits.extend(batch))
+            .unwrap());
+        assert_eq!(ids(&hits), whole[..3]);
     }
 
     #[test]
