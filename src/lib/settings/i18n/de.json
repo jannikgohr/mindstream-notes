@@ -154,7 +154,7 @@
     "fileDrop.importInMainWindow": "PDFs zum Importieren im Hauptfenster ablegen.",
     "fileDrop.failed": "Die abgelegte PDF-Datei konnte nicht importiert werden: {error}",
     "fileDrop.imageFailed": "Das abgelegte Bild konnte nicht hinzugefügt werden.",
-    "freeform.embed.blocked": "Diese Zeichenfläche liegt oder lag in einem geteilten Ordner. Dort laden Einbettungen nur von Websites, die du erlaubst.",
+    "freeform.embed.blocked": "Einbettungen laden nur von einigen bekannten Websites und von Websites, die du erlaubst.",
     "freeform.embed.unsupported": "Diese Website lässt sich nicht in der App anzeigen.",
     "freeform.embed.notHttps": "Nur https-Seiten lassen sich einbetten.",
     "freeform.embed.allow": "{host} erlauben",
@@ -1270,7 +1270,7 @@
     "language.spellcheck.customWords.empty": "Noch keine Wörter hinzugefügt. Klicke mit der rechten Maustaste auf ein markiertes Wort und wähle „Zum Wörterbuch hinzufügen“.",
     "language.spellcheck.customWords.empty:mobile": "Noch keine Wörter hinzugefügt. Tippe lange auf ein markiertes Wort und wähle „Zum Wörterbuch hinzufügen“.",
     "language.spellcheck.customWords.remove": "Entfernen",
-    "editor.freeform.embedAllowedHosts.empty": "Noch keine Websites erlaubt. Eine Einbettung von einer anderen Website in einem geteilten Ordner hat eine Schaltfläche, um ihre Website zu erlauben.",
+    "editor.freeform.embedAllowedHosts.empty": "Noch keine Websites erlaubt. Eine Einbettung von einer anderen Website hat eine Schaltfläche, um diese zu erlauben.",
     "editor.freeform.embedAllowedHosts.remove": "Entfernen",
     "plugins.textCheckers.title": "Textprüfer",
     "plugins.textCheckers.check": "Prüfen",
@@ -1956,8 +1956,8 @@
       "description": "Text, den ein Erkennungs-Plugin aus deinen Seiten gelesen hat, damit die Suche sie findet."
     },
     "editor.freeform.embedAllowedHosts": {
-      "label": "Einbettungen in geteilten Ordnern",
-      "description": "Wer eine geteilte Zeichenfläche bearbeiten kann, bestimmt, was ihre Einbettungen zeigen. In geteilten Ordnern laden Einbettungen deshalb nur von YouTube, Vimeo, Figma, StackBlitz und einigen anderen bekannten Websites sowie von den hier aufgeführten. Das gilt für eine Zeichenfläche auch noch, wenn sie den Ordner verlassen hat."
+      "label": "Erlaubte Websites für Einbettungen",
+      "description": "Eine Einbettung zeigt eine andere Website in der App, und wer eine geteilte Zeichenfläche bearbeiten kann, bestimmt, welche das ist. Deshalb laden Einbettungen nur von YouTube, Vimeo, Figma, StackBlitz und einigen anderen bekannten Websites sowie von den hier aufgeführten."
     },
     "editor.ink.tool": {
       "label": "Letztes Ink-Werkzeug"

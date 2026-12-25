@@ -1,9 +1,8 @@
 /**
  * A drawing's own record that it was in a shared folder.
  *
- * Whoever could edit a drawing there chose its web embeds, so the rule for
- * shared drawings (./embed-policy) goes on after the drawing leaves. The
- * record sits in the drawing's Y.Doc, which carries it over a restart and to
+ * Whoever could edit a drawing there chose its web embeds. Nothing depends on
+ * the record any more, since ./embed-policy limits every drawing. It sits in the drawing's Y.Doc, which carries it over a restart and to
  * the user's other devices.
  *
  * `mark_drawing_shared` in `src-tauri/storage-core/src/yrs_doc.rs` adds an

@@ -3,12 +3,12 @@
  *
  * Excalidraw mounts an embed's iframe as soon as the element scrolls into
  * view, so whoever wrote the URL decides what loads inside the app window.
- * In a private drawing that is the user, and any https page loads. In a
- * drawing inside a shared folder it can be any collaborator with edit
- * access, who could frame a fake sign-in page. There, only the sites
- * Excalidraw embeds by default and hosts the user allowed load; the rest
- * show a placeholder that names the host and lets the user allow it. That
- * holds after the drawing leaves the folder (see ./shared-record).
+ * In a shared folder that can be any collaborator with edit access, who could
+ * frame a fake sign-in page. A drawing outside one is no safer: it may have
+ * been in one before, or hold an embed copied from one. So in every drawing
+ * only the sites Excalidraw embeds by default and hosts the user allowed
+ * load; the rest show a placeholder that names the host and lets the user
+ * allow it.
  */
 
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
@@ -57,7 +57,7 @@ const RE_YOUTUBE =
 export type EmbedDecision =
   /** Hand the element to Excalidraw's own iframe. */
   | 'load'
-  /** Shared drawing, host not trusted yet. */
+  /** Host not trusted yet. */
   | 'blocked'
   /** The site only embeds through a script the CSP refuses. */
   | 'unsupported'
@@ -67,9 +67,7 @@ export type EmbedDecision =
   | 'youtube-card';
 
 export interface EmbedPolicy {
-  /** The drawing is or was in a folder shared by or with the user. */
-  shared: boolean;
-  /** Hosts the user allowed for shared drawings, as `embedHost` returns them. */
+  /** Hosts the user allowed, as `embedHost` returns them. */
   allowedHosts: readonly string[];
   /**
    * The app's own pages have an http(s) address, so frames get a `Referer`.
@@ -138,9 +136,7 @@ export function embedDecision(
   const host = bareHost(url);
   if (SCRIPT_WIDGET_HOSTS.has(host)) return 'unsupported';
   const trusted =
-    !policy.shared ||
-    isDefaultEmbedHost(host) ||
-    policy.allowedHosts.includes(host);
+    isDefaultEmbedHost(host) || policy.allowedHosts.includes(host);
   if (!trusted) return 'blocked';
   if (!policy.sendsReferer && youtubeEmbed(link)) return 'youtube-card';
   return 'load';
@@ -150,7 +146,7 @@ export function embedDecision(
  * Excalidraw renders an `iframe` element, the output of its AI "magic
  * frame", as a srcdoc frame of the HTML in `customData.generationData`.
  * Nothing in this app creates one, and since the CSP lets frames load any
- * https page, that HTML could frame one in a shared drawing without going
+ * https page, that HTML could frame one without going
  * through `embedDecision`. Without the HTML, Excalidraw shows its "no
  * generation data" notice instead.
  *

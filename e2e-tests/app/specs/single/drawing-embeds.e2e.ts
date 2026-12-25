@@ -12,6 +12,8 @@
 
 import { expect } from '@wdio/globals';
 import {
+  clickAllow,
+  embeds,
   pasteOnCanvas,
   waitForCanvas,
   waitForEmbeds
@@ -70,7 +72,7 @@ describe('T3 drawing embeds', function () {
     await waitForShell();
   });
 
-  it('loads https embeds in a private drawing under the app CSP', async () => {
+  it('loads https embeds under the app CSP, an unknown site once it is allowed', async () => {
     await createDrawing(`Embeds ${Date.now()}`);
     await recordViolations();
 
@@ -102,10 +104,9 @@ describe('T3 drawing embeds', function () {
     ]);
     const shown = await waitForEmbeds(browser, 4);
 
-    expect(shown[0]).toMatchObject({
-      kind: 'iframe',
-      src: 'https://example.com/'
-    });
+    expect(shown[0].kind).toBe('placeholder');
+    await clickAllow(browser, 'example.com');
+    expect((await embeds(browser))[0].src).toBe('https://example.com/');
     expect(shown[1].kind).toBe('iframe');
     expect(shown[1].src).toMatch(/^https:\/\/player\.vimeo\.com\/video\//);
     // A tauri:// app page (Linux, macOS) sends no Referer, and YouTube's

@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * Sites allowed to load embeds in shared drawings, listed so they can be
+   * Sites allowed to load embeds in drawings, listed so they can be
    * taken back out.
    *
    * Adding happens on the blocked embed itself, where the user sees which

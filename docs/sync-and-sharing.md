@@ -241,17 +241,16 @@ channel you trust, such as a phone call or in person. If they match **Key
 now**, choose **Share with the new key**, or **Accept anyway** for an
 invitation.
 
-### Web embeds in shared drawings
+### Web embeds in drawings
 
 A drawing canvas can embed web pages, such as a Figma file or a Vimeo video.
-In your own drawings any https page loads. In a shared folder, anyone who can
-edit a drawing chooses what its embeds show, so there embeds only load from
-YouTube, Vimeo, Figma, StackBlitz and a few other well-known sites. An embed
-from another site shows its address and a button to allow that site. An
-allowed site loads in every shared drawing in the vault.
-A drawing keeps this limit after it leaves the shared folder, on all your
-devices. Drawings that a version before 0.5.2 moved out don't have it.
-**Settings → Editor → Drawing canvas → Embeds in shared folders** lists the
+In a shared folder, anyone who can edit a drawing chooses what its embeds show,
+and such a drawing or a copied embed can end up among your own. So in every
+drawing, shared or not, embeds only load from YouTube, Vimeo, Figma, StackBlitz
+and a few other well-known sites. An embed from another site shows its address
+and a button to allow that site. You allow a site once for each vault on a
+device, and it then loads in every drawing there.
+**Settings → Editor → Drawing canvas → Allowed embed sites** lists the
 sites you allowed and removes them. YouTube videos don't play inside drawings
 on Linux and macOS. See
 [known limitations](known-limitations.md#youtube-videos-dont-play-inside-drawings-on-linux-and-macos).

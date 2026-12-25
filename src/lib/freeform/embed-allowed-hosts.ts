@@ -1,5 +1,5 @@
 /**
- * The hosts the user allowed to load in shared drawings.
+ * The hosts the user allowed to load in drawings.
  *
  * Kept in the vault's settings, never in the drawing: anything stored in
  * the scene is written by collaborators too, and they must not be able to
