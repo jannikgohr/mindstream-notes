@@ -314,7 +314,7 @@
     "fileDrop.importInMainWindow": "Drop PDFs on the main window to import them.",
     "fileDrop.failed": "Couldn't import the dropped PDF: {error}",
     "fileDrop.imageFailed": "Couldn't add the dropped image.",
-    "freeform.embed.blocked": "This drawing is or was in a shared folder. There, embeds only load from sites you allow.",
+    "freeform.embed.blocked": "Embeds only load from a few well-known sites and the sites you allow.",
     "freeform.embed.unsupported": "This site can't be shown inside the app.",
     "freeform.embed.notHttps": "Only https pages can be embedded.",
     "freeform.embed.allow": "Allow {host}",
@@ -1270,7 +1270,7 @@
     "language.spellcheck.customWords.empty": "No words added yet. Right-click a flagged word and choose \"Add to dictionary\".",
     "language.spellcheck.customWords.empty:mobile": "No words added yet. Long-press a flagged word and choose \"Add to dictionary\".",
     "language.spellcheck.customWords.remove": "Remove",
-    "editor.freeform.embedAllowedHosts.empty": "No sites allowed yet. An embed from any other site in a shared folder has a button to allow its site.",
+    "editor.freeform.embedAllowedHosts.empty": "No sites allowed yet. An embed from any other site has a button to allow its site.",
     "editor.freeform.embedAllowedHosts.remove": "Remove",
     "plugins.textCheckers.title": "Text checkers",
     "plugins.textCheckers.check": "Check",
@@ -1962,8 +1962,8 @@
       "description": "Text a recognizer plugin read from your ink pages, so search finds them."
     },
     "editor.freeform.embedAllowedHosts": {
-      "label": "Embeds in shared folders",
-      "description": "Anyone who can edit a shared drawing decides what its embeds show. So in shared folders, embeds only load from YouTube, Vimeo, Figma, StackBlitz and a few other well-known sites, plus the sites listed here. A drawing keeps this limit after it leaves the folder."
+      "label": "Allowed embed sites",
+      "description": "An embed shows another website inside the app, and in a shared drawing anyone who can edit it chooses which one. So embeds only load from YouTube, Vimeo, Figma, StackBlitz and a few other well-known sites, plus the sites listed here."
     },
     "editor.ink.tool": {
       "label": "Last ink tool"

@@ -9,8 +9,7 @@ import {
   youtubeEmbed
 } from './embed-policy';
 
-const PRIVATE = { shared: false, allowedHosts: [], sendsReferer: true };
-const SHARED = { shared: true, allowedHosts: [], sendsReferer: true };
+const POLICY = { allowedHosts: [], sendsReferer: true };
 
 describe('embedHost', () => {
   it('drops www., a trailing dot and case', () => {
@@ -38,17 +37,11 @@ describe('isEmbeddableLink', () => {
 });
 
 describe('embedDecision', () => {
-  it('loads any https page in a private drawing', () => {
-    expect(embedDecision('https://grafana.example.com/d/1', PRIVATE)).toBe(
-      'load'
-    );
+  it('blocks unknown hosts', () => {
+    expect(embedDecision('https://evil.example/login', POLICY)).toBe('blocked');
   });
 
-  it('blocks unknown hosts in a shared drawing', () => {
-    expect(embedDecision('https://evil.example/login', SHARED)).toBe('blocked');
-  });
-
-  it("loads Excalidraw's default hosts in a shared drawing", () => {
+  it("loads Excalidraw's default hosts", () => {
     for (const link of [
       'https://www.youtube.com/watch?v=abc',
       'https://youtu.be/abc',
@@ -57,21 +50,21 @@ describe('embedDecision', () => {
       'https://stackblitz.com/edit/x',
       'https://doc.simplepdf.eu/x'
     ]) {
-      expect(embedDecision(link, SHARED), link).toBe('load');
+      expect(embedDecision(link, POLICY), link).toBe('load');
     }
   });
 
   it('matches default hosts the way Excalidraw does', () => {
     // youtube.com has no wildcard entry, so its other subdomains don't count.
-    expect(embedDecision('https://m.youtube.com/watch?v=abc', SHARED)).toBe(
+    expect(embedDecision('https://m.youtube.com/watch?v=abc', POLICY)).toBe(
       'blocked'
     );
     // The *.simplepdf.eu wildcard needs a subdomain.
-    expect(embedDecision('https://simplepdf.eu/x', SHARED)).toBe('blocked');
+    expect(embedDecision('https://simplepdf.eu/x', POLICY)).toBe('blocked');
   });
 
-  it('loads hosts the user allowed in a shared drawing', () => {
-    const policy = { ...SHARED, allowedHosts: ['grafana.example.com'] };
+  it('loads hosts the user allowed', () => {
+    const policy = { ...POLICY, allowedHosts: ['grafana.example.com'] };
     expect(embedDecision('https://grafana.example.com/d/1', policy)).toBe(
       'load'
     );
@@ -81,23 +74,20 @@ describe('embedDecision', () => {
     expect(embedDecision('https://example.com/', policy)).toBe('blocked');
   });
 
-  it('marks script-widget sites unsupported everywhere', () => {
+  it('marks script-widget sites unsupported', () => {
     for (const link of [
       'https://x.com/user/status/1',
       'https://twitter.com/user/status/1',
       'https://www.reddit.com/r/a/comments/b/c',
       'https://gist.github.com/user/abc'
     ]) {
-      expect(embedDecision(link, PRIVATE), link).toBe('unsupported');
-      expect(embedDecision(link, SHARED), link).toBe('unsupported');
+      expect(embedDecision(link, POLICY), link).toBe('unsupported');
     }
   });
 
   it('refuses links that are not https', () => {
-    expect(embedDecision('http://192.168.1.10:3000', PRIVATE)).toBe(
-      'not-https'
-    );
-    expect(embedDecision('/relative', PRIVATE)).toBe('not-https');
+    expect(embedDecision('http://192.168.1.10:3000', POLICY)).toBe('not-https');
+    expect(embedDecision('/relative', POLICY)).toBe('not-https');
   });
 });
 
@@ -129,22 +119,19 @@ describe('YouTube without a Referer', () => {
   const link = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
 
   it('shows the card when the app page sends no Referer', () => {
-    expect(embedDecision(link, { ...PRIVATE, sendsReferer: false })).toBe(
-      'youtube-card'
-    );
-    expect(embedDecision(link, { ...SHARED, sendsReferer: false })).toBe(
+    expect(embedDecision(link, { ...POLICY, sendsReferer: false })).toBe(
       'youtube-card'
     );
   });
 
   it('keeps the player where the page sends one', () => {
-    expect(embedDecision(link, PRIVATE)).toBe('load');
+    expect(embedDecision(link, POLICY)).toBe('load');
   });
 
   it('leaves other sites to load', () => {
     expect(
       embedDecision('https://vimeo.com/76979871', {
-        ...PRIVATE,
+        ...POLICY,
         sendsReferer: false
       })
     ).toBe('load');

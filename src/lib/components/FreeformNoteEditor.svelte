@@ -86,10 +86,7 @@
     allowEmbedHost,
     allowedEmbedHosts
   } from '$lib/freeform/embed-allowed-hosts';
-  import {
-    recordSharedFolder,
-    wasInSharedFolder
-  } from '$lib/freeform/shared-record';
+  import { recordSharedFolder } from '$lib/freeform/shared-record';
   import { i18n, tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import { trackDrawingSelection } from '$lib/freeform/drawing-selection';
 
@@ -217,19 +214,6 @@
     );
   });
 
-  /** The drawing was in a shared folder, by its own record or because it left
-   *  one while open here. */
-  let wasShared = $state(false);
-  $effect(() => {
-    if (inSharedFolder) wasShared = true;
-  });
-
-  /** Limits the sites the drawing's embeds load from (see
-   *  $lib/freeform/embed-policy). Holds until the tree has loaded, so a shared
-   *  drawing never loads an embed it shouldn't while the folders are still
-   *  unknown. */
-  const embedsShared = $derived(wasShared || inSharedFolder !== false);
-
   const embedHosts = $derived(allowedEmbedHosts());
 
   function handleAllowEmbedHost(host: string): void {
@@ -281,7 +265,6 @@
           console.warn('[FreeformNoteEditor] yrs_state hydration failed', err);
         }
       }
-      wasShared ||= wasInSharedFolder(localYDoc);
 
       // Dynamically import React + Excalidraw + the island. Three separate
       // chunks fall out of this: react-dom/client, the island module
@@ -322,7 +305,6 @@
           language: untrack(() => i18n.language),
           penMode: untrack(() => penMode),
           reduceMotion: untrack(() => reduceMotion),
-          embedsShared: untrack(() => embedsShared),
           allowedEmbedHosts: untrack(() => embedHosts),
           onAllowEmbedHost: handleAllowEmbedHost,
           onApiReady: handleExcalidrawApi
@@ -338,7 +320,6 @@
       yDocUpdateHandler = (_update, origin, _doc, transaction) => {
         if (!saveReady) return;
         if (inSharedFolder && transaction.local) recordSharedFolder(localYDoc);
-        wasShared ||= wasInSharedFolder(localYDoc);
         scheduleSave();
         // Skip mount-time normalization churn — only genuine edits (preceded
         // by a canvas interaction) belong in history.
@@ -455,8 +436,7 @@
 
   // Re-render the island whenever any prop Excalidraw cares about flips —
   // currently trashed state (toggles the canvas to read-only mid-session),
-  // the app-wide colour scheme and language, and the embed policy inputs
-  // (the note moving into or out of a shared folder, a host being allowed). The
+  // the app-wide colour scheme and language, and the hosts allowed in embeds. The
   // island maps each prop into the matching Excalidraw API
   // inside its own useEffect; React reconciliation between renders keeps
   // Excalidraw's internal state intact.
@@ -466,7 +446,6 @@
     const language = i18n.language;
     const currentPenMode = penMode;
     const currentReduceMotion = reduceMotion;
-    const currentEmbedsShared = embedsShared;
     const currentEmbedHosts = embedHosts;
     if (!reactRoot || !ExcalidrawIslandComponent || !reactCreateElement) return;
     if (!yDoc) return;
@@ -479,7 +458,6 @@
         language,
         penMode: currentPenMode,
         reduceMotion: currentReduceMotion,
-        embedsShared: currentEmbedsShared,
         allowedEmbedHosts: currentEmbedHosts,
         onAllowEmbedHost: handleAllowEmbedHost,
         onApiReady: handleExcalidrawApi

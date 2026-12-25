@@ -56,6 +56,7 @@ import { expect } from '@wdio/globals';
 
 import { type TwoAccounts } from '../../helpers/accounts.js';
 import {
+  clickAllow,
   embeds,
   pasteOnCanvas,
   waitForCanvas,
@@ -240,8 +241,8 @@ describe('T4 sharing a folder', function () {
   });
 
   // --- Embeds in a shared drawing ---
-  // Anyone who can edit a shared drawing chooses its embeds, so there they
-  // only load from Excalidraw's known sites and hosts the viewer allowed
+  // Anyone who can edit a shared drawing chooses its embeds, so they only load
+  // from Excalidraw's known sites and hosts the viewer allowed
   // (src/lib/freeform/embed-policy.ts). The owner is held to the same rule
   // as a guest, and allowing a host is one person's choice.
   it('a shared drawing loads only trusted embeds, for owner and guest', async () => {
@@ -298,20 +299,7 @@ describe('T4 sharing a folder', function () {
     expect(guestView[0].text).toContain('Allow example.com');
     expect(guestView[1].kind).toBe('iframe');
 
-    // WebKitWebDriver has no native input; a DOM click is what reaches it.
-    await browserB.execute(() => {
-      const allow = Array.from(
-        document.querySelectorAll<HTMLButtonElement>(
-          '.freeform-embed-placeholder button'
-        )
-      ).find((button) => button.textContent?.trim() === 'Allow example.com');
-      if (!allow) throw new Error('the Allow button was not found');
-      allow.click();
-    });
-    await browserB.waitUntil(
-      async () => (await embeds(browserB))[0]?.kind === 'iframe',
-      { timeout: 15_000, timeoutMsg: 'the allowed embed did not load' }
-    );
+    await clickAllow(browserB, 'example.com');
     expect((await embeds(browserB))[0].src).toBe('https://example.com/');
 
     // B's choice stays on B's side.

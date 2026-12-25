@@ -101,3 +101,30 @@ export async function waitForEmbeds(
   });
   return embeds(client);
 }
+
+/** Allow `host` on the first embed of it and wait until that one loads. */
+export async function clickAllow(
+  client: WebdriverIO.Browser,
+  host: string
+): Promise<void> {
+  // WebKitWebDriver has no native input; a DOM click is what reaches it.
+  const at = await client.execute((label: string) => {
+    const containers = Array.from(
+      document.querySelectorAll('.excalidraw__embeddable-container')
+    );
+    for (const [index, container] of containers.entries()) {
+      const allow = Array.from(container.querySelectorAll('button')).find(
+        (button) => button.textContent?.trim() === label
+      );
+      if (!allow) continue;
+      allow.click();
+      return index;
+    }
+    return -1;
+  }, `Allow ${host}`);
+  if (at < 0) throw new Error(`no embed asks to allow ${host}`);
+  await client.waitUntil(
+    async () => (await embeds(client))[at]?.kind === 'iframe',
+    { timeout: 15_000, timeoutMsg: 'the allowed embed did not load' }
+  );
+}

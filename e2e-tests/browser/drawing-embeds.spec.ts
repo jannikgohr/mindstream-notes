@@ -1,10 +1,59 @@
 /**
- * Web embeds in a drawing. An http page never loads in one, so it shows the
- * placeholder that an unknown site gets in a shared drawing, without a share.
+ * Web embeds in a drawing. A drawing loads them only from known sites and
+ * sites the user allowed, whether it is shared or not. The rest, and http
+ * pages, show a placeholder.
  */
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { boot } from './editor-helpers';
 import { clickFileTreeCreateAction } from './file-tree-toolbar';
+
+/** The canvas of a new drawing with an embed of `link` on it. */
+async function drawEmbed(page: Page, title: string, link: string) {
+  await clickFileTreeCreateAction(page, 'New drawing canvas');
+  const draft = page.getByRole('textbox', { name: 'New drawing canvas' });
+  await draft.fill(title);
+  await draft.press('Enter');
+  const canvas = page.locator('.freeform-canvas-host:visible .excalidraw');
+  // The drawing open before may still be in view.
+  await expect(canvas.locator('.excalidraw__embeddable-container')).toHaveCount(
+    0
+  );
+  await expect(canvas).toBeVisible();
+
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await canvas.evaluate((element, text) => {
+    (element as HTMLElement).focus();
+    const data = new DataTransfer();
+    data.setData('text/plain', text);
+    document.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData: data, bubbles: true })
+    );
+  }, link);
+  return canvas;
+}
+
+test('an own drawing asks once for a site, and the next one does not', async ({
+  page
+}) => {
+  const link = 'https://embed.invalid/page';
+  await page
+    .context()
+    .route(link, (route) => route.fulfill({ body: 'embedded' }));
+  await boot(page);
+
+  const first = await drawEmbed(page, 'First', link);
+  const allow = first.getByRole('button', { name: 'Allow embed.invalid' });
+  await expect(allow).toBeVisible();
+  await expect(first.locator('iframe')).toHaveCount(0);
+  await page.keyboard.press('Shift+Digit1');
+  await allow.click();
+  await expect(first.locator('iframe')).toHaveAttribute('src', link);
+
+  const second = await drawEmbed(page, 'Second', link);
+  await expect(second.locator('iframe')).toHaveAttribute('src', link);
+  await expect(second.locator('.freeform-embed-placeholder')).toHaveCount(0);
+});
 
 test('a button of an embed placeholder works on the first click', async ({
   page
@@ -15,23 +64,7 @@ test('a button of an embed placeholder works on the first click', async ({
       route.fulfill({ body: 'opened' })
     );
   await boot(page);
-  await clickFileTreeCreateAction(page, 'New drawing canvas');
-  const draft = page.getByRole('textbox', { name: 'New drawing canvas' });
-  await draft.fill('Embeds');
-  await draft.press('Enter');
-  const canvas = page.locator('.freeform-canvas-host .excalidraw');
-  await expect(canvas).toBeVisible();
-
-  const box = (await canvas.boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await canvas.evaluate((element) => {
-    (element as HTMLElement).focus();
-    const data = new DataTransfer();
-    data.setData('text/plain', 'http://embed.invalid/page');
-    document.dispatchEvent(
-      new ClipboardEvent('paste', { clipboardData: data, bubbles: true })
-    );
-  });
+  const canvas = await drawEmbed(page, 'Embeds', 'http://embed.invalid/page');
   const button = canvas.getByRole('button', { name: 'Open in browser' });
   await expect(button).toBeVisible();
   await page.keyboard.press('Shift+Digit1');

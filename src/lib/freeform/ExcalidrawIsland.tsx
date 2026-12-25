@@ -59,9 +59,6 @@ export interface ExcalidrawIslandProps {
   language: string;
   penMode: PenModeSetting;
   reduceMotion: boolean;
-  /** The note is or was in a shared folder, so embeds follow the stricter
-   *  policy in ./embed-policy. */
-  embedsShared: boolean;
   allowedEmbedHosts: readonly string[];
   onAllowEmbedHost: (host: string) => void;
   /** Surfaces the Excalidraw API up to the Svelte parent, which feeds
@@ -174,7 +171,6 @@ export default function ExcalidrawIsland({
   language,
   penMode,
   reduceMotion,
-  embedsShared,
   allowedEmbedHosts,
   onAllowEmbedHost,
   onApiReady
@@ -262,7 +258,6 @@ export default function ExcalidrawIsland({
     (element: NonDeleted<ExcalidrawEmbeddableElement>, appState: AppState) => {
       const link = element.link ?? '';
       const decision = embedDecision(link, {
-        shared: embedsShared,
         allowedHosts: allowedEmbedHosts,
         sendsReferer: /^https?:$/.test(window.location.protocol)
       });
@@ -276,7 +271,7 @@ export default function ExcalidrawIsland({
         />
       );
     },
-    [embedsShared, allowedEmbedHosts]
+    [allowedEmbedHosts]
   );
 
   const handleChange = useCallback(

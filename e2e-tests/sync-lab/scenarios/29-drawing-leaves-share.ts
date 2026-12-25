@@ -1,9 +1,9 @@
-// A drawing keeps the limits on its web embeds after it leaves a shared
-// folder, on the owner's other device too. The member puts an embed into D
+// A drawing that leaves a shared folder takes along the record that it was in
+// one, to the owner's other device too, and its web embeds stay limited. The member puts an embed into D
 // and E, both made in the shared folder F, E in its subfolder I. a1 moves D
 // and I to the vault. O, with the same embed, was never shared.
 //   Expect the record in D and E on a1 and a2, and none in O.
-//   On a2, D and E show a placeholder and O loads the embed.
+//   On a2, all three show a placeholder.
 // L is in the shared folder G. a1 removes m from G and then stops sharing it,
 // while m and a2 each hold a rename of L that they have not sent.
 // C is in G too, and nobody has a change of it. a1 renames it once G is no
@@ -112,16 +112,11 @@ await scenario(
     }
 
     await reload(a2);
-    for (const [key, want] of [
-      ['O', 'frame'],
-      ['D', 'placeholder'],
-      ['E', 'placeholder']
-    ] as const) {
+    for (const key of ['O', 'D', 'E'] as const) {
       if (key === 'E') await expand(a2, 'SL I');
       await openNote(a2, ids[key]);
       const shown = await shownEmbed(a2);
-      if (shown !== want)
-        problems.push(`a2: ${key} shows a ${shown}, want a ${want}`);
+      if (shown !== 'placeholder') problems.push(`a2: ${key} shows a ${shown}`);
       // The next drawing must not be judged by this one's embed.
       await reload(a2);
     }
