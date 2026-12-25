@@ -4,7 +4,6 @@
 //! All three end in the same local cleanup: the folder's rows go.
 
 use super::*;
-use mindstream_storage_core::sharing::mark_drawings_shared;
 
 /// A folder's local share metadata: `(scope, share_id, shared_role,
 /// shared_by_me)`, the last two from its space.
@@ -327,7 +326,6 @@ pub(crate) fn keep_unpushed_notes(
                 params![old, folder],
             )?;
         }
-        mark_drawings_shared(conn, std::slice::from_ref(&kept))?;
         // What it shows goes to the vault with it, under the same ids. The
         // folder's own rows go with the folder.
         conn.execute(
@@ -428,12 +426,6 @@ pub(crate) fn release_owned_scope(db: &Db, scope: &str) -> AppResult<()> {
             "DELETE FROM sync_items WHERE space_id = ?1 AND state = 'live'",
             params![scope],
         )?;
-        let notes: Vec<String> = {
-            let mut stmt = tx.prepare("SELECT id FROM notes WHERE space_id = ?1")?;
-            let rows = stmt.query_map(params![scope], |r| r.get(0))?;
-            rows.collect::<rusqlite::Result<_>>()?
-        };
-        mark_drawings_shared(&tx, &notes)?;
         for table in ["collections", "notes"] {
             tx.execute(
                 &format!(

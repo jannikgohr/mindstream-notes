@@ -27,8 +27,8 @@ startup), so check it again after upgrading the webview runtime.
 A drawing's web embeds load only from sites on a built-in list and sites the
 user allowed (`src/lib/freeform/embed-policy.ts`). The rule holds for every
 drawing, not only shared ones, because a document cannot prove that nobody else
-ever edited it: a drawing that an app before 0.5.2 moved out of a shared folder
-has no record of it, and an embed can be copied from one drawing to another.
+ever edited it: one that left a shared folder keeps the embeds its members
+added, and an embed can be copied from one drawing to another.
 
 A link in a note leaves the app only if `src-tauri/src/external_url.rs` lists it.
 An app belongs on that list only if its links cannot run a command or open any

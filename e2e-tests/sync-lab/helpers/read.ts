@@ -143,16 +143,6 @@ function drawingFiles(doc: Y.Doc) {
   );
 }
 
-/** Whether the drawing records that it was in a shared folder. */
-export function wasShared(d: Device, id: string): boolean {
-  const drawing = row(d, id);
-  if (!drawing) throw new Error(`${d.name}: no note ${id}`);
-  return withDoc(
-    drawing,
-    (doc) => doc.getArray('excalidraw:shared').length > 0
-  );
-}
-
 /** What the note's editor shows, as text. */
 export function text(r: NoteRow): string {
   switch (r.note_kind) {

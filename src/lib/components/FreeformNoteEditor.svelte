@@ -81,12 +81,10 @@
   } from '$lib/freeform/excalidraw-yjs';
   import { EXCALIDRAW_IMAGE_ACCEPT } from '$lib/file-drop';
   import { toErrorMessage } from '$lib/api/errors';
-  import { findShareScopeCollectionId } from '$lib/notes/share-users';
   import {
     allowEmbedHost,
     allowedEmbedHosts
   } from '$lib/freeform/embed-allowed-hosts';
-  import { recordSharedFolder } from '$lib/freeform/shared-record';
   import { i18n, tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import { trackDrawingSelection } from '$lib/freeform/drawing-selection';
 
@@ -201,19 +199,6 @@
    *  once `mobile` flips. */
   const reduceMotion = $derived(prefersReducedMotion() || mobile);
 
-  /** Whether the note sits in a folder shared by or with the user. Null while
-   *  the tree does not say. */
-  const inSharedFolder = $derived.by<boolean | null>(() => {
-    const note = tree.ready ? tree.notesById[noteId] : undefined;
-    if (!note) return null;
-    return (
-      findShareScopeCollectionId(
-        note.parent_collection_id,
-        tree.collectionsById
-      ) !== null
-    );
-  });
-
   const embedHosts = $derived(allowedEmbedHosts());
 
   function handleAllowEmbedHost(host: string): void {
@@ -317,9 +302,8 @@
       // The local-write bridge in excalidraw-yjs.ts translates Excalidraw
       // onChange callbacks into the Y.Doc, so editor-driven changes flow
       // through the same path.
-      yDocUpdateHandler = (_update, origin, _doc, transaction) => {
+      yDocUpdateHandler = (_update, origin) => {
         if (!saveReady) return;
-        if (inSharedFolder && transaction.local) recordSharedFolder(localYDoc);
         scheduleSave();
         // Skip mount-time normalization churn — only genuine edits (preceded
         // by a canvas interaction) belong in history.

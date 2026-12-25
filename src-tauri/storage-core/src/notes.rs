@@ -828,7 +828,6 @@ pub fn create_from(conn: &Connection, mut input: CreateNote, source: &str) -> Ap
     let note = create_as(&tx, id.clone(), input, document)?;
     if note.summary.space_id != from {
         crate::sharing::bring_shown_assets(&tx, &id, &from)?;
-        crate::sharing::mark_drawings_shared(&tx, std::slice::from_ref(&id))?;
     }
     let note = load(&tx, &id)?;
     tx.commit()?;
@@ -1762,9 +1761,7 @@ mod create_from_tests {
         let Any::Map(roots) = doc.to_json(&doc.transact()) else {
             unreachable!()
         };
-        let shown = |(root, _): &(&String, &Any)| *root != "excalidraw:shared";
-        let roots = roots.iter().filter(shown);
-        roots.map(|(k, v)| (k.clone(), v.clone())).collect()
+        roots.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
     }
 
     const DOCUMENT_KINDS: [&str; 4] = ["kanban", "freeform", "ink", "pdf"];
@@ -1831,23 +1828,6 @@ mod create_from_tests {
                 assert!(shown.is_ok(), "{kind} in {folder:?}");
             }
         }
-    }
-
-    /// Whoever could edit the drawing in the shared folder chose its web
-    /// embeds, and the copy has them too.
-    #[test]
-    fn a_drawing_made_from_one_in_a_shared_folder_remembers_the_folder() {
-        let mut conn = vault();
-        let (shared, _) = template(&mut conn, "freeform", Some("F"));
-        let copy = create_from(&conn, input("freeform", None, ""), &shared).unwrap();
-        assert!(yrs_doc::drawing_was_shared(&copy.yrs_state));
-
-        let second = create_from(&conn, input("freeform", None, ""), &copy.summary.id).unwrap();
-        assert!(yrs_doc::drawing_was_shared(&second.yrs_state));
-
-        let (own, _) = template(&mut conn, "freeform", None);
-        let copy = create_from(&conn, input("freeform", None, ""), &own).unwrap();
-        assert!(!yrs_doc::drawing_was_shared(&copy.yrs_state));
     }
 
     /// A note this app cannot copy makes no note, rather than an empty one.

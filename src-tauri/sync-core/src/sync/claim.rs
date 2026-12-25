@@ -1357,7 +1357,6 @@ pub(super) fn follow_parent_space(conn: &mut Connection) -> AppResult<()> {
             scope.as_deref(),
             true,
         )?;
-        mindstream_storage_core::sharing::mark_drawings_shared(&tx, std::slice::from_ref(&id))?;
         tx.execute(
             "UPDATE notes SET space_id = ?2, rev = rev + 1 WHERE id = ?1",
             params![id, spaces::id(scope.as_deref())],
