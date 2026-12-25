@@ -183,7 +183,6 @@ export default defineConfig({
       '@tauri-apps/api/window',
       '@tauri-apps/plugin-autostart',
       '@tauri-apps/plugin-process',
-      '@tauri-apps/plugin-shell',
       '@tauri-apps/plugin-updater',
       'bits-ui',
       'clsx',

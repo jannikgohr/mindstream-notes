@@ -30,6 +30,13 @@ drawing, not only shared ones, because a document cannot prove that nobody else
 ever edited it: a drawing that an app before 0.5.2 moved out of a shared folder
 has no record of it, and an embed can be copied from one drawing to another.
 
+A link in a note leaves the app only if `src-tauri/src/external_url.rs` lists it.
+An app belongs on that list only if its links cannot run a command or open any
+file. OmniFocus is left out because `omnifocus://localhost/omnijs-run` carries
+a script. The app decides what a listed link does, so the list cannot rule out
+one that changes or trashes an item in that app, one that a plugin there adds,
+or an x-callback link that has the app open a second address.
+
 ## Accepted, not fixed
 
 - **Random 96-bit IVs under a long-lived room key.** Reaching the birthday bound
