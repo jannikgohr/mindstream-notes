@@ -82,6 +82,19 @@ export async function requestNoteWindow(
   });
 }
 
+/** Whether this is the app's main window, and not one a note was opened in. */
+export async function isMainWindow(): Promise<boolean> {
+  if (!isTauri()) return true;
+  try {
+    const { getCurrentWebviewWindow } =
+      await import('@tauri-apps/api/webviewWindow');
+    return getCurrentWebviewWindow().label === 'main';
+  } catch (err) {
+    console.warn('[window] label probe unavailable', err);
+    return false;
+  }
+}
+
 function noteWindowLabel(id: string): string {
   return id.startsWith('note_') ? id : `note_${id}`;
 }

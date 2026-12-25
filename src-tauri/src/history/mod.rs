@@ -33,27 +33,6 @@ pub fn latest_version_blob(conn: &Connection, note_id: &str) -> AppResult<Option
     mindstream_storage_core::history::latest_version_blob(conn, note_id).map_err(Into::into)
 }
 
-pub fn prepare_version(
-    prev_md: Option<String>,
-    note_id: &str,
-    note_kind: NoteKind,
-    action: VersionAction,
-    origin: VersionOrigin,
-    ref_version_id: Option<&str>,
-    markdown: &str,
-) -> AppResult<Option<PreparedVersion>> {
-    mindstream_storage_core::history::prepare_version(
-        prev_md,
-        note_id,
-        note_kind,
-        action,
-        origin,
-        ref_version_id,
-        markdown,
-    )
-    .map_err(Into::into)
-}
-
 pub fn insert_prepared(conn: &Connection, prepared: PreparedVersion) -> AppResult<VersionSummary> {
     mindstream_storage_core::history::insert_prepared(conn, prepared).map_err(Into::into)
 }

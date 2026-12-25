@@ -57,11 +57,12 @@ describe('trash retention in a browser', () => {
     delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
     browser.enabled = true;
     browser.invoke.mockResolvedValue(2);
-    expect(await sweepTrashRetention(0)).toBe(0);
+    expect(await sweepTrashRetention(0, false)).toBe(0);
     expect(browser.invoke).not.toHaveBeenCalled();
-    expect(await sweepTrashRetention(30)).toBe(2);
+    expect(await sweepTrashRetention(30, true)).toBe(2);
     expect(browser.invoke).toHaveBeenCalledWith('sweep_trash_retention', {
-      days: 30
+      days: 30,
+      signedIn: true
     });
     browser.enabled = false;
   });

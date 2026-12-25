@@ -25,7 +25,7 @@
   import { listen, TauriEventName } from '$lib/api/events';
   import { applyEditorTypography } from '$lib/settings/appearance';
   import { setNativeHotkeyDisplays } from '$lib/api/hotkeys';
-  import { setTrashRetention, sweepTrashRetention } from '$lib/api/data';
+  import { isMainWindow } from '$lib/api/window';
   import { setSyncSchedule } from '$lib/api/sync';
   import LazyRootSingletons from '$lib/components/LazyRootSingletons.svelte';
   import ImportProgressOverlay from '$lib/components/ImportProgressOverlay.svelte';
@@ -67,7 +67,7 @@
   import { installPluginSettingsBridge } from '$lib/plugins/settings-bridge';
   import { startPickerSettingPruning } from '$lib/settings/pickers.svelte';
   import { keepVaultSummary } from '$lib/vaults/summary.svelte';
-  import { mayPurgeTrash } from '$lib/browser/trash-notice.svelte';
+  import { keepTrashRetention } from '$lib/trash/retention.svelte';
   import { canWriteStorage } from '$lib/storage/vault-access.svelte';
   import { startSpellcheckSettingsWatcher } from '$lib/diagnostics/editor-diagnostics.svelte';
   import { loadCustomDictionary } from '$lib/diagnostics/custom-dictionary.svelte';
@@ -377,53 +377,16 @@
     });
   });
 
-  // Trash retention sweep. The Rust scheduler runs the actual purge
-  // (see src-tauri/src/data.rs). This effect mirrors the
-  // `set_sync_schedule` pattern above: translate the user's settings
-  // choice ("forever" / "7" / "30" / "90") into a day count and push
-  // it to the scheduler.
-  //
-  // We also fire a one-shot `sweepTrashRetention` whenever the value
-  // changes, so the first sweep doesn't have to wait up to an hour
-  // for the scheduler tick. The scheduler keeps running it on its
-  // own cadence after that. A browser tab has no scheduler, so it
-  // repeats the sweep itself while it is open.
-  const RETENTION_DAYS: Record<string, number> = {
-    '7': 7,
-    '30': 30,
-    '90': 90,
-    forever: 0
-  };
+  // Settings change through the main window only, and a note window that
+  // hears of a change late could take it for the user's.
+  let mainWindow = $state(false);
+  onMount(() => void isMainWindow().then((main) => (mainWindow = main)));
   $effect(() => {
     // Onboarding is ready before the vault is, and a sweep would open it.
-    if (!backgroundReady || !canWriteStorage()) return;
-    const choice =
-      (getSettingValue('data.trashRetentionDays') as string | undefined) ??
-      '30';
-    const days = RETENTION_DAYS[choice] ?? 0;
-    void setTrashRetention(days);
-    const mayPurge = async () => isTauri() || mayPurgeTrash(days);
-    const sweep = () =>
-      mayPurge()
-        .then((may) => (may ? sweepTrashRetention(days) : 0))
-        .then(async (purged) => {
-          // If the sweep actually removed anything, the in-memory tree
-          // store is stale. The hourly scheduler tick can't see the
-          // store, so reload from here — cheap when nothing changed.
-          if (purged > 0) {
-            const { refreshTree } = await import('$lib/stores/tree-refresh');
-            await refreshTree();
-          }
-        })
-        .catch((err) => {
-          // Surface but don't block render — a failed sweep doesn't
-          // break anything user-visible, but worth knowing in dev tools.
-          console.warn('[trash-retention] sweep failed', err);
-        });
-    void sweep();
-    if (isTauri() || days === 0) return;
-    const timer = setInterval(sweep, 60 * 60_000);
-    return () => clearInterval(timer);
+    if (!backgroundReady || !mainWindow || !canWriteStorage()) return;
+    // Before then a setting holds its default, and who is signed in is open.
+    if (!profilesState.loaded || !authSession.initialised) return;
+    return keepTrashRetention();
   });
 
   $effect(() => {

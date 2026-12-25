@@ -489,6 +489,15 @@ mod tests {
     }
 
     #[test]
+    fn a_signup_with_a_broken_invite_link_is_refused_before_the_server_is_asked() {
+        for text in ["https://notes.example.org", "invite"] {
+            let err = signup_link(Some(text)).unwrap_err();
+            assert_eq!(err.reason.as_deref(), Some(REASON_NOT_A_LINK), "{text}");
+        }
+        assert!(signup_link(Some("  ")).unwrap().is_none());
+    }
+
+    #[test]
     fn mistyped_recovery_key_is_caught_before_the_server_is_asked() {
         let err = parse_recovery_key("ABCD-EFGH").unwrap_err();
         assert_eq!(err.reason.as_deref(), Some(REASON_NOT_A_RECOVERY_KEY));

@@ -271,6 +271,8 @@ const COMMAND_ACCESS: Record<`${TauriCommandName}`, CommandAccess> = {
   // Starts scheduled syncs, which write the vault.
   set_sync_schedule: 'write',
   set_trash_retention: 'write',
+  settle_trash_retention: 'write',
+  choose_trash_retention: 'write',
   spellcheck_install_dictionary: 'write',
   spellcheck_remove_dictionary: 'write',
   stop_sharing_collection: 'write',

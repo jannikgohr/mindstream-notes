@@ -51,6 +51,7 @@ export interface ServerCheckResult {
 
 type AuthSessionState =
   | { status: 'loading' }
+  | { status: 'unknown' }
   | { status: 'signedOut' }
   | { status: 'signedIn'; session: SessionInfo };
 
@@ -95,6 +96,14 @@ class AuthSessionStore {
   state = $state<AuthSessionState>({ status: 'loading' });
   initialised = $state(false);
 
+  /** Whether `current` is certain: a session that could not be read shows as
+   *  signed out too. */
+  get known(): boolean {
+    return (
+      this.state.status === 'signedIn' || this.state.status === 'signedOut'
+    );
+  }
+
   get current(): SessionInfo | null {
     return this.state.status === 'signedIn' ? this.state.session : null;
   }
@@ -112,8 +121,8 @@ export const authSession = new AuthSessionStore();
 /**
  * Pull the live session from Rust into `authSession.current`. Safe to
  * call repeatedly; the Rust side is just a file read + keyring probe.
- * Errors are swallowed and treated as "not signed in" — same fallback
- * the old per-component refresh() used.
+ * Errors are swallowed and shown as "not signed in", with
+ * `authSession.known` false.
  */
 let inFlightRefresh: Promise<void> | null = null;
 
@@ -125,7 +134,7 @@ export function refreshAuthSession(): Promise<void> {
       emitSessionChange();
     } catch (err) {
       console.warn('[auth] session refresh failed', err);
-      authSession.current = null;
+      authSession.state = { status: 'unknown' };
     } finally {
       authSession.initialised = true;
       inFlightRefresh = null;

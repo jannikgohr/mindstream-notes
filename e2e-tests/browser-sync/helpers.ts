@@ -64,6 +64,19 @@ export class NativeDevice {
     ).run(Date.now() - days * 86_400_000, title);
     db.close();
   }
+  /** Choose for the account how many days trash stays, zero for ever. The
+   *  next sync writes it. */
+  keepTrash(days: number) {
+    const db = new DatabaseSync(this.database);
+    db.prepare('UPDATE trash_retention SET pick = ?, offered = 1').run(days);
+    db.close();
+  }
+  /** The titles of the notes in the trash. */
+  trashed(): string[] {
+    return this.dump()
+      .notes.filter((note) => note.trashed)
+      .map((note) => note.title);
+  }
   /** Share the folder `folder` with `username`, who may edit it. */
   share(folder: string, username: string) {
     this.run('share', folder, username);

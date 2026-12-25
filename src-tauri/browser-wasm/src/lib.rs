@@ -610,6 +610,7 @@ impl BrowserDatabase {
                         [],
                     )?;
                 }
+                mindstream_storage_core::trash_retention::forget_reading(&conn)?;
             }
             if !is_proof {
                 receipts::install(&conn)?;

@@ -101,6 +101,7 @@ impl Db {
         // The first sync of a run asks the server about everything, see
         // `sync::changes`.
         crate::sync::forget_account_cursor(&conn)?;
+        mindstream_storage_core::trash_retention::forget_reading(&conn)?;
         Ok(Self {
             conn: mindstream_storage_core::db::Db::new(conn),
             _ownership: None,

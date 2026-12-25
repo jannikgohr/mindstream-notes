@@ -553,20 +553,24 @@ event delivery keep using Tauri.
 ## Emptying old trash
 
 A tab applies **Trash retention** itself, on start and every hour while it is
-open. Up to 0.5.1 the web app showed the setting and never purged, so a vault
-can hold trash its user expects to keep. The first sweep that would delete
-something shows a notice instead (`trash-notice.svelte.ts`), and sweeps wait
-until the user answers **OK**. Opening the setting from the notice does not
+open. Signed in, it goes by the account's value as every device does, see
+[server-design.md](server-design.md#trash-retention). The rest of this section
+is about a vault that never had an account. A signed-out one that did purges
+nothing.
+
+Up to 0.5.1 the web app showed the setting and never purged, so a vault can hold
+trash its user expects to keep. The first sweep that would delete something
+shows a notice instead (`src/lib/trash/notice.svelte.ts`), and sweeps wait until
+the user answers **OK**. Opening the setting from the notice does not
 count as an answer, and neither does choosing a longer time there. The sweep
 after OK is the next hourly one or the next start, never the moment of the
 click.
 
 Only **OK** is an answer, kept per vault under
 `notes-app:trash-notice:v1:vault:<id>`. A sweep that finds nothing to purge
-decides nothing: a new vault is empty until its user signs in, and sync can then
-bring in another device's old trash, whose purge would reach every device.
-Signing in and restoring or merging a backup forget the answer for the same
-reason. The desktop and Android apps always purged and have no notice.
+decides nothing, because old trash can still come in. Signing in and restoring
+or merging a backup forget the answer for the same reason. The desktop and
+Android apps always purged and have no such notice without an account.
 
 ## Getting data out
 

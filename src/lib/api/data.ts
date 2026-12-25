@@ -55,10 +55,13 @@ export async function openFolder(path: string): Promise<void> {
   );
 }
 
-export async function trashCounts(): Promise<TrashCounts> {
+/** What the trash holds, or only what went in more than `olderThanDays` ago. */
+export async function trashCounts(
+  olderThanDays?: number
+): Promise<TrashCounts> {
   return invokeOrFallback(
     TauriCommandName.TrashCounts,
-    undefined,
+    olderThanDays === undefined ? undefined : { olderThanDays },
     () => mockApi.trashCounts(),
     parseTrashCounts
   );
@@ -74,8 +77,8 @@ export async function emptyTrash(): Promise<TrashCounts> {
 }
 
 /**
- * Tell the Rust scheduler the current retention preference.
- * `days = 0` disables the sweep (used for the "Forever" option).
+ * Tell the Rust scheduler this device's retention preference, which counts
+ * in a vault without an account. `days = 0` keeps trash (used for the "Forever" option).
  * No-op outside Tauri: a browser tab sweeps on its own timer.
  */
 export async function setTrashRetention(days: number): Promise<void> {
@@ -87,18 +90,74 @@ export async function setTrashRetention(days: number): Promise<void> {
   );
 }
 
+/** How long the account keeps trash, in days, zero for forever. */
+export interface AccountRetention {
+  /** As a sync last read it. Null while nobody has chosen one. */
+  days: number | null;
+  /** This device's change, until a sync has written it. */
+  pick: number | null;
+  /** Whether a sync has read it since the app started. */
+  read: boolean;
+  /** Whether the vault holds an account's data, signed in or not. */
+  held: boolean;
+}
+
+const NO_ACCOUNT: AccountRetention = {
+  days: null,
+  pick: null,
+  read: false,
+  held: false
+};
+
 /**
- * Run the retention sweep right now. Returns how many top-level
- * trash items were aged out. The settings effect calls this on
- * startup so the user doesn't have to wait up to an hour for the
- * first scheduled tick to fire.
+ * Hand over this device's own setting, null when the user never chose one.
+ * It counts once per sign-in, and only if it keeps trash longer than the
+ * account's value.
  */
-export async function sweepTrashRetention(days: number): Promise<number> {
+export function settleTrashRetention(
+  days: number | null,
+  signedIn: boolean
+): Promise<AccountRetention> {
+  return invokeOrFallback(
+    TauriCommandName.SettleTrashRetention,
+    { days, signedIn },
+    () => NO_ACCOUNT,
+    parseAccountRetention
+  );
+}
+
+/**
+ * Change the account's value. The next sync writes it. `shown` is what the
+ * user was looking at, null for an account without a value: if a sync has read
+ * another one since, the longer stays.
+ */
+export function chooseTrashRetention(
+  days: number,
+  shown: number | null
+): Promise<AccountRetention> {
+  return invokeOrFallback(
+    TauriCommandName.ChooseTrashRetention,
+    { days, shown },
+    () => NO_ACCOUNT,
+    parseAccountRetention
+  );
+}
+
+/**
+ * Run the retention sweep right now, so nobody waits up to an hour for the
+ * scheduler's. Returns how many top-level trash items went. Signed in, the
+ * backend goes by the account's value and `days` does not matter; the
+ * native app works out by itself whether it is.
+ */
+export async function sweepTrashRetention(
+  days: number,
+  signedIn: boolean
+): Promise<number> {
   assertNonNegativeInteger(days, 'days');
   if (days === 0) return 0;
   return invokeOrFallback(
     TauriCommandName.SweepTrashRetention,
-    { days },
+    isTauri() ? { days } : { days, signedIn },
     () => 0,
     (value) => assertNumber(value, 'sweep_trash_retention response')
   );
@@ -289,6 +348,20 @@ function parseTrashCounts(value: unknown): TrashCounts {
   return {
     notes: assertNumber(raw.notes, 'trash counts.notes'),
     folders: assertNumber(raw.folders, 'trash counts.folders')
+  };
+}
+
+function parseAccountRetention(value: unknown): AccountRetention {
+  const raw = assertRecord(value, 'account retention');
+  const days = (field: 'days' | 'pick') =>
+    raw[field] === null
+      ? null
+      : assertNumber(raw[field], `account retention.${field}`);
+  return {
+    days: days('days'),
+    pick: days('pick'),
+    read: assertBoolean(raw.read, 'account retention.read'),
+    held: assertBoolean(raw.held, 'account retention.held')
   };
 }
 

@@ -435,7 +435,7 @@ impl VaultServer for Server {
         Ok(self.vaults.borrow().clone())
     }
 
-    fn create(&self) -> AppResult<Option<(String, bool)>> {
+    fn create(&self, _: &[u8]) -> AppResult<Option<(String, bool)>> {
         if let Some(theirs) = self.made.borrow_mut().take() {
             self.vaults.borrow_mut().push((theirs, true));
             return Ok(None);

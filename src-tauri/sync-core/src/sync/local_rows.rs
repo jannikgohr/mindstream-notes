@@ -403,6 +403,7 @@ pub(super) fn vault_has_local_work(db: &Db) -> AppResult<bool> {
                               AND space_id = 'vault')
                  OR EXISTS(SELECT 1 FROM signatures WHERE rev > pushed_rev)
                  OR EXISTS(SELECT 1 FROM favourites WHERE rev > pushed_rev)
+                 OR EXISTS(SELECT 1 FROM trash_retention WHERE pick IS NOT NULL)
                  OR EXISTS(SELECT 1 FROM sync_items
                             WHERE space_id = 'vault' AND state = 'retiring')",
             [],

@@ -946,6 +946,8 @@ pub fn run() {
                 data::empty_trash,
                 data::set_trash_retention,
                 data::sweep_trash_retention,
+                data::settle_trash_retention,
+                data::choose_trash_retention,
                 backup::backup_now,
                 backup::import_begin,
                 backup::import_cleanup,

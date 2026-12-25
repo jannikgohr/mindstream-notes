@@ -97,16 +97,16 @@ pub fn empty(conn: &mut Connection) -> AppResult<TrashCounts> {
     Ok(totals)
 }
 
-/// Purge what went to the trash more than `days` ago. Zero keeps everything.
-/// Returns how many went, as [`purge_before`] does.
-pub fn sweep(conn: &mut Connection, days: u32) -> AppResult<u32> {
-    if days == 0 {
-        return Ok(0);
-    }
-    purge_before(conn, cutoff(days))
+/// Purge what has been in the trash too long, see
+/// [`crate::trash_retention::in_force`]. Returns how many went, as
+/// [`purge_before`] does, and `None` when nothing says that trash may go.
+pub fn sweep(conn: &mut Connection, own_days: u32, signed_in: bool) -> AppResult<Option<u32>> {
+    crate::trash_retention::in_force(conn, own_days, signed_in)?
+        .map(|days| purge_before(conn, cutoff(days)))
+        .transpose()
 }
 
-/// What [`sweep`] would delete now, for `days` above zero.
+/// What went to the trash more than `days` ago.
 pub fn expired_counts(conn: &Connection, days: u32) -> AppResult<TrashCounts> {
     counts_before(conn, cutoff(days))
 }

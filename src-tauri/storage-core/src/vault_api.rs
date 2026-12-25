@@ -142,6 +142,16 @@ pub enum VaultRequest {
     EmptyTrash {},
     SweepTrashRetention {
         days: u32,
+        #[serde(default)]
+        signed_in: bool,
+    },
+    SettleTrashRetention {
+        days: Option<u32>,
+        signed_in: bool,
+    },
+    ChooseTrashRetention {
+        days: u32,
+        shown: Option<u32>,
     },
     PdfNotesMissingText {},
     PdfNoteNeedsText {
@@ -413,7 +423,15 @@ pub fn dispatch_json(conn: &mut Connection, request: VaultRequest) -> AppResult<
             None => crate::trash::counts(conn)?,
         }),
         EmptyTrash {} => result(crate::trash::empty(conn)?),
-        SweepTrashRetention { days } => result(crate::trash::sweep(conn, days)?),
+        SweepTrashRetention { days, signed_in } => {
+            result(crate::trash::sweep(conn, days, signed_in)?.unwrap_or(0))
+        }
+        SettleTrashRetention { days, signed_in } => {
+            result(crate::trash_retention::settle(conn, days, signed_in)?)
+        }
+        ChooseTrashRetention { days, shown } => {
+            result(crate::trash_retention::choose(conn, days, shown)?)
+        }
         PdfNotesMissingText {} => result(crate::pdf_text::notes_missing_text(conn)?),
         PluginEventsPending {
             plugin_id,
