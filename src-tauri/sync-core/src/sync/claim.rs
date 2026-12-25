@@ -34,6 +34,7 @@
 use super::*;
 use mindstream_storage_core::deleted_notes;
 use mindstream_storage_core::moves::{read_key, MoveKey, KEY_COLUMNS};
+use mindstream_storage_core::restored;
 
 /// How many syncs a row waits for an item of a space it may write to before
 /// it gives up: a pull of that space that failed or was paused, say.
@@ -360,6 +361,11 @@ fn give_up(conn: &Connection, table: &str, id: &str, lost: Lost) -> AppResult<()
             _ => {}
         }
     }
+    go_up_again(conn, table, id)
+}
+
+/// The row `id` lost its item and stays: it goes up as a new one.
+fn go_up_again(conn: &Connection, table: &str, id: &str) -> AppResult<()> {
     sync_items::forget(conn, kind_of(table), id)?;
     conn.execute(
         &format!(
@@ -432,6 +438,10 @@ impl Fate {
         }
     }
 
+    fn deleted_at(&self) -> Option<i64> {
+        self.order.map(|order| order.moved_at)
+    }
+
     fn beats(&self, key: &MoveKey) -> bool {
         self.order.is_none_or(|order| order.is_later_than(key))
     }
@@ -444,7 +454,8 @@ impl Fate {
 /// send: the item it was moved to makes it again. One that holds unsent
 /// changes waits for that item, see [`wait_for`]. A note deleted for good
 /// goes, unless it holds unsent changes: an edit wins over a delete, see
-/// [`give_up`]. A folder deleted for good goes, see [`drop_folder`].
+/// [`give_up`]. A folder deleted for good goes, see [`drop_folder`], unless
+/// it was restored here meanwhile: it stays with what is in it (`restored`).
 ///
 /// A move this device has queued from the same item meets the other one,
 /// see [`resolve_pending`]. A delete nothing here was waiting for is kept
@@ -562,8 +573,11 @@ fn deleted_item(
     }
     if let Some(id) = home {
         matched = true;
+        let restored =
+            fate.moved_to.is_none() && restored::keeps(conn, table, &id, fate.deleted_at())?;
         // What is not of this space has no say in whether the folder goes.
         if table == "collections"
+            && !restored
             && (fate.moved_to.is_some()
                 || mindstream_storage_core::sharing::is_share_anchor(conn, &id)?)
         {
@@ -585,6 +599,7 @@ fn deleted_item(
             {
                 wait_for(conn, table, &id, &here, to)?
             }
+            None if restored => go_up_again(conn, table, &id)?,
             None if edited || table == "collections" => give_up(conn, table, &id, Lost::Deleted)?,
             _ => {
                 conn.execute(&format!("DELETE FROM {table} WHERE id = ?1"), params![id])?;
@@ -645,10 +660,11 @@ fn keep_other_spaces(conn: &Connection, id: &str) -> AppResult<()> {
 ///   that is the other, the row waits for its item, see [`wait_for`]. When
 ///   it is this one, it goes on from that item: the delete queued here now
 ///   names it, and the push deletes it.
-/// - the other one deleted the row for good. A folder goes, see
-///   [`drop_folder`]. A later delete wins over the move of a note and the
-///   note goes, unless it was changed after the delete. The move otherwise
-///   stands, as a new item where it went.
+/// - the other one deleted the row for good. What was restored here first
+///   stays (`restored`). A folder goes otherwise, see [`drop_folder`]. A
+///   later delete wins over the move of a note and the note goes, unless it
+///   was changed after the delete. The move otherwise stands, as a new item
+///   where it went.
 ///
 /// For a delete for good this device made, against a move made without
 /// knowing of it: a folder's delete stands, and the later of the two for a
@@ -662,14 +678,20 @@ fn resolve_pending(
     fate: &Fate,
 ) -> AppResult<bool> {
     let kind = kind_of(table);
-    type Queued = (Option<String>, Option<i64>, Option<String>);
+    type Queued = (
+        Option<String>,
+        Option<i64>,
+        Option<String>,
+        bool,
+        Option<String>,
+    );
     let queued: Vec<Queued> = {
         let mut stmt = conn.prepare(
-            "SELECT row_id, deleted_at, etag FROM sync_items
+            "SELECT row_id, deleted_at, etag, from_trash, from_folder FROM sync_items
               WHERE kind = ?1 AND uid = ?2 AND space_id = ?3 AND state = 'retiring'",
         )?;
         let rows = stmt.query_map(params![kind, uid, spaces::id(scope)], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
         })?;
         rows.collect::<rusqlite::Result<_>>()?
     };
@@ -688,7 +710,7 @@ fn resolve_pending(
         )?;
         Ok(())
     };
-    for (row_id, deleted_at, seen) in queued {
+    for (row_id, deleted_at, seen, from_trash, from_folder) in queued {
         let moving = match row_id.as_deref() {
             Some(id) => row(conn, table, id)?
                 .filter(|row| row.scope.as_deref() != scope && row.uid.is_none()),
@@ -712,6 +734,8 @@ fn resolve_pending(
                     }
                     // This move goes on from where the other put the row.
                     Some(to) => go_on_from(conn, table, &id, to)?,
+                    // Restored here first: it goes up where the move put it.
+                    None if restored::keeps(conn, table, &id, fate.deleted_at())? => {}
                     // A folder shared since stays, as the share.
                     None if table == "collections" => {
                         if !mindstream_storage_core::sharing::is_share_anchor(conn, &id)? {
@@ -759,6 +783,16 @@ fn resolve_pending(
                     )
                     .optional()?;
                 let seen = match copy {
+                    // Moved out of the trash this device deleted it from,
+                    // and so restored first.
+                    Some((copy, _))
+                        if from_trash
+                            && copy == row_id
+                            && !restored::in_trash(conn, table, &copy)? =>
+                    {
+                        restored::let_go(conn, &copy)?;
+                        continue;
+                    }
                     Some((copy, etag)) if copy == row_id => {
                         if table == "collections" {
                             // A folder the other device shared stays, as
@@ -786,9 +820,19 @@ fn resolve_pending(
                 };
                 conn.execute(
                     "INSERT OR REPLACE INTO sync_items
-                        (space_id, uid, kind, state, row_id, etag, deleted_at)
-                     VALUES (?1, ?2, ?3, 'retiring', ?4, ?5, ?6)",
-                    params![there, to.uid, kind, row_id, seen, deleted_at],
+                        (space_id, uid, kind, state, row_id, etag, deleted_at, from_trash,
+                         from_folder)
+                     VALUES (?1, ?2, ?3, 'retiring', ?4, ?5, ?6, ?7, ?8)",
+                    params![
+                        there,
+                        to.uid,
+                        kind,
+                        row_id,
+                        seen,
+                        deleted_at,
+                        from_trash,
+                        from_folder
+                    ],
                 )?;
                 follow_seen(conn, &to.space, &to.uid)?;
             }
@@ -934,6 +978,33 @@ fn delete_asset(conn: &Connection, etebase_uid: &str, scope: Option<&str>) -> Ap
         params![space, id],
     )?;
     Ok(())
+}
+
+/// The item of the row `id`, in the folder `parent`, came in a pull. If it is
+/// out of the trash that this device deleted it from, somebody restored it
+/// and could not know of the delete: that is dropped, see
+/// [`restored::let_go`]. A row whose folder is in the trash here, or was
+/// deleted from it, comes out when that folder does.
+pub(super) fn restored_elsewhere(
+    conn: &Connection,
+    id: &str,
+    parent: Option<&str>,
+    trashed: bool,
+) -> AppResult<()> {
+    if !restored::deletes(conn, id)? {
+        return Ok(());
+    }
+    if trashed {
+        return restored::in_trash_with(conn, id, None);
+    }
+    if let Some(parent) = parent {
+        if restored::deletes(conn, parent)?
+            || mindstream_storage_core::trash::collection_is_trashed(conn, parent)?
+        {
+            return restored::in_trash_with(conn, id, Some(parent));
+        }
+    }
+    restored::let_go(conn, id)
 }
 
 /// Drop the delete queued here for the item `uid` of `scope`.

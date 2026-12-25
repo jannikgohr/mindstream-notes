@@ -60,6 +60,11 @@ even when the other device moved the folder somewhere else meanwhile. A
 subfolder or note added on another device after yours last synced is kept at
 the top too.
 
+A folder someone took out of the trash does come back. If one device restores
+it while another deletes it for good, by hand or because the trash was old
+enough, the folder stays with everything the restoring device has in it. If
+that device had already synced the delete, there is nothing left to restore.
+
 If someone moved the note to a place your device can't follow, such as their
 own notes or a folder you can only view, it stays where they put it. Your edit
 is kept as a copy where the note used to be, named `<title> (conflict, <date>)`.

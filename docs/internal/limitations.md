@@ -140,7 +140,8 @@ encrypted metadata, became of it:
   instead, by its own delete, the row is deleted for good (below).
 - **Deleted for good**: for a note, the edit wins over the delete, in every
   space. The note goes up again under its id (`give_up` with
-  `Lost::Deleted`). A folder stays deleted, see below.
+  `Lost::Deleted`). A folder stays deleted unless it was restored here, see
+  below.
 - **Moved where this device cannot follow**: into a folder this account can
   only read or a space it does not have, on from the item it waited for, or
   `awaiting` for three syncs with no item coming. The id went with the
@@ -493,7 +494,7 @@ the same text see the same ids throughout.
   keeps nothing.
 - **A deleted folder stays deleted, and takes no note with it.** A folder
   deleted for good goes on every device, whatever this one did to it or in
-  it since: nothing revives it, puts it up again or keeps it for later.
+  it since. Only taking it out of the trash keeps it (below).
   Deleting a folder's row deletes the rows in it, so what is directly in it
   first goes to the top of its own space, as it is (`claim::drop_folder`),
   and meets its own delete there: the deleting device sends one for every
@@ -511,6 +512,40 @@ the same text see the same ids throughout.
   this account sends its changed notes to the vault, as below. If the delete was half of a move, the folder's copy in the other
   space claims the row, and what was made in it and never went up follows
   it there (`apply_folder_payload`).
+- **A folder restored from the trash wins over its delete.** One device
+  restores the folder while another, which has not seen that, deletes it for
+  good. The folder stays with what the restoring device has in it, whichever
+  syncs first (`storage-core/src/restored.rs`). Nothing in the protocol says
+  "restored", so each device goes by what it knows itself:
+  - The one that restored remembers when the restore went out. A delete made
+    before that, or arriving while the restore is unsent, does not count: the
+    folder and what is in it go up again as new items under the same ids.
+    The two times come from two clocks, so a device whose clock is ahead can
+    have a delete taken for a later one — _known limitation_.
+  - The one that deleted marks each delete it queued for something the server
+    had in the trash, with the folder it was in. When it pulls that folder
+    outside of the trash, it drops those deletes and reads the space from the
+    start (`restored::let_go`), as a pull passes over what a delete is
+    queued for.
+  - The one that deleted gives up only what the server had in the trash. A
+    folder it trashed itself and never sent is outside of the trash
+    everywhere else, without anyone having restored it.
+  - Restoring a subfolder keeps that subfolder and lets the rest go.
+  - A subfolder moved out of the restored folder stays as well
+    (`restored::moving`).
+  - An attachment's delete says nothing of the trash. It waits until the
+    space was read again, and goes only if no note there shows the
+    attachment (`came_back` in `sync/apply/assets.rs`).
+  - Something trashed on its own inside the folder stays deleted.
+  - A device that already applied the delete has nothing to restore, and
+    nothing it dropped comes back unless a device that still has it restores
+    the folder.
+  - A subfolder one device moves into a new folder inside the trashed one,
+    before it learns of the trashing, stays with that new folder at the top
+    when another device empties the trash, though nobody restored it —
+    _known limitation_.
+  - A note deleted for good on its own on one device, while another restores
+    the folder it was in, comes back with the folder — _known limitation_.
 
 ### The trash is a mark on the row — _by design_
 

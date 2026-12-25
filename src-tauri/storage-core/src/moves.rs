@@ -240,6 +240,7 @@ pub fn deleted(conn: &Connection, table: &str, id: &str) -> AppResult<()> {
           WHERE row_id = ?1 AND kind IN ('note', 'folder') AND state = 'retiring'",
         params![id, deleted_at],
     )?;
+    crate::restored::deleting(conn, table, id)?;
     if table == "notes" {
         let space: String = conn.query_row(
             "SELECT space_id FROM notes WHERE id = ?1",

@@ -99,6 +99,8 @@ fn write_claimed(
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
         let c = &tx;
+        let parent = payload.parent_folder_id.as_deref();
+        restored_elsewhere(c, &payload.id, parent, payload.trashed_at.is_some())?;
         let claim = may_write(
             c,
             "notes",

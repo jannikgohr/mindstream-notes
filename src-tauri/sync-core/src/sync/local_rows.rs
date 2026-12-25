@@ -383,6 +383,35 @@ pub(super) fn save_cursor(db: &Db, scope: Option<&str>, stoken: Option<&str>) ->
     })
 }
 
+/// Drop the cursor of the space `scope` if it is to be read again
+/// (`restored`). It stays marked until [`was_read`].
+pub(super) fn read_again(db: &Db, scope: Option<&str>) -> AppResult<()> {
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE spaces SET stoken = NULL, read_again = 2 WHERE id = ?1 AND read_again > 0",
+            params![spaces::id(scope)],
+        )?;
+        Ok(())
+    })
+}
+
+/// A pull of the space `scope` went through. Returns whether something it
+/// brought asks for another one from the start.
+pub(super) fn was_read(db: &Db, scope: Option<&str>) -> AppResult<bool> {
+    db.with_conn(|c| {
+        let scope = spaces::id(scope);
+        c.execute(
+            "UPDATE spaces SET read_again = 0 WHERE id = ?1 AND read_again = 2",
+            [scope],
+        )?;
+        Ok(c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM spaces WHERE id = ?1 AND read_again = 1)",
+            [scope],
+            |r| r.get(0),
+        )?)
+    })
+}
+
 // ---------- what waits to be sent ----------
 //
 // A sync only visits a space the server changed or this device has work
@@ -404,6 +433,7 @@ pub(super) fn vault_has_local_work(db: &Db) -> AppResult<bool> {
                  OR EXISTS(SELECT 1 FROM signatures WHERE rev > pushed_rev)
                  OR EXISTS(SELECT 1 FROM favourites WHERE rev > pushed_rev)
                  OR EXISTS(SELECT 1 FROM trash_retention WHERE pick IS NOT NULL)
+                 OR EXISTS(SELECT 1 FROM spaces WHERE id = 'vault' AND read_again > 0)
                  OR EXISTS(SELECT 1 FROM sync_items
                             WHERE space_id = 'vault' AND state = 'retiring')",
             [],
@@ -428,6 +458,8 @@ pub(super) fn scopes_with_local_work(db: &Db) -> AppResult<Vec<String>> {
              UNION
              SELECT space_id FROM sync_items
               WHERE space_id != 'vault' AND state = 'retiring'
+             UNION
+             SELECT id FROM spaces WHERE id != 'vault' AND read_again > 0
              ORDER BY 1",
         )?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;

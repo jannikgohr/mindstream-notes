@@ -49,9 +49,14 @@ pub(in crate::sync) fn apply_asset_payload(
             params![uid, space],
             |r| r.get(0),
         )?;
-        if retired {
-            return Ok(ApplyAssetOutcome::Skipped);
-        }
+        let owner = if retired {
+            match came_back(&tx, payload, uid, scope)? {
+                Some(owner) => owner,
+                None => return Ok(ApplyAssetOutcome::Skipped),
+            }
+        } else {
+            payload.owning_note_id.clone()
+        };
 
         // FK gate: skip orphan assets rather than aborting the whole
         // pull. A pull applies every note it brings before any asset,
@@ -70,15 +75,15 @@ pub(in crate::sync) fn apply_asset_payload(
                     "SELECT space_id, {} FROM notes n WHERE id = ?1",
                     mindstream_storage_core::spaces::read_only_sql("n.space_id")
                 ),
-                params![payload.owning_note_id],
+                params![owner],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
         let follows = match &home {
             Some((home, _)) if home == space => false,
             Some((_, false)) => {
-                left_space(&tx, &payload.owning_note_id, scope)?
-                    && crate::assets::shown_by(&tx, &payload.owning_note_id)?.contains(&payload.id)
+                left_space(&tx, &owner, scope)?
+                    && crate::assets::shown_by(&tx, &owner)?.contains(&payload.id)
             }
             _ => false,
         };
@@ -86,7 +91,7 @@ pub(in crate::sync) fn apply_asset_payload(
             log::debug!(
                 "[sync] asset {} references missing note {}; deferring",
                 payload.id,
-                payload.owning_note_id
+                owner
             );
             tx.commit()?;
             return Ok(ApplyAssetOutcome::Orphaned);
@@ -149,7 +154,7 @@ pub(in crate::sync) fn apply_asset_payload(
                      WHERE space_id = ?6 AND id = ?8"
                 ),
                 params![
-                    payload.owning_note_id,
+                    owner,
                     payload.mime_type,
                     payload.bytes,
                     payload.size,
@@ -168,7 +173,7 @@ pub(in crate::sync) fn apply_asset_payload(
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, 1, ?8, ?9, ?10)",
                 params![
                     payload.id,
-                    payload.owning_note_id,
+                    owner,
                     payload.mime_type,
                     payload.bytes,
                     payload.size,
@@ -180,12 +185,19 @@ pub(in crate::sync) fn apply_asset_payload(
                 ],
             )?;
         }
+        if owner != payload.owning_note_id {
+            // A device without the note it names would pass it over.
+            tx.execute(
+                "UPDATE assets SET rev = rev + 1 WHERE space_id = ?1 AND id = ?2",
+                params![space, payload.id],
+            )?;
+        }
         sync_items::set_live(&tx, "asset", &payload.id, space, uid, etag)?;
         // Asset lifetime is driven by asset_refs, so a freshly pulled blob
         // needs a row or the next sweep would treat it as unreferenced and
         // delete what we just downloaded. The payload's owning note is
         // confirmed to exist by the FK gate above.
-        crate::assets::add_ref(&tx, &payload.id, &payload.owning_note_id)?;
+        crate::assets::add_ref(&tx, &payload.id, &owner)?;
 
         // Notes and assets live in separate remote collections. Notes are
         // normally pulled first, so every already-present body that names this
@@ -208,16 +220,44 @@ pub(in crate::sync) fn apply_asset_payload(
             crate::assets::register_body_refs(&tx, &note_id, &body)?;
         }
         if follows {
-            mindstream_storage_core::sharing::bring_shown_asset(
-                &tx,
-                &payload.owning_note_id,
-                space,
-                &payload.id,
-            )?;
+            mindstream_storage_core::sharing::bring_shown_asset(&tx, &owner, space, &payload.id)?;
         }
         tx.commit()?;
         Ok(ApplyAssetOutcome::Applied(payload.id.clone()))
     })
+}
+
+/// Whether the attachment, whose item `uid` this device was to delete, went
+/// with a note that was deleted here and is back since (`restored`). The
+/// delete is dropped then. Returns the note it belongs to now: the one it
+/// names, or one that shows it if that is not here.
+fn came_back(
+    conn: &Connection,
+    payload: &AssetPayload,
+    uid: &str,
+    scope: Option<&str>,
+) -> AppResult<Option<String>> {
+    let space = spaces::id(scope);
+    let Some(shows) = crate::assets::live_note_referencing_asset(conn, &payload.id, scope)? else {
+        return Ok(None);
+    };
+    let home = crate::assets::note_space(conn, &payload.owning_note_id)?;
+    let owner = if home.as_deref() == Some(space) {
+        payload.owning_note_id.clone()
+    } else {
+        shows
+    };
+    // With an item or a row of its own left, it is another one's double.
+    let dropped = conn.execute(
+        "DELETE FROM sync_items
+          WHERE kind = 'asset' AND uid = ?1 AND space_id = ?2 AND row_id = ?3
+            AND NOT EXISTS(SELECT 1 FROM sync_items
+                            WHERE kind = 'asset' AND row_id = ?3 AND space_id = ?2
+                              AND state = 'live')
+            AND NOT EXISTS(SELECT 1 FROM assets WHERE space_id = ?2 AND id = ?3)",
+        params![uid, space, payload.id],
+    )?;
+    Ok((dropped > 0).then_some(owner))
 }
 
 /// Whether this device moved the note `id` out of the space `scope` and its
