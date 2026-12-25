@@ -8948,7 +8948,6 @@ with the source, and the bundle may carry another.
   @swc/helpers 0.5.21 (Apache-2.0, inside pdfmake)
   @tauri-apps/api 2.11.0 (Apache-2.0 OR MIT)
   @tauri-apps/plugin-process 2.3.1 (MIT OR Apache-2.0)
-  @tauri-apps/plugin-shell 2.3.5 (MIT OR Apache-2.0)
   @tauri-apps/plugin-updater 2.10.1 (MIT OR Apache-2.0)
   @ungap/structured-clone 1.4.0 (ISC)
   @upsetjs/venn.js 2.0.0 (MIT)
@@ -13593,7 +13592,6 @@ MIT OR Apache-2.0
 -------------------------------------------------------------------------------
 npm packages:
   @tauri-apps/plugin-process 2.3.1
-  @tauri-apps/plugin-shell 2.3.5
   @tauri-apps/plugin-updater 2.10.1
 
 SPDXVersion: SPDX-2.1

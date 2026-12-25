@@ -142,7 +142,6 @@
     "@tauri-apps/api": "^2.11.0",
     "@tauri-apps/plugin-autostart": "~2",
     "@tauri-apps/plugin-process": "^2.3.1",
-    "@tauri-apps/plugin-shell": "^2.0.1",
     "@tauri-apps/plugin-updater": "^2.10.1",
     "bits-ui": "2.19.5",
     "clsx": "^2.1.1",

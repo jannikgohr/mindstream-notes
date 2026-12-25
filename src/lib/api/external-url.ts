@@ -1,19 +1,16 @@
 import { invokeTauri, isTauri, TauriCommandName } from './core';
 
 /**
- * Open a link from note content in the system browser. Only navigational
- * schemes go through; a file: or javascript: URL written into a document
- * is ignored.
+ * Open a link from note content outside the app. The native apps hand it to
+ * the system, and `src-tauri/src/external_url.rs` holds the list of the links
+ * they open: web, mail and phone links and those of some other apps. A
+ * browser gets web, mail and phone links in a new tab.
  */
 export async function openExternalUrl(url: string): Promise<void> {
-  if (!/^(https?:|mailto:|tel:)/i.test(url)) return;
   try {
-    if (isTauri() && /android/i.test(navigator.userAgent)) {
+    if (isTauri()) {
       await invokeTauri(TauriCommandName.OpenExternalUrl, { url });
-    } else if (isTauri()) {
-      const { open } = await import('@tauri-apps/plugin-shell');
-      await open(url);
-    } else if (typeof window !== 'undefined') {
+    } else if (/^(https?:|mailto:|tel:)/i.test(url)) {
       window.open(url, '_blank', 'noopener,noreferrer');
     }
   } catch (err) {

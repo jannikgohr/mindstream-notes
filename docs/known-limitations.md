@@ -175,6 +175,16 @@ ignoring case and notes in the trash. If several notes share that title, it
 opens the one edited most recently, so the target can change as you rename
 or edit notes.
 
+### Links into other apps open only for some apps
+
+_By design._ In the desktop and Android apps, a click on a link opens web pages,
+mail addresses and phone numbers, and items in Zotero, DEVONthink, Obsidian,
+Logseq, Joplin, Bear, Evernote, Things and Todoist. The other app has to be
+installed. Any other link, such as `file:` or `vscode:`, stays in the note but
+a click on it does nothing, because anyone who can edit a shared note chooses
+its links and some apps run commands from one. In the web app the browser
+decides, and usually asks before it starts another app.
+
 ## Drawing canvases
 
 ### X, Reddit and GitHub Gist embeds don't show

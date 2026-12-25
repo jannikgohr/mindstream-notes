@@ -14,8 +14,8 @@ export function schemeOf(address: string): string | null {
 
 /**
  * Whether `address` may be a link. A `javascript:`, `data:` or `vbscript:`
- * address holds the code or page itself. Any other scheme stays, so links into
- * apps such as `zotero://` or `obsidian://` keep working.
+ * address holds the code or page itself. Any other scheme stays a link, also
+ * one that the native apps do not open.
  */
 export function isLinkAddress(address: string): boolean {
   return !['javascript', 'data', 'vbscript'].includes(schemeOf(address) ?? '');
@@ -41,8 +41,9 @@ export function outsideUrl(address: string): URL | null {
 /**
  * Follow the links inside `host` without giving up the page the app runs in.
  * A web view would load the website in place of the app, so there the system
- * opens web, mail and phone links and the rest do nothing. A browser opens web
- * links in a new tab, and asks before it starts another app.
+ * opens the links listed in `src-tauri/src/external_url.rs` and the rest do
+ * nothing. A browser opens web links in a new tab, and asks before it starts
+ * another app.
  *
  * `addressOf` names the address of a link element, or null to leave the click
  * alone.

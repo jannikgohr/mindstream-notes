@@ -49,7 +49,6 @@ mod e2e_picker;
 pub mod environment;
 pub mod error;
 pub mod export_session;
-#[cfg(target_os = "android")]
 mod external_url;
 mod file_lock;
 #[cfg(desktop)]
@@ -822,7 +821,6 @@ pub fn run() {
                 // newly-activated vault (desktop relaunches from JS instead).
                 #[cfg(target_os = "android")]
                 app_restart::restart_app,
-                #[cfg(target_os = "android")]
                 external_url::open_external_url,
                 // Auth (Etebase)
                 auth::etebase_login,
