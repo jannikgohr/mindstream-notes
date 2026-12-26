@@ -5,6 +5,7 @@
 //! the caller then leaves the stoken where it is and retries next sync.
 
 use super::*;
+use mindstream_storage_core::asset_links::AssetLinks;
 
 pub(in crate::sync) enum ApplyAssetOutcome {
     /// Row was written (insert or update). Carries the asset id so the
@@ -21,9 +22,7 @@ pub(in crate::sync) enum ApplyAssetOutcome {
     Skipped,
 }
 
-/// Apply a decoded asset payload to local SQLite. Split out from `apply_asset`
-/// so reference reconciliation can be tested without constructing an Etebase
-/// item.
+/// Apply one decoded asset payload to local SQLite, see [`write_asset`].
 pub(in crate::sync) fn apply_asset_payload(
     db: &Db,
     payload: &AssetPayload,
@@ -31,15 +30,29 @@ pub(in crate::sync) fn apply_asset_payload(
     etag: &str,
     scope: Option<&str>,
 ) -> AppResult<ApplyAssetOutcome> {
-    let space = spaces::id(scope);
     let content_hash = crate::assets::content_hash(&payload.bytes);
+    let mut links = AssetLinks::default();
+    db.with_conn(|c| write_asset(c, payload, &content_hash, uid, etag, scope, &mut links))
+}
+
+/// Write a pulled asset, and the reference row of every note that names it.
+/// `content_hash` is worked out off the lock, and `links` is kept for the
+/// next asset: reading what the notes name means reading all of them.
+pub(in crate::sync) fn write_asset(
+    conn: &Connection,
+    payload: &AssetPayload,
+    content_hash: &str,
+    uid: &str,
+    etag: &str,
+    scope: Option<&str>,
+    links: &mut AssetLinks,
+) -> AppResult<ApplyAssetOutcome> {
+    let space = spaces::id(scope);
     let now = mindstream_storage_core::time::now_ms();
     let created = wire_time(payload.created).unwrap_or(now);
     let modified = wire_time(payload.modified).unwrap_or(now);
 
-    db.with_conn_mut(|c| {
-        let tx = c.transaction()?;
-
+    in_transaction(conn, |tx| {
         // An item queued for deletion here is retired, as for a folder. Its
         // row waits to go up as a new item, and must not go back under this
         // one and lose its place in the next push.
@@ -50,7 +63,7 @@ pub(in crate::sync) fn apply_asset_payload(
             |r| r.get(0),
         )?;
         let owner = if retired {
-            match came_back(&tx, payload, uid, scope)? {
+            match came_back(tx, payload, uid, scope)? {
                 Some(owner) => owner,
                 None => return Ok(ApplyAssetOutcome::Skipped),
             }
@@ -82,8 +95,8 @@ pub(in crate::sync) fn apply_asset_payload(
         let follows = match &home {
             Some((home, _)) if home == space => false,
             Some((_, false)) => {
-                left_space(&tx, &owner, scope)?
-                    && crate::assets::shown_by(&tx, &owner)?.contains(&payload.id)
+                left_space(tx, &owner, scope)?
+                    && crate::assets::shown_by(tx, &owner)?.contains(&payload.id)
             }
             _ => false,
         };
@@ -93,7 +106,6 @@ pub(in crate::sync) fn apply_asset_payload(
                 payload.id,
                 owner
             );
-            tx.commit()?;
             return Ok(ApplyAssetOutcome::Orphaned);
         }
 
@@ -127,7 +139,6 @@ pub(in crate::sync) fn apply_asset_payload(
                 params![space, lose, payload.id, lose_etag],
             )?;
             if keep != uid {
-                tx.commit()?;
                 return Ok(ApplyAssetOutcome::Skipped);
             }
         }
@@ -192,37 +203,19 @@ pub(in crate::sync) fn apply_asset_payload(
                 params![space, payload.id],
             )?;
         }
-        sync_items::set_live(&tx, "asset", &payload.id, space, uid, etag)?;
+        sync_items::set_live(tx, "asset", &payload.id, space, uid, etag)?;
         // Asset lifetime is driven by asset_refs, so a freshly pulled blob
         // needs a row or the next sweep would treat it as unreferenced and
         // delete what we just downloaded. The payload's owning note is
         // confirmed to exist by the FK gate above.
-        crate::assets::add_ref(&tx, &payload.id, &owner)?;
+        crate::assets::add_ref(tx, &payload.id, &owner)?;
 
-        // Notes and assets live in separate remote collections. Notes are
-        // normally pulled first, so every already-present body that names this
-        // asset must gain its reference now. The LIKE probe avoids parsing
-        // every note for every blob; register_body_refs performs the exact
-        // parse and harmlessly rejects false candidates. A drawing, ink or PDF
-        // names it in its state, which the probe cannot see.
-        let candidate_notes = {
-            let pattern = format!("%{}%", payload.id);
-            let mut stmt = tx.prepare(
-                "SELECT id, body FROM notes
-                 WHERE (body LIKE ?1 OR note_kind IN ('ink', 'pdf', 'freeform')) AND space_id = ?2",
-            )?;
-            let rows = stmt.query_map(params![pattern, space], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()?
-        };
-        for (note_id, body) in candidate_notes {
-            crate::assets::register_body_refs(&tx, &note_id, &body)?;
-        }
+        // Notes are pulled first, and none of them could get its reference
+        // to an asset that was not here (`register_body_refs`).
+        links.register(tx, space, &payload.id)?;
         if follows {
-            mindstream_storage_core::sharing::bring_shown_asset(&tx, &owner, space, &payload.id)?;
+            mindstream_storage_core::sharing::bring_shown_asset(tx, &owner, space, &payload.id)?;
         }
-        tx.commit()?;
         Ok(ApplyAssetOutcome::Applied(payload.id.clone()))
     })
 }
