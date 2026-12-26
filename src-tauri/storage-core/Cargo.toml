@@ -23,6 +23,7 @@ serde = { version = "1", features = ["derive"] }
 yrs = "0.26"
 mindstream-ink = { path = "../ink", default-features = false }
 similar = "3"
+memchr = "2"
 # perf-dfa costs the web app's storage Wasm 100 KB. Without it a search result
 # from a 200 KB note takes Firefox over a second.
 regex = { version = "1", default-features = false, features = ["std", "perf-cache", "perf-dfa", "unicode-perl", "unicode-gencat"] }
@@ -35,6 +36,9 @@ flate2 = "1"
 base64 = "0.22"
 unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4", "js"] }
+
+[dev-dependencies]
+rusqlite = { version = "=0.39.0", features = ["trace"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rusqlite = { version = "=0.39.0", features = ["bundled"] }

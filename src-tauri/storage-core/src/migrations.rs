@@ -846,6 +846,28 @@ const MIGRATIONS: &[Migration] = &[
         ALTER TABLE spaces ADD COLUMN read_again INTEGER NOT NULL DEFAULT 0;
     "#,
     },
+    Migration {
+        to: 11,
+        sql: r#"
+        -- Only what is in the trash. With every note in it, SQLite took it
+        -- for each query of notes outside the trash, and so read them all.
+        DROP INDEX idx_notes_trashed;
+        CREATE INDEX idx_notes_trashed ON notes(trashed_at) WHERE trashed_at IS NOT NULL;
+        -- Notes whose text is still to be extracted (`pdf_text`).
+        CREATE INDEX idx_notes_without_pdf_text ON notes(id)
+            WHERE note_kind IN ('pdf', 'ink') AND pdf_text IS NULL;
+        -- Notes that wait for an item of another space (`sync::claim`).
+        CREATE INDEX idx_notes_waiting ON notes(awaits_space, awaits_uid)
+            WHERE claim != 'home';
+        -- `claim` is no part of a summary. With it, a sync can compare each
+        -- note's space with its folder's (`sync::claim`) in the index alone.
+        DROP INDEX idx_notes_summary;
+        CREATE INDEX idx_notes_summary ON notes(
+            parent_collection_id, position, title, id, created, modified,
+            trashed_at, space_id, note_kind, payload_schema, claim
+        );
+    "#,
+    },
 ];
 
 /// What a database file is to this app.
@@ -942,18 +964,20 @@ pub fn run_seeded(
     if created {
         seed(&tx)?;
     }
+    // Enforcement was off for the migrations only. The check reads the whole
+    // database, so a start that migrated nothing goes without.
+    if current < latest_version() {
+        check_foreign_keys(&tx)?;
+    }
     tx.commit()?;
 
     conn.pragma_update(None, "foreign_keys", "ON")?;
-    // Surface integrity violations early instead of letting them bite at
-    // the next CRUD call.
-    check_foreign_keys(conn)?;
     crate::note_schema::install(conn)?;
     Ok(created)
 }
 
 /// Fail if any row violates a foreign key, naming what broke.
-fn check_foreign_keys(conn: &Connection) -> AppResult<()> {
+pub fn check_foreign_keys(conn: &Connection) -> AppResult<()> {
     let mut stmt = conn.prepare("PRAGMA foreign_key_check")?;
     let violations = stmt
         .query_map([], |row| {
@@ -981,7 +1005,7 @@ fn check_foreign_keys(conn: &Connection) -> AppResult<()> {
         detail.push_str(&format!(", … and {} more", violations.len() - shown));
     }
     Err(AppError::InvalidArg(format!(
-        "database failed its foreign-key check after migration ({} violation(s)): {detail}",
+        "database failed its foreign-key check ({} violation(s)): {detail}",
         violations.len()
     )))
 }
@@ -1003,14 +1027,10 @@ mod fk_check_tests {
         check_foreign_keys(&conn).expect("no violations");
     }
 
-    #[test]
-    fn reports_the_offending_table_and_parent() {
-        let mut conn = Connection::open_in_memory().unwrap();
-        run(&mut conn).unwrap();
-
-        // Insert an orphan behind SQLite's back: enforcement off, so the row
-        // lands, exactly like a migration that rebuilds a referenced table
-        // and leaves a dangling child.
+    /// Insert an orphan behind SQLite's back: enforcement off, so the row
+    /// lands, exactly like a migration that rebuilds a referenced table
+    /// and leaves a dangling child.
+    fn orphan(conn: &Connection) {
         conn.pragma_update(None, "foreign_keys", "OFF").unwrap();
         conn.execute(
             "INSERT INTO notes (id, parent_collection_id, title, body, position, created, modified)
@@ -1019,6 +1039,60 @@ mod fk_check_tests {
         )
         .unwrap();
         conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+    }
+
+    #[test]
+    fn a_start_checks_the_whole_database_only_when_it_migrates() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let checks = |conn: &mut Connection| {
+            crate::db::statements_of(conn, |conn| run(conn).unwrap())
+                .iter()
+                .filter(|sql| sql.contains("foreign_key_check"))
+                .count()
+        };
+        assert_eq!(checks(&mut conn), 1);
+        assert_eq!(checks(&mut conn), 0);
+    }
+
+    #[test]
+    fn a_migration_that_leaves_an_orphan_is_undone() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::search::install(&conn).unwrap();
+        for m in MIGRATIONS.iter().filter(|m| m.to < latest_version()) {
+            conn.execute_batch(m.sql).unwrap();
+        }
+        conn.pragma_update(None, "application_id", APPLICATION_ID)
+            .unwrap();
+        let before = latest_version() - 1;
+        conn.pragma_update(None, "user_version", before).unwrap();
+        orphan(&conn);
+
+        run(&mut conn).expect_err("must reject the orphan");
+        let after: u32 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(after, before);
+    }
+
+    #[test]
+    fn a_backup_of_this_version_is_checked_though_nothing_migrates() {
+        let open = || {
+            let mut conn = Connection::open_in_memory().unwrap();
+            run(&mut conn).unwrap();
+            conn
+        };
+        let live = open();
+        let mut staged = open();
+        crate::backup::prepare_staged(&mut staged, &live).unwrap();
+        orphan(&staged);
+        crate::backup::prepare_staged(&mut staged, &live).expect_err("must reject the orphan");
+    }
+
+    #[test]
+    fn reports_the_offending_table_and_parent() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        run(&mut conn).unwrap();
+        orphan(&conn);
 
         let err = check_foreign_keys(&conn).expect_err("must reject the orphan");
         let message = err.to_string();
@@ -1034,6 +1108,75 @@ mod fk_check_tests {
             message.contains("1 violation"),
             "counts the violations, got: {message}"
         );
+    }
+}
+
+#[cfg(test)]
+mod index_tests {
+    use super::*;
+    use crate::db::statements_of;
+
+    fn plan(conn: &Connection, sql: &str) -> String {
+        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        // No parameter is bound, whatever the statement takes.
+        let rows = stmt.raw_query().mapped(|row| row.get::<_, String>(3));
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+            .join("\n")
+    }
+
+    /// The plan of the first statement `run` runs that reads `active_notes`.
+    fn plan_of<T>(conn: &mut Connection, run: impl FnOnce(&mut Connection) -> T) -> String {
+        let ran = statements_of(conn, run);
+        let sql = ran.iter().find(|sql| sql.contains("FROM active_notes"));
+        plan(conn, sql.unwrap())
+    }
+
+    /// Each of these runs again and again in the background, on a vault
+    /// where nothing is left to do.
+    #[test]
+    fn what_runs_in_the_background_reads_an_index_and_not_every_note() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        run(&mut conn).unwrap();
+
+        let events = plan_of(&mut conn, |conn| {
+            crate::note_events::pending(conn, "p", "e", &serde_json::json!({}), None, 0, 9).unwrap()
+        });
+        assert!(
+            events.contains("USING INDEX idx_notes_change_seq (change_seq>?)"),
+            "{events}"
+        );
+        let texts = plan_of(&mut conn, |conn| {
+            crate::pdf_text::notes_missing_text(conn).unwrap()
+        });
+        assert!(
+            texts.contains("USING INDEX idx_notes_without_pdf_text"),
+            "{texts}"
+        );
+
+        // As `sync::claim` in sync-core asks after every sync.
+        for (sql, index) in [
+            (
+                "SELECT id, waited, awaits_space FROM notes WHERE claim != 'home'",
+                "USING INDEX idx_notes_waiting",
+            ),
+            (
+                "SELECT notes.id, p.space_id FROM notes
+                   JOIN collections p ON p.id = notes.parent_collection_id
+                  WHERE notes.claim = 'home' AND p.claim = 'home' AND notes.trashed_at IS NULL
+                    AND notes.space_id != p.space_id",
+                "USING COVERING INDEX idx_notes_summary",
+            ),
+            (
+                "UPDATE notes SET rev = rev + 1 WHERE trashed_at IS NOT NULL AND claim = 'home'",
+                "USING INDEX idx_notes_trashed",
+            ),
+        ] {
+            let plan = plan(&conn, sql);
+            assert!(plan.contains(index), "{sql}: {plan}");
+        }
+        assert!(plan(&conn, "SELECT id FROM notes WHERE trashed_at < ?1")
+            .contains("USING INDEX idx_notes_trashed"));
     }
 }
 

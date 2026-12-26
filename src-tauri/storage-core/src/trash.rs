@@ -128,9 +128,10 @@ fn purge_before(conn: &mut Connection, before: i64) -> AppResult<u32> {
             purged += 1;
         }
     }
+    let mut purge = crate::notes::Purge::of(&tx, &notes)?;
     for id in &notes {
         if exists(&tx, "notes", id)? {
-            crate::notes::purge(&tx, id)?;
+            purge.note(&tx, id)?;
             purged += 1;
         }
     }
@@ -144,4 +145,52 @@ fn exists(conn: &Connection, table: &str, id: &str) -> AppResult<bool> {
         params![id],
         |r| r.get(0),
     )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::{open_memory_for_tests, statements_of};
+
+    /// How often FTS5 writes to its index while the trash with `notes` notes
+    /// is emptied.
+    fn index_writes(notes: usize) -> usize {
+        let db = open_memory_for_tests();
+        let mut conn = db.lock();
+        for n in 0..notes {
+            let id = format!("n{n}");
+            conn.execute(
+                "INSERT INTO notes (id, title, body, created, modified, trashed_at)
+                 VALUES (?1, 'Binned', 'text to find', 1, 1, 1)",
+                [&id],
+            )
+            .unwrap();
+            conn.execute("INSERT INTO note_tags VALUES (?1, 'tag')", [&id])
+                .unwrap();
+        }
+        let ran = statements_of(&mut conn, |conn| empty(conn).unwrap());
+        let left: i64 = conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM notes) + (SELECT COUNT(*) FROM note_search)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0);
+        conn.execute(
+            "INSERT INTO note_search(note_search) VALUES ('integrity-check')",
+            [],
+        )
+        .unwrap();
+        ran.iter()
+            .filter(|sql| sql.starts_with("REPLACE INTO 'main'.'note_search_data'"))
+            .count()
+    }
+
+    #[test]
+    fn emptying_the_trash_writes_the_search_index_once_for_all_notes() {
+        let one = index_writes(1);
+        assert!(one > 0);
+        assert_eq!(index_writes(20), one);
+    }
 }

@@ -99,6 +99,18 @@ pub fn install(conn: &Connection) -> AppResult<()> {
     Ok(())
 }
 
+/// Take `notes`, which the caller is about to delete, out of the index in one
+/// statement. Left to the delete trigger, each of them would have FTS5 write
+/// a segment of its own, as each insert does (`import::writer`).
+pub fn forget(conn: &Connection, notes: &[String]) -> AppResult<()> {
+    conn.execute(
+        "DELETE FROM note_search WHERE rowid IN (
+            SELECT rowid FROM notes WHERE id IN (SELECT value FROM json_each(?1)))",
+        [json_list(notes)],
+    )?;
+    Ok(())
+}
+
 /// Search the (non-trashed) notes for `query`. An empty or whitespace-only
 /// query returns an empty result set — the UI shows a hint instead of
 /// dumping every note.
@@ -275,9 +287,8 @@ fn ranked_rowids(
         return Ok(rows.collect::<rusqlite::Result<_>>()?);
     }
 
-    // `+` keeps SQLite on the covering index rather than idx_notes_trashed.
     let mut stmt = conn.prepare_cached(concat!(
-        "SELECT n.rowid, n.title FROM notes n WHERE +n.trashed_at IS NULL",
+        "SELECT n.rowid, n.title FROM notes n WHERE n.trashed_at IS NULL",
         filtered!(),
         " ORDER BY n.modified DESC"
     ))?;

@@ -265,6 +265,14 @@ pub fn purge_many_items(conn: &mut Connection, items: Vec<TreeItemRef>) -> AppRe
             TreeItemRef::Folder { id } => crate::sharing::ensure_subtree_writable(&tx, id)?,
         }
     }
+    let note_ids: Vec<String> = items
+        .iter()
+        .filter_map(|item| match item {
+            TreeItemRef::Note { id } => Some(id.clone()),
+            TreeItemRef::Folder { .. } => None,
+        })
+        .collect();
+    let mut purge = notes::Purge::of(&tx, &note_ids)?;
     let mut counts = BatchCounts {
         notes: 0,
         folders: 0,
@@ -272,7 +280,7 @@ pub fn purge_many_items(conn: &mut Connection, items: Vec<TreeItemRef>) -> AppRe
     for item in items {
         match item {
             TreeItemRef::Note { id } => {
-                notes::purge(&tx, &id)?;
+                purge.note(&tx, &id)?;
                 counts.notes += 1;
             }
             TreeItemRef::Folder { id } => {

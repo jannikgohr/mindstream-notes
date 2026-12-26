@@ -1129,29 +1129,46 @@ pub fn purge(conn: &Connection, id: &str) -> AppResult<()> {
         tx.commit()?;
         return Ok(());
     }
-    crate::moves::deleted(conn, "notes", id)?;
-    purge_unrecorded(conn, id)
+    Purge::of(conn, &[id.to_string()])?.note(conn, id)
 }
 
-/// [`purge`] with nothing written down, for sync, which deletes a row
-/// because of a record.
-pub fn purge_unrecorded(conn: &Connection, id: &str) -> AppResult<()> {
-    crate::sync_items::retire(conn, "note", id)?;
+/// Notes that are all deleted for good in one transaction, which reads the
+/// vault once for all of them ([`crate::assets::Release`]) and writes the
+/// search index once ([`crate::search::forget`]).
+pub struct Purge {
+    release: crate::assets::Release,
+}
 
-    // Release this note's claim on its assets BEFORE the DELETE, while the
-    // reference rows are still readable.
-    //
-    // Assets no longer cascade off the owning note (see the assets module
-    // docs): an image pasted into two notes has to survive the first one
-    // being purged. `release_note_assets` deletes only what nothing else
-    // references, tombstones those, and re-anchors the survivors.
-    crate::assets::release_note_assets(conn, id)?;
-
-    let n = conn.execute("DELETE FROM notes WHERE id = ?1", params![id])?;
-    if n == 0 {
-        return Err(AppError::NotFound(format!("note {id}")));
+impl Purge {
+    /// Search no longer finds the notes `ids` from here on, so each of them
+    /// has to go before the transaction ends.
+    pub fn of(conn: &Connection, ids: &[String]) -> AppResult<Self> {
+        crate::search::forget(conn, ids)?;
+        Ok(Self {
+            release: crate::assets::Release::of(ids.iter().map(String::as_str)),
+        })
     }
-    Ok(())
+
+    /// Delete `id`, one of the notes this is of.
+    pub fn note(&mut self, conn: &Connection, id: &str) -> AppResult<()> {
+        crate::sharing::ensure_note_writable(conn, id)?;
+        crate::moves::deleted(conn, "notes", id)?;
+
+        // Release this note's claim on its assets BEFORE the DELETE, while the
+        // reference rows are still readable.
+        //
+        // Assets no longer cascade off the owning note (see the assets module
+        // docs): an image pasted into two notes has to survive the first one
+        // being purged. The release deletes only what nothing else
+        // references, tombstones those, and re-anchors the survivors.
+        self.release.note(conn, id)?;
+
+        let n = conn.execute("DELETE FROM notes WHERE id = ?1", params![id])?;
+        if n == 0 {
+            return Err(AppError::NotFound(format!("note {id}")));
+        }
+        Ok(())
+    }
 }
 
 pub fn next_position(conn: &Connection, parent: Option<&str>) -> AppResult<i64> {
