@@ -1,7 +1,7 @@
 //! The vault's SQLite connection, opened from a file. The lock around it is
 //! [`mindstream_storage_core::db::Db`], which the sync engine takes too.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use mindstream_storage_core::migrations::{lineage, Lineage};
 use rusqlite::{config::DbConfig, Connection, OpenFlags};
@@ -12,6 +12,8 @@ pub mod migrations;
 
 // Fields drop in declaration order: close SQLite before releasing ownership.
 pub struct Db {
+    /// `None` for a database in memory.
+    path: Option<PathBuf>,
     conn: mindstream_storage_core::db::Db,
     _ownership: Option<crate::storage_locks::VaultLock>,
     /// This open created the database.
@@ -79,6 +81,15 @@ fn open_current(path: &Path) -> AppResult<Connection> {
     Ok(Connection::open(path)?)
 }
 
+/// A read-only connection to the open database at `path`. It sees what was
+/// committed last and waits for neither the app's connection nor a write
+/// that is under way, which is what WAL is for.
+fn reader(path: &Path) -> AppResult<Connection> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    conn.pragma_update(None, "cache_size", -2000_i64)?;
+    Ok(conn)
+}
+
 pub(crate) fn sidecar(file: &Path, suffix: &str) -> std::path::PathBuf {
     let mut name = file.as_os_str().to_os_string();
     name.push(suffix);
@@ -102,7 +113,12 @@ impl Db {
         // `sync::changes`.
         crate::sync::forget_account_cursor(&conn)?;
         mindstream_storage_core::trash_retention::forget_reading(&conn)?;
+        let path = conn
+            .path()
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from);
         Ok(Self {
+            path,
             conn: mindstream_storage_core::db::Db::new(conn),
             _ownership: None,
             created,
@@ -121,6 +137,13 @@ impl Db {
 
     pub fn into_inner(self) -> Connection {
         self.conn.into_inner()
+    }
+
+    /// A read-only connection of its own for a long read, so that the app goes
+    /// on using the vault meanwhile.
+    pub fn open_reader(&self) -> AppResult<Connection> {
+        let path = self.path.as_deref();
+        reader(path.ok_or_else(|| AppError::InvalidArg("the database has no file".into()))?)
     }
 
     /// Run a closure against the connection (read).
@@ -155,6 +178,7 @@ pub use mindstream_storage_core::db::cut_in;
 #[cfg(test)]
 pub fn open_memory_for_tests() -> Db {
     Db {
+        path: None,
         conn: mindstream_storage_core::db::open_memory_for_tests(),
         _ownership: None,
         created: true,

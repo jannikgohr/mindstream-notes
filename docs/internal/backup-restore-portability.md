@@ -27,9 +27,12 @@ the device. Downloaded plugin artifacts and dictionaries are caches and are not
 included; download them again on the destination. Plugin configuration/data can
 contain private values supplied by a plugin, just as note content can.
 
-The database is a consistent SQLite snapshot. Files are copied into private
-staging with checksums; a file that changes during copying fails export with a
-retry message. This is not a transaction across arbitrary plugin file writes.
+The database is a consistent SQLite snapshot, read over a connection of its own
+(`Db::open_reader`), so the app can write while a backup runs. An edit made
+after the snapshot began is not in the archive. Files are copied into private
+staging with checksums before the snapshot; a file that changes during copying
+fails export with a retry message. This is not a transaction across arbitrary
+plugin file writes.
 Export publishes a complete flushed ZIP through a unique temporary file and
 atomic replacement. It cannot overwrite managed application storage files.
 

@@ -81,9 +81,12 @@ pub(super) async fn import_begin_inner(app: AppHandle) -> AppResult<Option<Impor
             source
         };
         let db = app_for_blocking.state::<Db>();
-        db.with_conn(|live_conn| {
-            stage_import(&app_for_blocking, &source, live_conn, session.as_ref())
-        })
+        stage_import(
+            &app_for_blocking,
+            &source,
+            &db.open_reader()?,
+            session.as_ref(),
+        )
     })
     .await
     .map_err(|e| AppError::InvalidArg(format!("import task: {e}")))??;
