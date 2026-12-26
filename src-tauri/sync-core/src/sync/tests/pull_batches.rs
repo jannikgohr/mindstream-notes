@@ -1,8 +1,10 @@
-//! How a pull writes what it lists: many items in one commit, with
-//! nothing lost when one of them fails.
+//! How a pull fetches and writes what it lists: many items in one request
+//! and in one commit, with nothing lost when one of them fails.
 
+use super::pull::FetchRoom;
 use super::quarantine::{new_note, signup, sync};
 use super::*;
+use std::rc::Rc;
 
 /// A device with `notes` notes on the server, and one that has pulled
 /// nothing yet.
@@ -13,6 +15,7 @@ fn two_devices(name: &str, notes: usize) -> (Account, String, Db, Db) {
         new_note(&first, &format!("n{i:03}"));
     }
     sync(&first, &account, &username).unwrap();
+    take_fetches();
     take_commits();
     (account, username, first, open_memory_for_tests())
 }
@@ -32,9 +35,12 @@ fn run_sql(db: &Db, sql: &str) {
 
 #[test]
 #[ignore = "needs a development sync server with open signup"]
-fn a_first_pull_takes_many_notes_in_a_commit() {
+fn a_first_pull_takes_many_notes_in_a_request_and_in_a_commit() {
     let (account, username, first, second) = two_devices("pull-many", 70);
     sync(&second, &account, &username).unwrap();
+    // The first 50 say how small they are, and the next request asks for
+    // the rest.
+    assert_eq!(take_fetches(), 2);
     assert_eq!(take_commits(), [20, 20, 10, 20]);
     assert_eq!(notes(&second), notes(&first));
 }
@@ -94,6 +100,7 @@ fn a_version_that_cannot_be_kept_costs_no_note_of_its_commit() {
         .unwrap();
     assert_eq!(kept, 29);
 }
+
 /// The version fails the whole commit after the note was written. What the
 /// note's reading again asks for must not be lost with it.
 #[test]
@@ -127,4 +134,85 @@ fn a_note_that_reads_again_in_a_commit_given_up_still_has_the_space_read_again()
     sync(&second, &account, &username).unwrap();
     assert_eq!(take_content_pulled(), 29 + 30);
     assert_eq!(notes(&second), notes(&first));
+}
+
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn deletes_between_changed_notes_do_not_split_the_request() {
+    let (account, username, first, second) = two_devices("pull-deletes", 12);
+    sync(&second, &account, &username).unwrap();
+    // Listed in the order they went up: a change, a delete, a change.
+    for i in 0..6 {
+        run_sql(
+            &first,
+            &format!("UPDATE notes SET title = 'new', rev = rev + 1 WHERE id = 'n{i:03}'"),
+        );
+        sync(&first, &account, &username).unwrap();
+        first
+            .with_conn(|c| mindstream_storage_core::notes::purge(c, &format!("n{:03}", i + 6)))
+            .unwrap();
+        sync(&first, &account, &username).unwrap();
+    }
+    take_fetches();
+    sync(&second, &account, &username).unwrap();
+    assert_eq!(take_fetches(), 1);
+    assert_eq!(notes(&second).len(), 6);
+    assert_eq!(notes(&second), notes(&first));
+}
+
+/// Changed after the listing, a note is behind all others in the answer.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_note_changed_since_the_listing_still_comes() {
+    let (account, username, first, second) = two_devices("pull-late", 4);
+    let (account, first) = (Rc::new(account), Rc::new(first));
+    let (other, name, device) = (account.clone(), username.clone(), first.clone());
+    before_next_fetch(move || {
+        run_sql(
+            &device,
+            "UPDATE notes SET title = 'new', rev = rev + 1 WHERE id = 'n000'",
+        );
+        device
+            .with_conn(|c| mindstream_storage_core::notes::purge(c, "n001"))
+            .unwrap();
+        sync(&device, &other, &name).unwrap();
+    });
+    sync(&second, &account, &username).unwrap();
+    assert_eq!(notes(&second), notes(&first));
+}
+
+#[test]
+fn requests_grow_while_what_comes_is_small_and_the_connection_takes_it() {
+    let answer = |room: &mut FetchRoom, came: usize, each: usize| {
+        room.came(came);
+        room.wrote(came * each);
+        room.settle();
+        room.most
+    };
+    let mut room = FetchRoom::new(ItemKind::Asset);
+    let (small, large) = (20 * 1024, 1024 * 1024);
+    assert_eq!(room.most, 5);
+    assert_eq!(answer(&mut room, 5, small), 20);
+    assert_eq!(answer(&mut room, 20, small), 80);
+    assert_eq!(answer(&mut room, 80, small), 204, "4 MiB of these");
+    room.settle();
+    assert_eq!(room.most, 204, "nothing came, nothing learned");
+    assert_eq!(answer(&mut room, 3, large), 5);
+
+    answer(&mut room, 40, small);
+    let too_much = EtebaseError::Refused {
+        status: 413,
+        code: etebase::refusal::TOO_MUCH_AT_ONCE.into(),
+        detail: String::new(),
+    };
+    assert_eq!(room.after(&too_much, 160), Some(80));
+    assert_eq!(
+        answer(&mut room, 80, small),
+        80,
+        "not past what was refused"
+    );
+    let failed = EtebaseError::Connection("timed out".into());
+    assert_eq!(room.after(&failed, 80), Some(5));
+    assert_eq!(answer(&mut room, 5, small), 5);
+    assert_eq!(room.after(&failed, 5), None, "as many as ever");
 }
