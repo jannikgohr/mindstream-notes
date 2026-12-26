@@ -14,7 +14,7 @@ pub fn note_content_stats(
     db: tauri::State<'_, Db>,
     note_id: String,
 ) -> CommandResult<NoteContentStats> {
-    db.with_conn(|c| note_content_stats_inner(c, &note_id))
+    db.read(|c| note_content_stats_inner(c, &note_id))
         .map_err(Into::into)
 }
 

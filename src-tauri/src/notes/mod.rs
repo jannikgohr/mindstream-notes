@@ -71,7 +71,7 @@ pub fn deleted_notes_among(
     db: tauri::State<'_, Db>,
     ids: Vec<String>,
 ) -> CommandResult<Vec<String>> {
-    db.with_conn(|c| mindstream_storage_core::deleted_notes::among(c, &ids).map_err(Into::into))
+    db.read(|c| mindstream_storage_core::deleted_notes::among(c, &ids).map_err(Into::into))
         .map_err(Into::into)
 }
 
@@ -86,7 +86,7 @@ pub fn list_notes(
 
 #[tauri::command]
 pub fn load_note(db: tauri::State<'_, Db>, id: String) -> CommandResult<Note> {
-    db.with_conn(|c| load(c, &id)).map_err(Into::into)
+    db.read(|c| load(c, &id)).map_err(Into::into)
 }
 
 #[tauri::command]

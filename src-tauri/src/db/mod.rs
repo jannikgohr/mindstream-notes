@@ -2,6 +2,7 @@
 //! [`mindstream_storage_core::db::Db`], which the sync engine takes too.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use mindstream_storage_core::migrations::{lineage, Lineage};
 use rusqlite::{config::DbConfig, Connection, OpenFlags};
@@ -14,7 +15,8 @@ pub mod migrations;
 
 // Fields drop in declaration order: close SQLite before releasing ownership.
 pub struct Db {
-    /// `None` for a database in memory.
+    /// `None` when it could not be opened, and for a database in memory.
+    reader: Option<Mutex<Connection>>,
     path: Option<PathBuf>,
     conn: mindstream_storage_core::db::Db,
     _ownership: Option<crate::storage_locks::VaultLock>,
@@ -162,7 +164,13 @@ impl Db {
             .path()
             .filter(|path| !path.is_empty())
             .map(PathBuf::from);
+        let reader = path.as_deref().and_then(|path| {
+            reader(path)
+                .inspect_err(|err| log::warn!("[db] no separate connection for reads: {err}"))
+                .ok()
+        });
         Ok(Self {
+            reader: reader.map(Mutex::new),
             path,
             conn: mindstream_storage_core::db::Db::new(conn),
             _ownership: None,
@@ -189,6 +197,18 @@ impl Db {
     pub fn open_reader(&self) -> AppResult<Connection> {
         let path = self.path.as_deref();
         reader(path.ok_or_else(|| AppError::InvalidArg("the database has no file".into()))?)
+    }
+
+    /// A short read the user waits for, such as opening a note. It does not
+    /// wait for a long write that holds the connection.
+    pub fn read<R>(&self, f: impl FnOnce(&Connection) -> AppResult<R>) -> AppResult<R> {
+        let Some(reader) = &self.reader else {
+            return self.with_conn(f);
+        };
+        let conn = reader.lock().unwrap_or_else(|err| err.into_inner());
+        // One transaction, so that several statements see the same state.
+        let tx = conn.unchecked_transaction()?;
+        f(&tx)
     }
 
     /// Run a closure against the connection (read).
@@ -223,6 +243,7 @@ pub use mindstream_storage_core::db::cut_in;
 #[cfg(test)]
 pub fn open_memory_for_tests() -> Db {
     Db {
+        reader: None,
         path: None,
         conn: mindstream_storage_core::db::open_memory_for_tests(),
         _ownership: None,
@@ -342,6 +363,40 @@ mod tests {
             .into_iter()
             .filter(|name| name.starts_with("mindstream-obsolete-") && name.ends_with(".db"))
             .collect()
+    }
+
+    /// A long write holds the app's connection. Reads that go around it still
+    /// answer, with what was committed last.
+    #[test]
+    fn reads_do_not_wait_for_a_long_write() {
+        let (dir, path) = temp_db();
+        let db = Db::open(&path).unwrap();
+        let folders = |conn: &Connection| {
+            Ok(conn.query_row("SELECT COUNT(*) FROM collections", [], |r| {
+                r.get::<_, i64>(0)
+            })?)
+        };
+        let add = |conn: &Connection, id: &str| {
+            conn.execute(
+                "INSERT INTO collections (id, name, created, modified) VALUES (?1, ?1, 1, 1)",
+                [id],
+            )
+        };
+        let before = db.read(folders).unwrap();
+        db.with_conn_mut(|conn| {
+            add(conn, "first")?;
+            let tx = conn.transaction()?;
+            add(&tx, "second")?;
+            assert_eq!(db.read(folders)?, before + 1);
+            assert_eq!(folders(&db.open_reader()?)?, before + 1);
+            Ok(tx.commit()?)
+        })
+        .unwrap();
+        assert_eq!(db.read(folders).unwrap(), before + 2);
+        assert!(db.read(|conn| Ok(add(conn, "third")?)).is_err());
+        drop(db);
+        assert_eq!(files(&dir), ["mindstream.db"], "the WAL was folded in");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// A database from before the baseline: no application id.
