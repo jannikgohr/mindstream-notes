@@ -293,6 +293,10 @@ pub fn prepare_staged(staged: &mut Connection, live: &Connection) -> AppResult<(
     }
     validate_looks_like_mindstream_db(staged)?;
     migrations::run(staged)?;
+    if staged_version == migrations::latest_version() {
+        // Nothing migrated, so `run` checked nothing.
+        migrations::check_foreign_keys(staged)?;
+    }
     Ok(())
 }
 
