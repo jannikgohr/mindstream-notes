@@ -493,3 +493,45 @@ fn owner_of_gif(db: &Db) -> Option<String> {
         .unwrap();
     owner
 }
+
+/// Each delete asks whether a note still shows the attachment, which means
+/// reading every note.
+#[test]
+fn deletes_of_many_attachments_read_the_notes_once() {
+    let db = open_memory_for_tests();
+    let mut conn = db.lock();
+    for i in 0..4 {
+        conn.execute(
+            "INSERT INTO assets (id, mime_type, bytes, size, created, modified, pushed_rev,
+                                 content_hash)
+             VALUES ('asset_' || ?1, 'image/png', x'01', 1, 1, 1, 1, 'h')",
+            params![i],
+        )
+        .unwrap();
+        let (id, uid) = (format!("asset_{i}"), format!("uid_{i}"));
+        sync_items::live_for_tests(&conn, "assets", &id, &uid, "e");
+    }
+    let shown = yrs_doc::init_with_markdown("![](asset:mindstream/asset_2)");
+    insert_note(&conn, "shows", "", &shown, Some("uid_note"), 0);
+
+    let ran = mindstream_storage_core::db::statements_of(&mut conn, |conn| {
+        let mut deletes = AssetDeletes::default();
+        deletes.uids = (0..4).map(|i| format!("uid_{i}")).collect();
+        for uid in deletes.uids.clone() {
+            delete_asset(conn, &uid, None, &mut deletes).unwrap();
+        }
+    });
+
+    let reads = ran
+        .iter()
+        .filter(|sql| sql.contains("yrs_state FROM notes") && sql.contains("WHERE space_id"));
+    assert_eq!(reads.count(), 1);
+    let left: Vec<String> = conn
+        .prepare("SELECT id FROM assets")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(left, ["asset_2"]);
+}

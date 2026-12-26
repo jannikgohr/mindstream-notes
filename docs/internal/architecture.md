@@ -262,7 +262,12 @@ reaches the server stays out of closures: pages are walked with
   note is in. Each sync finds or creates the collection (the server keeps one
   per account), pulls by its one `stoken` and applies what came kind by kind
   ([`sync/pull.rs`](../../src-tauri/sync-core/src/sync/pull.rs)), so a note's folder is in
-  place before the note. It then pushes the rows that changed (below) via
+  place before the note. It writes up to 20 items in one commit, and fewer
+  when another caller waits for the database (`Db::wanted`). When an item or
+  the commit fails, nothing of the group stays and its items are applied one
+  by one. The trap: a write in the group that passes over its own error can
+  have lost the transaction, and what follows it would be stored alone. The
+  sync then pushes the rows that changed (below) via
   `ItemManager::transaction`, folders first. The pull's apply is the only
   merge. Where a revision the push fetched is not the one this device last
   merged (the `etag` of its `live` item), another device put it up after this

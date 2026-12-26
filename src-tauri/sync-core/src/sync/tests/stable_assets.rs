@@ -561,7 +561,8 @@ fn an_image_added_to_a_note_this_device_moved_arrives_where_the_note_is() {
     db.with_conn(|c| mindstream_storage_core::sharing::rehome_note_subtree(c, "n", Some("F")))
         .unwrap();
 
-    absorb_retired_note(&db, &revision_adding_y(&original), "uid_n", "etag2", None).unwrap();
+    db.with_conn(|c| absorb_retired_note(c, &revision_adding_y(&original), "uid_n", "etag2", None))
+        .unwrap();
     apply_asset_payload(&db, &y_item(), "uid_y", "etag", None).unwrap();
 
     assert_eq!(unresolved(&db, "n"), Vec::<String>::new());
@@ -629,7 +630,8 @@ fn a_bare_id_in_the_text_does_not_keep_a_deleted_attachment() {
 
 /// `n` moved to `F`, took in the revision that adds `Y`, and `Y`'s bytes come.
 fn y_arrives_after_the_move(db: &Db, original: &[u8]) -> ApplyAssetOutcome {
-    absorb_retired_note(db, &revision_adding_y(original), "uid_n", "etag2", None).unwrap();
+    db.with_conn(|c| absorb_retired_note(c, &revision_adding_y(original), "uid_n", "etag2", None))
+        .unwrap();
     apply_asset_payload(db, &y_item(), "uid_y", "etag", None).unwrap()
 }
 
@@ -756,7 +758,8 @@ fn a_late_image_after_the_move_went_up_waits_for_the_device_that_added_it() {
     let db = device(&original);
     db.with_conn(|c| mindstream_storage_core::sharing::rehome_note_subtree(c, "n", Some("F")))
         .unwrap();
-    absorb_retired_note(&db, &revision_adding_y(&original), "uid_n", "etag2", None).unwrap();
+    db.with_conn(|c| absorb_retired_note(c, &revision_adding_y(&original), "uid_n", "etag2", None))
+        .unwrap();
     db.with_conn(|c| {
         c.execute(
             "DELETE FROM sync_items WHERE kind = 'note' AND uid = 'uid_n'",
