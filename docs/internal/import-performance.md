@@ -43,8 +43,8 @@ an import's work. Each batch drops the `note_search_settle` trigger, which
 indexes a note when the next one is marked, writes its notes, indexes them with
 their tags in one `INSERT … SELECT`, and recreates the trigger from its own SQL
 in `sqlite_schema`. All of that is inside the batch's transaction, so a
-rollback or a crash puts the trigger back too. `index_search_after` in
-`writer.rs` does it.
+rollback or a crash puts the trigger back too. `index_after` in
+`search.rs` does it, and a backup merge uses it too.
 
 Through the triggers the same import took almost four times as long:
 

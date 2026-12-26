@@ -131,7 +131,7 @@ pub fn settle(conn: &Connection) -> AppResult<()> {
 
 /// Take `notes`, which the caller is about to delete, out of the index in one
 /// statement. Left to the delete trigger, each of them would have FTS5 write
-/// a segment of its own, as each insert does (`import::writer`).
+/// a segment of its own, as each insert does ([`index_after`]).
 pub fn forget(conn: &Connection, notes: &[String]) -> AppResult<()> {
     conn.execute(
         "DELETE FROM note_search WHERE rowid IN (
@@ -139,6 +139,37 @@ pub fn forget(conn: &Connection, notes: &[String]) -> AppResult<()> {
         [json_list(notes)],
     )?;
     Ok(())
+}
+
+/// Run `insert`, which adds or changes many notes, without the trigger that
+/// indexes each when the next is marked, then index them in one statement.
+/// FTS5 flushes its pending index at every statement savepoint. The trigger
+/// returns in the same transaction.
+pub(crate) fn index_after<T>(
+    conn: &Connection,
+    insert: impl FnOnce() -> AppResult<T>,
+) -> AppResult<T> {
+    let trigger: Option<String> = conn
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = 'note_search_settle'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(trigger) = trigger else {
+        return insert();
+    };
+    conn.execute_batch("DROP TRIGGER note_search_settle")?;
+    let inserted = insert().and_then(|value| {
+        settle(conn)?;
+        Ok(value)
+    });
+    // A failure such as a full disk can roll the whole transaction back, and
+    // the trigger with it. The insert's error is then the one to report.
+    let restored = conn.execute_batch(&trigger);
+    let value = inserted?;
+    restored?;
+    Ok(value)
 }
 
 /// Search the (non-trashed) notes for `query`. An empty or whitespace-only
@@ -1143,7 +1174,7 @@ mod tests {
             ["composed"]
         );
 
-        crate::import::writer::index_search_after(&conn, || {
+        index_after(&conn, || {
             note(&conn, "imported", "Re\u{301}sume\u{301}", "", at);
             Ok(())
         })
