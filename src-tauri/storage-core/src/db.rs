@@ -115,6 +115,30 @@ pub fn open_memory_for_tests() -> Db {
     Db::new(conn)
 }
 
+/// The SQL of every statement `run` ran, SQLite's own on its shadow tables
+/// included, for a test to count.
+#[cfg(test)]
+pub fn statements_of<T>(
+    conn: &mut Connection,
+    run: impl FnOnce(&mut Connection) -> T,
+) -> Vec<String> {
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+    use std::cell::RefCell;
+    thread_local!(static RAN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) });
+
+    conn.trace_v2(
+        TraceEventCodes::SQLITE_TRACE_PROFILE,
+        Some(|event| {
+            if let TraceEvent::Profile(statement, _) = event {
+                RAN.with_borrow_mut(|ran| ran.push(statement.sql().into_owned()));
+            }
+        }),
+    );
+    run(conn);
+    conn.trace_v2(TraceEventCodes::empty(), None);
+    RAN.take()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

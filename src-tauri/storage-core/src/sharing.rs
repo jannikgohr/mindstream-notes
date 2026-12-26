@@ -77,7 +77,9 @@ pub fn ensure_subtree_writable(conn: &Connection, id: &str) -> AppResult<()> {
     Ok(())
 }
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+
+use crate::assets::Mentions;
 /// Move the folder `root_folder_id` and what is under it into
 /// `target_scope`, as the user's own move of the folder, which carries what
 /// is in it (see [`crate::moves`]).
@@ -236,24 +238,33 @@ pub fn rehome_assets_for_notes(
             attached.entry(key?).or_insert_with(|| note_id.clone());
         }
     }
-    for ((space, id), mover) in attached {
-        carry_attachment(conn, &space, &id, target, &mover, &moving, leave)?;
+    let mut wanted = HashMap::<&str, HashSet<String>>::new();
+    for (space, id) in attached.keys() {
+        wanted.entry(space).or_default().insert(id.clone());
+    }
+    let mut mentions = HashMap::new();
+    for (space, ids) in wanted {
+        mentions.insert(space, Mentions::read(conn, space, ids, false)?);
+    }
+    for ((space, id), mover) in &attached {
+        let mentions = &mentions[space.as_str()];
+        carry_attachment(conn, mentions, id, target, mover, &moving, leave)?;
     }
     take_back_left_assets(conn)
 }
 
 /// The one rule for an attachment crossing spaces: the notes `leaving`, of
-/// which `mover` shows or made the attachment `id`, go or went from `space`
-/// to `target`, and it comes along under the same id.
+/// which `mover` shows or made the attachment `id`, go or went from the
+/// space `mentions` is of to `target`, and it comes along under the same id.
 ///
 /// One the target has already stays as it is. Otherwise it is copied there.
-/// When the notes `leave`, one no other note in `space` shows does not stay
+/// When the notes `leave`, one no other note in its space shows does not stay
 /// behind: it moves, or goes if the target had it. Where it stays and its
 /// owner left, a note that stays owns it, so the item it goes up as names a
 /// note of its space.
 pub fn carry_attachment(
     conn: &Connection,
-    space: &str,
+    mentions: &Mentions,
     id: &str,
     target: &str,
     mover: &str,
@@ -261,10 +272,11 @@ pub fn carry_attachment(
     leave: bool,
 ) -> AppResult<()> {
     let now = crate::time::now_ms();
+    let space = mentions.space();
     // A note there that shows it now comes first, with a reference row so
     // the sweep sees its claim: a link only its live CRDT holds, or a
     // drawing's file, has none yet. A reference row alone still keeps it.
-    let staying = match crate::assets::notes_showing(conn, id, space, false, leaving)? {
+    let staying = match mentions.first_showing(conn, id, |note| leaving.contains(note))? {
         Some(note) => {
             crate::assets::add_ref(conn, id, &note)?;
             Some(note)
@@ -363,9 +375,10 @@ pub fn bring_shown_asset(conn: &Connection, note_id: &str, from: &str, id: &str)
     let Some(space) = space else {
         return Ok(());
     };
+    let asset = HashSet::from([id.to_string()]);
     carry_attachment(
         conn,
-        from,
+        &Mentions::read(conn, from, asset, false)?,
         id,
         &space,
         note_id,

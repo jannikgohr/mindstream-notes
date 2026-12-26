@@ -128,9 +128,10 @@ fn purge_before(conn: &mut Connection, before: i64) -> AppResult<u32> {
             purged += 1;
         }
     }
+    let mut purge = crate::notes::Purge::of(notes.iter().map(String::as_str));
     for id in &notes {
         if exists(&tx, "notes", id)? {
-            crate::notes::purge(&tx, id)?;
+            purge.note(&tx, id)?;
             purged += 1;
         }
     }

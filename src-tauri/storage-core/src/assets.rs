@@ -55,6 +55,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
+use memchr::memmem;
 use regex::Regex;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -377,77 +378,132 @@ fn note_space_has(conn: &Connection, note_id: &str, asset_id: &str) -> AppResult
 }
 
 /// Drop `note_id`'s claim on every asset and delete the ones nothing else
-/// references. Returns how many blobs were freed.
-///
-/// Called from [`crate::notes::purge`] *before* the note row goes, which is
-/// the only point where the note's references are still readable. Assets that survive because another note
-/// references them get their `owning_note_id` re-pointed at one of those
-/// survivors, so the anchor the sync payload needs stays valid.
+/// references, see [`Release`]. Returns how many blobs were freed.
 pub fn release_note_assets(conn: &Connection, note_id: &str) -> AppResult<usize> {
-    // Candidates: anything this note referenced, plus anything it created.
-    // The second half matters for freeform / ink notes, whose references live
-    // in `yrs_state` where only the upload-time ref row records them.
-    let Some(space) = note_space(conn, note_id)? else {
-        return Ok(0);
-    };
-    let candidates: Vec<String> = {
-        let mut stmt = conn.prepare(
-            "SELECT asset_id FROM asset_refs WHERE note_id = ?1
-             UNION
-             SELECT id FROM assets WHERE owning_note_id = ?1 AND space_id = ?2",
-        )?;
-        let rows = stmt.query_map(params![note_id, space], |r| r.get::<_, String>(0))?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()?
-    };
-    if candidates.is_empty() {
-        return Ok(0);
-    }
+    Release::of([note_id]).note(conn, note_id)
+}
 
-    conn.execute(
-        "DELETE FROM asset_refs WHERE note_id = ?1",
-        params![note_id],
-    )?;
+/// Notes that all go for good in one transaction, and with them the
+/// attachments only they show. The vault is read at most once for all of
+/// them, to find the notes that show one without a reference row.
+pub struct Release {
+    leaving: HashSet<String>,
+    mentions: HashMap<String, Mentions>,
+}
 
-    let mut removed = 0usize;
-    let leaving = HashSet::from([note_id]);
-    for asset_id in candidates {
-        let survivor: Option<String> = conn
-            .query_row(
-                "SELECT r.note_id FROM asset_refs r JOIN notes n ON n.id = r.note_id
-                  WHERE r.asset_id = ?1 AND n.space_id = ?2 LIMIT 1",
-                params![asset_id, space],
-                |r| r.get(0),
-            )
-            .optional()?;
-        // A note can show an asset without a row for it: a drawing saved
-        // before drawings got rows, or a Markdown note whose state a pull
-        // merged while its body stayed behind. It gets the row now.
-        let survivor = match survivor {
-            Some(other) => Some(other),
-            None => match notes_showing(conn, &asset_id, &space, false, &leaving)? {
-                Some(other) => {
-                    add_ref(conn, &asset_id, &other)?;
-                    Some(other)
-                }
-                None => None,
-            },
-        };
-        match survivor {
-            // Still referenced. Re-anchor if we were the creator so the sync
-            // payload keeps a live owning_note_id.
-            Some(other_note) => {
-                let now = crate::time::now_ms();
-                conn.execute(
-                    "UPDATE assets
-                     SET owning_note_id = ?1, modified = ?4
-                     WHERE space_id = ?5 AND id = ?2 AND owning_note_id = ?3",
-                    params![other_note, asset_id, note_id, now, space],
-                )?;
-            }
-            None => removed += delete_asset(conn, &space, &asset_id)?,
+impl Release {
+    pub fn of<'a>(notes: impl IntoIterator<Item = &'a str>) -> Self {
+        Self {
+            leaving: notes.into_iter().map(str::to_string).collect(),
+            mentions: HashMap::new(),
         }
     }
-    Ok(removed)
+
+    /// Drop the claim of `note_id`, one of the notes this is of, on every
+    /// asset and delete the ones nothing else references. Returns how many
+    /// blobs were freed.
+    ///
+    /// Called from [`crate::notes::purge`] *before* the note row goes, which
+    /// is the only point where the note's references are still readable.
+    /// Assets that survive because another note references them get their
+    /// `owning_note_id` re-pointed at one of those survivors, so the anchor
+    /// the sync payload needs stays valid.
+    pub fn note(&mut self, conn: &Connection, note_id: &str) -> AppResult<usize> {
+        let Some(space) = note_space(conn, note_id)? else {
+            return Ok(0);
+        };
+        let candidates = held_by(conn, &space, &[note_id])?;
+        if candidates.is_empty() {
+            return Ok(0);
+        }
+
+        conn.execute(
+            "DELETE FROM asset_refs WHERE note_id = ?1",
+            params![note_id],
+        )?;
+
+        let mut removed = 0usize;
+        for asset_id in &candidates {
+            let survivor: Option<String> = conn
+                .query_row(
+                    "SELECT r.note_id FROM asset_refs r JOIN notes n ON n.id = r.note_id
+                      WHERE r.asset_id = ?1 AND n.space_id = ?2 LIMIT 1",
+                    params![asset_id, space],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            // A note can show an asset without a row for it: a drawing saved
+            // before drawings got rows, or a Markdown note whose state a pull
+            // merged while its body stayed behind. It gets the row now.
+            let survivor = match survivor {
+                Some(other) => Some(other),
+                None => {
+                    let other = self.showing(conn, &space, asset_id, note_id, &candidates)?;
+                    if let Some(other) = &other {
+                        add_ref(conn, asset_id, other)?;
+                    }
+                    other
+                }
+            };
+            match survivor {
+                // Still referenced. Re-anchor if we were the creator so the sync
+                // payload keeps a live owning_note_id.
+                Some(other_note) => {
+                    let now = crate::time::now_ms();
+                    conn.execute(
+                        "UPDATE assets
+                         SET owning_note_id = ?1, modified = ?4
+                         WHERE space_id = ?5 AND id = ?2 AND owning_note_id = ?3",
+                        params![other_note, asset_id, note_id, now, space],
+                    )?;
+                }
+                None => removed += delete_asset(conn, &space, asset_id)?,
+            }
+        }
+        Ok(removed)
+    }
+
+    /// A note other than `note_id` that shows `asset_id`, one of the
+    /// `candidates` of `note_id`. What the other notes hold is looked for in
+    /// the same read.
+    ///
+    /// It may be one whose turn is still to come, which then passes the asset
+    /// on or deletes it. Left out, the asset could go to a note in a folder
+    /// that is deleted in between, and nothing would look after it.
+    fn showing(
+        &mut self,
+        conn: &Connection,
+        space: &str,
+        asset_id: &str,
+        note_id: &str,
+        candidates: &[String],
+    ) -> AppResult<Option<String>> {
+        let known = self.mentions.get(space).filter(|m| m.covers(asset_id));
+        if known.is_none() {
+            let leaving: Vec<&str> = self.leaving.iter().map(String::as_str).collect();
+            let mut wanted: HashSet<String> = candidates.iter().cloned().collect();
+            wanted.extend(held_by(conn, space, &leaving)?);
+            let read = Mentions::read(conn, space, wanted, false)?;
+            self.mentions.insert(space.to_string(), read);
+        }
+        self.mentions[space].first_showing(conn, asset_id, |note| note == note_id)
+    }
+}
+
+/// The attachments that `notes` of the space `space` hold: what they have a
+/// reference row for, plus what they created. The second half matters for
+/// freeform / ink notes, whose references live in `yrs_state` where only the
+/// upload-time ref row records them.
+fn held_by(conn: &Connection, space: &str, notes: &[&str]) -> AppResult<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT asset_id FROM asset_refs WHERE note_id IN (SELECT value FROM json_each(?1))
+         UNION
+         SELECT id FROM assets
+          WHERE owning_note_id IN (SELECT value FROM json_each(?1)) AND +space_id = ?2",
+    )?;
+    let notes = json!(notes).to_string();
+    let rows = stmt.query_map(params![notes, space], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// The drawings of each space, read once, and what they show
@@ -516,47 +572,139 @@ pub fn live_note_referencing_asset(
     asset_id: &str,
     scope: Option<&str>,
 ) -> AppResult<Option<String>> {
-    notes_showing(
+    let asset = HashSet::from([asset_id.to_string()]);
+    Mentions::read(conn, crate::spaces::id(scope), asset, true)?.first_showing(
         conn,
         asset_id,
-        crate::spaces::id(scope),
-        true,
-        &HashSet::new(),
+        |_| false,
     )
 }
 
-/// The first note of the space `space_id`, other than those `except`, that
-/// shows `asset_id` now ([`shown_in`]). `home_only` leaves out notes that
-/// wait for the space they were moved to.
-pub fn notes_showing(
-    conn: &Connection,
-    asset_id: &str,
-    space_id: &str,
-    home_only: bool,
-    except: &HashSet<&str>,
-) -> AppResult<Option<String>> {
-    // instr() narrows the scan to rows whose bytes mention the id at all;
-    // only those get their CRDT decoded to tell live from deleted content.
-    let mut stmt = conn.prepare(
-        "SELECT id, body, yrs_state FROM notes
-         WHERE space_id = ?2 AND (claim = 'home' OR NOT ?3)
-           AND (instr(body, ?1) > 0 OR instr(yrs_state, CAST(?1 AS BLOB)) > 0)
-         ORDER BY id",
-    )?;
-    let rows = stmt.query_map(params![asset_id, space_id, home_only], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, Option<Vec<u8>>>(2)?,
-        ))
-    })?;
-    for row in rows {
-        let (id, body, state) = row?;
-        if !except.contains(id.as_str()) && shown_in(&body, state.as_deref()).contains(asset_id) {
-            return Ok(Some(id));
+/// Which notes of a space mention each of some attachments anywhere in their
+/// body or CRDT, from one read of the space however many attachments there
+/// are. Good for as long as no note changes.
+pub struct Mentions {
+    space: String,
+    /// For each attachment looked for, the notes in the order of their ids.
+    notes: HashMap<String, Vec<String>>,
+}
+
+impl Mentions {
+    /// `home_only` leaves out notes that wait for the space they were moved
+    /// to.
+    pub fn read(
+        conn: &Connection,
+        space_id: &str,
+        assets: HashSet<String>,
+        home_only: bool,
+    ) -> AppResult<Self> {
+        let mut found: HashMap<&str, Vec<String>> = HashMap::new();
+        if !assets.is_empty() {
+            let ids = IdFinder::new(&assets);
+            // Not sorted by SQLite, which would hold every note's text.
+            let mut stmt = conn.prepare(
+                "SELECT id, body, yrs_state FROM notes
+                  WHERE space_id = ?1 AND (claim = 'home' OR NOT ?2)",
+            )?;
+            let mut rows = stmt.query(params![space_id, home_only])?;
+            while let Some(row) = rows.next()? {
+                let mut here = HashSet::new();
+                for text in [row.get_ref(1)?, row.get_ref(2)?] {
+                    if let Ok(text) = text.as_bytes() {
+                        ids.find(text, &mut here);
+                    }
+                }
+                if !here.is_empty() {
+                    let note: String = row.get(0)?;
+                    for id in here {
+                        found.entry(id).or_default().push(note.clone());
+                    }
+                }
+            }
+        }
+        let notes = assets
+            .iter()
+            .map(|id| {
+                let mut notes = found.remove(id.as_str()).unwrap_or_default();
+                notes.sort_unstable();
+                (id.clone(), notes)
+            })
+            .collect();
+        Ok(Self {
+            space: space_id.to_string(),
+            notes,
+        })
+    }
+
+    pub fn space(&self) -> &str {
+        &self.space
+    }
+
+    /// Whether `asset_id` was among those looked for.
+    pub fn covers(&self, asset_id: &str) -> bool {
+        self.notes.contains_key(asset_id)
+    }
+
+    /// The first note still in the space, other than those `except`, that
+    /// shows `asset_id` now ([`shown_in`]). Only here is a CRDT decoded, to
+    /// tell live from deleted content.
+    pub fn first_showing(
+        &self,
+        conn: &Connection,
+        asset_id: &str,
+        except: impl Fn(&str) -> bool,
+    ) -> AppResult<Option<String>> {
+        let mentioned_by = self.notes.get(asset_id).map_or(&[][..], Vec::as_slice);
+        for note in mentioned_by.iter().filter(|note| !except(note)) {
+            let shows = note_space(conn, note)?.as_deref() == Some(&self.space)
+                && shown_by(conn, note)?.contains(asset_id);
+            if shows {
+                return Ok(Some(note.clone()));
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// Finds any of many ids in a text in about the time one takes: the ids share
+/// a few beginnings, `asset_` for all this app makes, and only where one of
+/// those stands is an id looked up.
+struct IdFinder<'a> {
+    ids: HashMap<&'a [u8], &'a str>,
+    beginnings: Vec<memmem::Finder<'a>>,
+    lengths: Vec<usize>,
+}
+
+impl<'a> IdFinder<'a> {
+    fn new(ids: &'a HashSet<String>) -> Self {
+        let ids: HashMap<&[u8], &str> = ids
+            .iter()
+            .filter(|id| !id.is_empty())
+            .map(|id| (id.as_bytes(), id.as_str()))
+            .collect();
+        let beginnings: HashSet<&[u8]> = ids.keys().map(|id| &id[..id.len().min(6)]).collect();
+        let lengths: HashSet<usize> = ids.keys().map(|id| id.len()).collect();
+        Self {
+            beginnings: beginnings.into_iter().map(memmem::Finder::new).collect(),
+            lengths: lengths.into_iter().collect(),
+            ids,
         }
     }
-    Ok(None)
+
+    fn find(&self, text: &[u8], found: &mut HashSet<&'a str>) {
+        for beginning in &self.beginnings {
+            let mut from = 0;
+            while let Some(at) = beginning.find(&text[from..]) {
+                let rest = &text[from + at..];
+                for len in &self.lengths {
+                    if let Some(id) = rest.get(..*len).and_then(|id| self.ids.get(id)) {
+                        found.insert(id);
+                    }
+                }
+                from += at + 1;
+            }
+        }
+    }
 }
 
 /// The attachments a note shows now: the links in its body and in the live
@@ -1094,6 +1242,211 @@ fn clear_sweep_queue(conn: &Connection) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::{open_memory_for_tests, statements_of};
+    use crate::tree_batch::{move_many_items, purge_many_items, TreeItemRef};
+
+    fn folder(conn: &Connection, id: &str) {
+        conn.execute(
+            "INSERT INTO collections (id, name, created, modified) VALUES (?1, ?1, 1, 1)",
+            [id],
+        )
+        .unwrap();
+    }
+
+    fn note(conn: &Connection, id: &str, parent: Option<&str>) {
+        conn.execute(
+            "INSERT INTO notes (id, parent_collection_id, created, modified)
+             VALUES (?1, ?2, 1, 1)",
+            [Some(id), parent],
+        )
+        .unwrap();
+    }
+
+    /// A pushed attachment `id` that `by` made and shows.
+    fn attachment(conn: &Connection, id: &str, by: &str) {
+        conn.execute(
+            "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, content_hash,
+                                 created, modified)
+             VALUES (?1, ?2, 'image/png', x'00', 1, ?1, 1, 1)",
+            [id, by],
+        )
+        .unwrap();
+        crate::sync_items::live_for_tests(conn, "assets", id, &format!("item_{id}"), "e");
+        shows(conn, by, id);
+        add_ref(conn, id, by).unwrap();
+    }
+
+    /// `note` shows the attachment `id`, and has no reference row for it.
+    fn shows(conn: &Connection, note: &str, id: &str) {
+        conn.execute(
+            "UPDATE notes SET body = body || '![](asset:mindstream/' || ?2 || ')' WHERE id = ?1",
+            [note, id],
+        )
+        .unwrap();
+    }
+
+    /// Every attachment as "space/id: owner, notes with a row".
+    fn attachments(conn: &Connection) -> Vec<String> {
+        conn.prepare(
+            "SELECT CASE WHEN space_id = 'vault' THEN space_id ELSE 'shared' END || '/' || id
+                    || ': ' || COALESCE(owning_note_id, '') || ', '
+                    || COALESCE((SELECT group_concat(note_id, ' ' ORDER BY note_id)
+                                   FROM asset_refs WHERE asset_id = assets.id), '')
+               FROM assets ORDER BY 1",
+        )
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+    }
+
+    fn retiring(conn: &Connection) -> Vec<String> {
+        query_ids(
+            conn,
+            "SELECT row_id FROM sync_items WHERE kind = 'asset' AND state = 'retiring' ORDER BY 1",
+        )
+        .unwrap()
+    }
+
+    /// How often `ran` read what every note of a space shows.
+    fn vault_reads(ran: &[String]) -> usize {
+        ran.iter()
+            .filter(|sql| sql.contains("yrs_state FROM notes") && sql.contains("WHERE space_id"))
+            .count()
+    }
+
+    fn note_ref(id: &str) -> TreeItemRef {
+        TreeItemRef::Note { id: id.into() }
+    }
+
+    #[test]
+    fn purging_notes_reads_the_vault_once_for_all_their_attachments() {
+        let db = open_memory_for_tests();
+        let mut conn = db.lock();
+        for id in ["a", "b", "stays", "stays_too"] {
+            note(&conn, id, None);
+        }
+        for (id, by) in [("a1", "a"), ("a2", "a"), ("b1", "b"), ("b2", "b")] {
+            attachment(&conn, &format!("asset_{id}"), by);
+        }
+        shows(&conn, "stays_too", "asset_a2");
+        shows(&conn, "stays", "asset_a2");
+        shows(&conn, "b", "asset_a1");
+        conn.execute(
+            "UPDATE notes SET body = body || 'asset_b1' WHERE id = 'stays'",
+            [],
+        )
+        .unwrap();
+
+        let ran = statements_of(&mut conn, |conn| {
+            purge_many_items(conn, vec![note_ref("a"), note_ref("b")]).unwrap()
+        });
+
+        assert_eq!(vault_reads(&ran), 1);
+        assert_eq!(attachments(&conn), ["vault/asset_a2: stays, stays"]);
+        assert_eq!(retiring(&conn), ["asset_a1", "asset_b1", "asset_b2"]);
+    }
+
+    /// `leaves` had the only row for the attachment when the vault was read
+    /// for the first note, and goes with its folder before the second.
+    #[test]
+    fn a_purge_finds_a_note_that_shows_an_attachment_after_the_one_with_the_row_went() {
+        let db = open_memory_for_tests();
+        let mut conn = db.lock();
+        folder(&conn, "f");
+        for (id, parent) in [
+            ("first", None),
+            ("second", None),
+            ("stays", None),
+            ("leaves", Some("f")),
+        ] {
+            note(&conn, id, parent);
+        }
+        attachment(&conn, "asset_1", "first");
+        attachment(&conn, "asset_2", "second");
+        add_ref(&conn, "asset_2", "leaves").unwrap();
+        shows(&conn, "leaves", "asset_1");
+        shows(&conn, "stays", "asset_2");
+
+        let folder = TreeItemRef::Folder { id: "f".into() };
+        purge_many_items(
+            &mut conn,
+            vec![note_ref("first"), folder, note_ref("second")],
+        )
+        .unwrap();
+
+        assert_eq!(
+            attachments(&conn),
+            ["vault/asset_1: , ", "vault/asset_2: stays, stays"],
+            "the sweep frees asset_1, which went with a folder"
+        );
+    }
+
+    #[test]
+    fn an_attachment_is_not_left_to_a_note_whose_folder_goes_in_the_same_purge() {
+        let db = open_memory_for_tests();
+        let mut conn = db.lock();
+        folder(&conn, "f");
+        for (id, parent) in [("a", None), ("n1", None), ("n2", Some("f"))] {
+            note(&conn, id, parent);
+        }
+        attachment(&conn, "asset_1", "a");
+        shows(&conn, "n1", "asset_1");
+        shows(&conn, "n2", "asset_1");
+
+        let folder = TreeItemRef::Folder { id: "f".into() };
+        purge_many_items(&mut conn, vec![note_ref("a"), folder, note_ref("n1")]).unwrap();
+
+        assert!(attachments(&conn).is_empty());
+        assert_eq!(retiring(&conn), ["asset_1"]);
+    }
+
+    #[test]
+    fn notes_that_change_space_read_the_one_they_leave_once() {
+        let db = open_memory_for_tests();
+        let mut conn = db.lock();
+        conn.execute_batch(
+            "INSERT INTO spaces (id, kind, collection_uid, shared_by_me)
+             VALUES ('s', 'shared', 's', 1);
+             INSERT INTO collections (id, name, created, modified, space_id, anchor)
+             VALUES ('share', 'share', 1, 1, 's', 1);",
+        )
+        .unwrap();
+        folder(&conn, "f");
+        for (id, parent) in [("a", Some("f")), ("b", Some("f")), ("stays", None)] {
+            note(&conn, id, parent);
+        }
+        for (id, by) in [("a1", "a"), ("a2", "a"), ("b1", "b")] {
+            attachment(&conn, &format!("asset_{id}"), by);
+        }
+        shows(&conn, "stays", "asset_a2");
+
+        let ran = statements_of(&mut conn, |conn| {
+            let folder = TreeItemRef::Folder { id: "f".into() };
+            move_many_items(conn, vec![folder], Some("share".into())).unwrap()
+        });
+
+        assert_eq!(vault_reads(&ran), 1);
+        assert_eq!(
+            attachments(&conn),
+            [
+                "shared/asset_a1: a, a",
+                "shared/asset_a2: a, a stays",
+                "shared/asset_b1: b, b",
+                "vault/asset_a2: stays, a stays",
+            ]
+        );
+        assert_eq!(retiring(&conn), ["asset_a1", "asset_b1"]);
+    }
+
+    #[test]
+    fn an_id_is_found_wherever_it_overlaps_the_start_of_another() {
+        let ids = HashSet::from(["aaaaaaab".to_string(), "x".into(), "asset_1".into()]);
+        let mut found = HashSet::new();
+        IdFinder::new(&ids).find(b"aaaaaaaaab \xff\x00asset_asset_12", &mut found);
+        assert_eq!(found, HashSet::from(["aaaaaaab", "asset_1"]));
+    }
 
     #[test]
     fn a_link_is_found_when_a_yjs_byte_after_it_reads_as_an_id_character() {

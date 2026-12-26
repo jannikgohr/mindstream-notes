@@ -4206,6 +4206,7 @@ dependencies = [
  "htmd",
  "log",
  "md-5",
+ "memchr",
  "mindstream-ink",
  "quick-xml 0.42.0",
  "regex",
