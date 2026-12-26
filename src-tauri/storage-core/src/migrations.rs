@@ -846,6 +846,28 @@ const MIGRATIONS: &[Migration] = &[
         ALTER TABLE spaces ADD COLUMN read_again INTEGER NOT NULL DEFAULT 0;
     "#,
     },
+    Migration {
+        to: 11,
+        sql: r#"
+        -- Only what is in the trash. With every note in it, SQLite took it
+        -- for each query of notes outside the trash, and so read them all.
+        DROP INDEX idx_notes_trashed;
+        CREATE INDEX idx_notes_trashed ON notes(trashed_at) WHERE trashed_at IS NOT NULL;
+        -- Notes whose text is still to be extracted (`pdf_text`).
+        CREATE INDEX idx_notes_without_pdf_text ON notes(id)
+            WHERE note_kind IN ('pdf', 'ink') AND pdf_text IS NULL;
+        -- Notes that wait for an item of another space (`sync::claim`).
+        CREATE INDEX idx_notes_waiting ON notes(awaits_space, awaits_uid)
+            WHERE claim != 'home';
+        -- `claim` is no part of a summary. With it, a sync can compare each
+        -- note's space with its folder's (`sync::claim`) in the index alone.
+        DROP INDEX idx_notes_summary;
+        CREATE INDEX idx_notes_summary ON notes(
+            parent_collection_id, position, title, id, created, modified,
+            trashed_at, space_id, note_kind, payload_schema, claim
+        );
+    "#,
+    },
 ];
 
 /// What a database file is to this app.
@@ -1086,6 +1108,75 @@ mod fk_check_tests {
             message.contains("1 violation"),
             "counts the violations, got: {message}"
         );
+    }
+}
+
+#[cfg(test)]
+mod index_tests {
+    use super::*;
+    use crate::db::statements_of;
+
+    fn plan(conn: &Connection, sql: &str) -> String {
+        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        // No parameter is bound, whatever the statement takes.
+        let rows = stmt.raw_query().mapped(|row| row.get::<_, String>(3));
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+            .join("\n")
+    }
+
+    /// The plan of the first statement `run` runs that reads `active_notes`.
+    fn plan_of<T>(conn: &mut Connection, run: impl FnOnce(&mut Connection) -> T) -> String {
+        let ran = statements_of(conn, run);
+        let sql = ran.iter().find(|sql| sql.contains("FROM active_notes"));
+        plan(conn, sql.unwrap())
+    }
+
+    /// Each of these runs again and again in the background, on a vault
+    /// where nothing is left to do.
+    #[test]
+    fn what_runs_in_the_background_reads_an_index_and_not_every_note() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        run(&mut conn).unwrap();
+
+        let events = plan_of(&mut conn, |conn| {
+            crate::note_events::pending(conn, "p", "e", &serde_json::json!({}), None, 0, 9).unwrap()
+        });
+        assert!(
+            events.contains("USING INDEX idx_notes_change_seq (change_seq>?)"),
+            "{events}"
+        );
+        let texts = plan_of(&mut conn, |conn| {
+            crate::pdf_text::notes_missing_text(conn).unwrap()
+        });
+        assert!(
+            texts.contains("USING INDEX idx_notes_without_pdf_text"),
+            "{texts}"
+        );
+
+        // As `sync::claim` in sync-core asks after every sync.
+        for (sql, index) in [
+            (
+                "SELECT id, waited, awaits_space FROM notes WHERE claim != 'home'",
+                "USING INDEX idx_notes_waiting",
+            ),
+            (
+                "SELECT notes.id, p.space_id FROM notes
+                   JOIN collections p ON p.id = notes.parent_collection_id
+                  WHERE notes.claim = 'home' AND p.claim = 'home' AND notes.trashed_at IS NULL
+                    AND notes.space_id != p.space_id",
+                "USING COVERING INDEX idx_notes_summary",
+            ),
+            (
+                "UPDATE notes SET rev = rev + 1 WHERE trashed_at IS NOT NULL AND claim = 'home'",
+                "USING INDEX idx_notes_trashed",
+            ),
+        ] {
+            let plan = plan(&conn, sql);
+            assert!(plan.contains(index), "{sql}: {plan}");
+        }
+        assert!(plan(&conn, "SELECT id FROM notes WHERE trashed_at < ?1")
+            .contains("USING INDEX idx_notes_trashed"));
     }
 }
 

@@ -287,9 +287,8 @@ fn ranked_rowids(
         return Ok(rows.collect::<rusqlite::Result<_>>()?);
     }
 
-    // `+` keeps SQLite on the covering index rather than idx_notes_trashed.
     let mut stmt = conn.prepare_cached(concat!(
-        "SELECT n.rowid, n.title FROM notes n WHERE +n.trashed_at IS NULL",
+        "SELECT n.rowid, n.title FROM notes n WHERE n.trashed_at IS NULL",
         filtered!(),
         " ORDER BY n.modified DESC"
     ))?;
