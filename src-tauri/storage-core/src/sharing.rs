@@ -354,38 +354,46 @@ pub fn carry_attachment(
 /// learns of the move and lets it go. For a revision of the note that came
 /// from `from` after the note had left it.
 pub fn bring_shown_assets(conn: &Connection, note_id: &str, from: &str) -> AppResult<()> {
-    for id in crate::assets::shown_by(conn, note_id)? {
-        bring_shown_asset(conn, note_id, from, &id)?;
-    }
+    bring_assets(conn, note_id, from, crate::assets::shown_by(conn, note_id)?)?;
     take_back_left_assets(conn)
 }
 
 /// [`bring_shown_assets`] for the one attachment `id`, as its bytes reach
 /// `from` after the note left.
 pub fn bring_shown_asset(conn: &Connection, note_id: &str, from: &str, id: &str) -> AppResult<()> {
+    bring_assets(conn, note_id, from, HashSet::from([id.to_string()]))
+}
+
+fn bring_assets(
+    conn: &Connection,
+    note_id: &str,
+    from: &str,
+    ids: HashSet<String>,
+) -> AppResult<()> {
     let space: Option<String> = conn
         .query_row(
-            "SELECT n.space_id FROM notes n
-              WHERE n.id = ?1 AND n.space_id != ?2
-                AND EXISTS(SELECT 1 FROM assets WHERE space_id = ?2 AND id = ?3)",
-            params![note_id, from, id],
+            "SELECT space_id FROM notes WHERE id = ?1 AND space_id != ?2",
+            params![note_id, from],
             |r| r.get(0),
         )
         .optional()?;
     let Some(space) = space else {
         return Ok(());
     };
-    let asset = HashSet::from([id.to_string()]);
-    carry_attachment(
-        conn,
-        &Mentions::read(conn, from, asset, false)?,
-        id,
-        &space,
-        note_id,
-        &HashSet::from([note_id]),
-        false,
-    )?;
-    crate::assets::add_ref(conn, id, note_id)
+    let mut held = HashSet::new();
+    let mut has = conn.prepare("SELECT 1 FROM assets WHERE space_id = ?1 AND id = ?2")?;
+    for id in ids {
+        if has.exists(params![from, id])? {
+            held.insert(id);
+        }
+    }
+    let leaving = HashSet::from([note_id]);
+    let mentions = Mentions::read(conn, from, held.clone(), false)?;
+    for id in &held {
+        carry_attachment(conn, &mentions, id, &space, note_id, &leaving, false)?;
+        crate::assets::add_ref(conn, id, note_id)?;
+    }
+    Ok(())
 }
 
 fn note_in(conn: &Connection, id: &str, space: &str) -> AppResult<bool> {

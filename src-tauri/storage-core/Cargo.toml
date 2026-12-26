@@ -9,7 +9,7 @@ default = ["ink-render", "import"]
 ink-render = ["mindstream-ink/render"]
 import = ["dep:yaml-rust2", "dep:quick-xml", "dep:md-5", "dep:htmd", "dep:tar"]
 storage-proof = []
-test-support = []
+test-support = ["rusqlite/trace"]
 
 [dependencies]
 rusqlite = { version = "=0.39.0", features = ["backup", "functions"] }
