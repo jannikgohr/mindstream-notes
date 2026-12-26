@@ -179,7 +179,10 @@ for (const action of ['reload', 'close'] as const) {
       const id = notes.find((note) => note.title === title)!.id;
       // Configure reload before editing. No save polling or debounce wait here.
       await page.route('**/*', (route) => route.continue());
-      await page.locator('.ProseMirror').first().fill(body);
+      // The first edit copies the document, and the keys after it add to that.
+      await page.locator('.ProseMirror').first().fill('Last keystroke');
+      await page.keyboard.press('End');
+      await page.keyboard.type(body.slice('Last keystroke'.length));
       let reopened = page;
       if (action === 'close') {
         await page.close();
@@ -445,12 +448,17 @@ test('stale recovery never overwrites a newer independently saved edit', async (
     .click();
   await page.locator('.ProseMirror').first().fill('Older pending text');
   const key = `mindstream:browser-vault:draft:v1:${note.id}`;
-  const raw = await page.evaluate((key) => localStorage.getItem(key), key);
-  expect(raw).not.toBeNull();
+  // The draft, and the log of updates it names.
+  const pending = await page.evaluate(() =>
+    Object.entries(localStorage).filter(([key]) =>
+      /^mindstream:browser-vault:(draft|log):v1:/.test(key)
+    )
+  );
+  expect(pending.map(([name]) => name)).toContain(key);
   await expect
     .poll(async () => (await rpc(page, 'load_note', { id: note.id })).body)
     .toContain('Older pending text');
-  // Reinstall the old record after a later independent write, as if its
+  // Reinstall the old draft after a later independent write, as if its
   // acknowledgement had been interrupted before another writer saved.
   await hardReload(page);
   // A Markdown note is saved with its editor state, by any writer.
@@ -467,10 +475,9 @@ test('stale recovery never overwrites a newer independently saved edit', async (
       yrs_state: Array.from(Y.encodeStateAsUpdate(newer))
     }
   });
-  await page.evaluate(({ key, raw }) => localStorage.setItem(key, raw!), {
-    key,
-    raw
-  });
+  await page.evaluate((pending) => {
+    for (const [key, value] of pending) localStorage.setItem(key, value);
+  }, pending);
   await hardReload(page);
   await expect(
     page.getByRole('button', { name: 'Download recovery copy', exact: true })
@@ -483,7 +490,8 @@ test('stale recovery never overwrites a newer independently saved edit', async (
       .filter((key) => key.startsWith('mindstream:browser-vault:recovery:v1:'))
       .map((key) => localStorage.getItem(key))
   );
-  expect(copies).toContain(raw);
+  expect(copies).toHaveLength(1);
+  expect(JSON.parse(copies[0]!).body).toContain('Older pending text');
 });
 
 test('folders, metadata, attachment bytes, history, and editor CRDT state persist together', async ({

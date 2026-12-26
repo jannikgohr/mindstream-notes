@@ -299,12 +299,14 @@ describe('managing vaults', () => {
     const first = vaultNamespace();
     const kept = {
       [`${first.draft}n1`]: '1',
+      [`${first.log}l1:0`]: '1',
       'notes-app:settings:v1:vault:default': '{}',
       'notes-app:browser-plugins-enabled:v1': '{}',
       'notes-app:settings:v1': '{}'
     };
     const forgotten = {
       [`${work.draft}n1`]: '1',
+      [`${work.log}l1:0`]: '1',
       [`${work.source}n1`]: '1',
       [`${work.archive}n1`]: '1',
       'notes-app:settings:v1:vault:work': '{}',

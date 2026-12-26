@@ -3,18 +3,43 @@ import { browserTestVaultId } from './testing';
 import { browserRecoveryNamespace } from './vaults';
 import { vaultNamespace } from './namespace';
 import { recoveryStatus } from './recovery-status.svelte';
+import type { Doc } from 'yjs';
 import type { BrowserStorageClient } from './client';
+import type { replayUpdates } from './document-recovery';
 import type { UpdateNoteInput, Note } from '../api/notes';
 import { base64ToBytes, bytesToBase64 } from '../editor/base64';
+import {
+  logUpdates,
+  readLog,
+  removeLog,
+  removeLogsExcept,
+  type UpdateLog
+} from './recovery-log';
 
 type Draft = Pick<UpdateNoteInput, 'id' | 'body' | 'yrs_state'>;
-type DraftRecord = {
-  id: string;
+/** Which body recovery makes from the state, for the kinds that store one. */
+export type DraftText = 'markdown' | 'kanban';
+type DraftContent = {
   body?: string;
   state?: string;
+  /** The `UpdateLog` that holds the state instead. */
+  log?: string;
+  text?: DraftText;
+};
+type DraftRecord = DraftContent & {
+  id: string;
   base: string;
   parents?: string[];
 };
+/** A draft kept as a log of updates, while this page writes it. */
+export interface Journal {
+  log: UpdateLog;
+  /** Two editors can hold the same note, each with its own document. */
+  docs: Set<Doc>;
+  /** Counts the edits, so a save knows whether another came after it. */
+  edits: number;
+}
+export const journals = new Map<string, Journal>();
 const revisions = new Map<string, string>();
 const inFlight = new Map<string, { base: string; token: string }>();
 const captures = new Map<string, { id: string; base: string | undefined }>();
@@ -22,7 +47,7 @@ const captures = new Map<string, { id: string; base: string | undefined }>();
 const protectedDrafts = new Set<string>();
 export type RecoveryAcknowledgement = (() => void) & { token?: string };
 
-function enabled(): boolean {
+export function recoveryEnabled(): boolean {
   return (
     typeof window !== 'undefined' &&
     !('__TAURI_INTERNALS__' in window) &&
@@ -82,55 +107,89 @@ function parseRecord(raw: string, key: string): DraftRecord {
     typeof draft.base !== 'string' ||
     (draft.body !== undefined && typeof draft.body !== 'string') ||
     (draft.state !== undefined && typeof draft.state !== 'string') ||
+    (draft.log !== undefined && typeof draft.log !== 'string') ||
+    (draft.text !== undefined &&
+      draft.text !== 'markdown' &&
+      draft.text !== 'kanban') ||
     (draft.parents !== undefined &&
       (!Array.isArray(draft.parents) ||
         draft.parents.length > 16 ||
         !draft.parents.every((parent) => typeof parent === 'string'))) ||
-    (draft.body === undefined && draft.state === undefined)
+    (draft.body === undefined &&
+      draft.state === undefined &&
+      draft.log === undefined)
   )
     throw new Error('Invalid browser note recovery data');
   return {
     id: draft.id,
     body: draft.body,
     state: draft.state,
+    log: draft.log,
+    text: draft.text,
     base: draft.base,
     parents: draft.parents
   };
 }
 
+/** Remove a draft that is saved, or kept elsewhere. */
+function discard(key: string, record: DraftRecord): void {
+  localStorage.removeItem(key);
+  if (!record.log) return;
+  removeLog(record.log);
+  if (journals.get(record.id)?.log.id === record.log)
+    journals.delete(record.id);
+}
+
 /** Record edits synchronously before the editor's save debounce can lose
  * them. It cannot wait for an unload handler: Firefox stops the page's script
- * when a reload starts, so one may die halfway. */
+ * when a reload starts, so one may die halfway. An editor over a Yjs document
+ * uses `checkpointBrowserDocument`, which does not copy it for each edit. */
 export function checkpointBrowserNote(snapshot: () => Draft | null): void {
-  const { draft: PREFIX } = browserRecoveryNamespace();
-  if (!enabled()) return;
+  if (!recoveryEnabled()) return;
   const draft = snapshot();
   if (!draft) return;
-  const base = revisions.get(draft.id);
+  writeDraft(draft.id, () => ({
+    body: draft.body,
+    state: draft.yrs_state === undefined ? undefined : encode(draft.yrs_state)
+  }));
+}
+
+/** Store a note's draft on the revision its editor made it from. `content`
+ * gets the id of the log the draft before it has. */
+export function writeDraft(
+  id: string,
+  content: (log: string | undefined) => DraftContent
+): void {
+  const key = browserRecoveryNamespace().draft + id;
+  const base = revisions.get(id);
   if (!base)
     throw new Error(
       'Cannot checkpoint a note before reading its saved content'
     );
-  const record: DraftRecord = {
-    id: draft.id,
-    body: draft.body,
-    base,
-    state: draft.yrs_state === undefined ? undefined : encode(draft.yrs_state)
-  };
   try {
-    const previous = localStorage.getItem(PREFIX + draft.id);
-    if (previous === null) protectedDrafts.delete(PREFIX + draft.id);
-    if (previous !== null && protectedDrafts.has(PREFIX + draft.id))
+    const previous = localStorage.getItem(key);
+    if (previous === null) protectedDrafts.delete(key);
+    if (previous !== null && protectedDrafts.has(key))
       throw new Error(
         'A retained browser note recovery copy must be preserved'
       );
-    const prior = previous ? parseRecord(previous, PREFIX + draft.id) : null;
-    const active = inFlight.get(draft.id);
+    const prior = previous ? parseRecord(previous, key) : null;
+    const active = inFlight.get(id);
     const parents = prior?.base === base ? (prior.parents ?? []) : [];
-    record.parents = [
-      ...new Set([...parents, ...(active?.base === base ? [active.token] : [])])
-    ].slice(-16);
-    localStorage.setItem(PREFIX + draft.id, JSON.stringify(record));
+    const record: DraftRecord = {
+      id,
+      ...content(prior?.log),
+      base,
+      parents: [
+        ...new Set([
+          ...parents,
+          ...(active?.base === base ? [active.token] : [])
+        ])
+      ].slice(-16)
+    };
+    const next = JSON.stringify(record);
+    if (next !== previous) localStorage.setItem(key, next);
+    if (prior?.log && prior.log !== record.log) removeLog(prior.log);
   } catch (error) {
     recoveryStatus.unavailable = true;
     throw error;
@@ -145,7 +204,8 @@ export function beginBrowserWrite(
 ): { token?: string; finish: () => void } {
   const { draft: PREFIX } = browserRecoveryNamespace();
   const capture = token ? captures.get(token) : undefined;
-  if (!enabled() || !token || capture?.id !== id) return { finish: () => {} };
+  if (!recoveryEnabled() || !token || capture?.id !== id)
+    return { finish: () => {} };
   const base = revisions.get(id);
   if (!base) return { finish: () => {} };
   capture.base = base;
@@ -179,7 +239,7 @@ export function beginBrowserWrite(
 export function captureBrowserAcknowledgement(
   id: string
 ): RecoveryAcknowledgement {
-  if (!enabled()) return () => {};
+  if (!recoveryEnabled()) return () => {};
   const { draft: PREFIX } = browserRecoveryNamespace();
   const capture = { id, base: revisions.get(id) };
   let raw: string | null;
@@ -188,6 +248,7 @@ export function captureBrowserAcknowledgement(
   } catch {
     return () => {};
   }
+  const edits = journals.get(id)?.edits;
   const token = crypto.randomUUID();
   captures.set(token, capture);
   const acknowledge = () => {
@@ -201,9 +262,11 @@ export function captureBrowserAcknowledgement(
     if (
       captured &&
       newer.body === captured.body &&
-      newer.state === captured.state
+      newer.state === captured.state &&
+      newer.log === captured.log &&
+      journals.get(id)?.edits === edits
     ) {
-      localStorage.removeItem(PREFIX + id);
+      discard(PREFIX + id, newer);
       return;
     }
     const base = revisions.get(id);
@@ -213,7 +276,13 @@ export function captureBrowserAcknowledgement(
   return Object.assign(acknowledge, { token });
 }
 
-function retain(key: string, raw: string, reason: string): void {
+/** Keep `raw` for the user to download. `clear` removes the draft it is of. */
+function retain(
+  key: string,
+  raw: string,
+  reason: string,
+  clear: () => void
+): void {
   const { draft, source, archive: ARCHIVE } = browserRecoveryNamespace();
   const PREFIX = key.startsWith(source) ? source : draft;
   let archiveKey: string | undefined;
@@ -234,14 +303,13 @@ function retain(key: string, raw: string, reason: string): void {
       ARCHIVE + key.slice(PREFIX.length) + ':' + crypto.randomUUID();
     if (!priorArchive) localStorage.setItem(archiveKey, raw);
     addCopy(archiveKey);
-    if (localStorage.getItem(key) === raw) {
-      localStorage.removeItem(key);
-      protectedDrafts.delete(key);
-    }
+    clear();
   } catch {
     /* Keep the original copy when storage is full or blocked. */
     addCopy(key);
     protectedDrafts.add(key);
+    // An editor still open on the note must not add to its log.
+    journals.delete(key.slice(PREFIX.length));
   }
 }
 
@@ -280,14 +348,53 @@ export async function recoverBrowserNotes(
       continue;
     }
     if (raw === null) continue;
+    let record: DraftRecord | undefined;
+    let parts: string[] = [];
+    // The draft as one text, for a copy to download.
+    let copy = raw;
+    // The editor can checkpoint while a request below is in flight. Never act
+    // on a stale snapshot; a later recovery pass can process the new one.
+    const unchanged = () =>
+      localStorage.getItem(key) === raw &&
+      (!record?.log || readLog(record.log).join() === parts.join());
+    const clear = () => {
+      if (!unchanged()) return;
+      if (record) discard(key, record);
+      else localStorage.removeItem(key);
+      protectedDrafts.delete(key);
+    };
     try {
-      const originalRaw = raw;
-      const record = parseRecord(raw, key);
-      const draft: Draft = {
+      record = parseRecord(raw, key);
+      let draft: Draft = {
         id: record.id,
         body: record.body,
         yrs_state: record.state === undefined ? undefined : decode(record.state)
       };
+      let replayed: Awaited<ReturnType<typeof replayUpdates>> | undefined;
+      if (record.log) {
+        parts = readLog(record.log);
+        copy = JSON.stringify({ ...record, updates: parts });
+        const replay = await import('./document-recovery').catch(() => null);
+        if (!replay) {
+          // Offline without this file. The next start gets another chance.
+          protectedDrafts.add(key);
+          recoveryStatus.unavailable = true;
+          continue;
+        }
+        replayed = await replay.replayUpdates(
+          logUpdates(parts),
+          record.text,
+          connection
+        );
+        draft = { id: record.id, ...replayed.content };
+        copy = JSON.stringify({
+          id: record.id,
+          body: draft.body,
+          state: encode(replayed.content.yrs_state),
+          base: record.base,
+          parents: record.parents
+        });
+      }
       let note: Note;
       try {
         note = (await connection.request('invoke', {
@@ -296,30 +403,36 @@ export async function recoverBrowserNotes(
         })) as Note;
       } catch (error) {
         if ((error as { code?: string })?.code !== 'notFound') throw error;
-        retain(key, raw, 'deleted');
+        retain(key, copy, 'deleted', clear);
         continue;
       }
-      // The editor can checkpoint while load_note is in flight. Never act on
-      // the stale snapshot; a later recovery pass can process the new one.
-      if (localStorage.getItem(key) !== raw) continue;
-      const alreadySaved =
-        (draft.body === undefined || draft.body === note.body) &&
-        (draft.yrs_state === undefined ||
-          JSON.stringify(draft.yrs_state) === JSON.stringify(note.yrs_state));
+      if (!unchanged()) continue;
+      const alreadySaved = replayed
+        ? replayed.containedIn(note.yrs_state)
+        : (draft.body === undefined || draft.body === note.body) &&
+          (draft.yrs_state === undefined ||
+            JSON.stringify(draft.yrs_state) === JSON.stringify(note.yrs_state));
       if (!alreadySaved) {
         const savedRevision = revision(note);
         const receipt =
           record.base !== savedRevision && record.parents?.length
             ? await connection.request('receipt', { id: draft.id })
             : null;
-        if (localStorage.getItem(key) !== originalRaw) continue;
+        if (!unchanged()) continue;
         if (
           note.trashed ||
           (record.base !== savedRevision &&
             (!receipt || !record.parents?.includes(receipt)))
         ) {
-          retain(key, raw, note.trashed ? 'trashed' : 'conflict');
+          retain(key, copy, note.trashed ? 'trashed' : 'conflict', clear);
           continue;
+        }
+        if (replayed) {
+          draft = {
+            id: record.id,
+            ...(await replayed.mergedInto(note.yrs_state))
+          };
+          if (!unchanged()) continue;
         }
         // Persist this replay's token before issuing it, too. The SQL trigger
         // commits the receipt atomically with all backend normalization.
@@ -329,7 +442,6 @@ export async function recoverBrowserNotes(
           base: savedRevision,
           parents: [...(record.parents ?? []), token].slice(-16)
         });
-        if (localStorage.getItem(key) !== originalRaw) continue;
         localStorage.setItem(key, raw);
         rememberBrowserNote(note);
         const active = { base: savedRevision, token };
@@ -345,18 +457,31 @@ export async function recoverBrowserNotes(
           if (inFlight.get(draft.id) === active) inFlight.delete(draft.id);
         }
       }
-      if (localStorage.getItem(key) === raw) {
-        localStorage.removeItem(key);
-        protectedDrafts.delete(key);
-      }
+      clear();
     } catch (error) {
       const code = (error as { code?: string })?.code;
       if (code === 'worker' || code === 'timeout' || code === 'closed')
         throw error;
-      retain(key, raw, code ?? 'invalid');
+      retain(key, copy, code ?? 'invalid', clear);
     }
   }
+  removeStrayLogs();
   await drainSourceCopies(connection, SOURCE, keys);
+}
+
+function removeStrayLogs(): void {
+  const { draft: PREFIX } = browserRecoveryNamespace();
+  try {
+    const used = new Set<string>();
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith(PREFIX)) continue;
+      const { log } = parseRecord(localStorage.getItem(key)!, key);
+      if (log) used.add(log);
+    }
+    removeLogsExcept(used);
+  } catch {
+    /* A draft nobody could read may still need its log. */
+  }
 }
 
 /**
@@ -402,7 +527,9 @@ async function drainSourceCopies(
       const code = (error as { code?: string })?.code;
       if (code === 'worker' || code === 'timeout' || code === 'closed')
         throw error;
-      retain(key, raw, code ?? 'invalid');
+      retain(key, raw, code ?? 'invalid', () => {
+        if (localStorage.getItem(key) === raw) localStorage.removeItem(key);
+      });
     }
   }
 }
@@ -410,7 +537,7 @@ async function drainSourceCopies(
 /** No editor holds content that has not reached SQLite. False when the
  * journal can't be read, because pending edits are then invisible here. */
 export function browserEditsSettled(): boolean {
-  if (!enabled()) return true;
+  if (!recoveryEnabled()) return true;
   if (recoveryStatus.unavailable || inFlight.size > 0) return false;
   const { draft: PREFIX } = browserRecoveryNamespace();
   try {
@@ -428,6 +555,7 @@ export function clearBrowserTestRecovery(id: string): void {
   for (const key of Object.keys(localStorage)) {
     if (
       key.startsWith(names.draft) ||
+      key.startsWith(names.log) ||
       key.startsWith(names.source) ||
       key.startsWith(names.archive)
     )
@@ -436,6 +564,7 @@ export function clearBrowserTestRecovery(id: string): void {
   revisions.clear();
   inFlight.clear();
   captures.clear();
+  journals.clear();
   recoveryStatus.copies = [];
   recoveryStatus.unavailable = false;
 }

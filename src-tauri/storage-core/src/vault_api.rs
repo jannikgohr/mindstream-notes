@@ -35,6 +35,10 @@ pub enum VaultRequest {
     SaveNote {
         input: notes::UpdateNote,
     },
+    /// The body of an unsaved Markdown document, for the browser's recovery.
+    RenderMarkdownState {
+        state: Vec<u8>,
+    },
     TrashNote {
         id: String,
     },
@@ -337,6 +341,7 @@ pub fn dispatch_json(conn: &mut Connection, request: VaultRequest) -> AppResult<
             None => notes::create(conn, input)?,
         }),
         SaveNote { input } => result(notes::save(conn, input)?),
+        RenderMarkdownState { state } => result(crate::yrs_doc::markdown_body(&state)),
         TrashNote { id } => result(notes::trash(conn, &id)?),
         RestoreNote { id } => result(notes::restore(conn, &id)?),
         PurgeNote { id } => result(notes::purge(conn, &id)?),

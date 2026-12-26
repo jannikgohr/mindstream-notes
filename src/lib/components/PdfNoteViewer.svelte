@@ -1,8 +1,6 @@
 <script lang="ts">
-  import {
-    checkpointBrowserNote,
-    captureBrowserAcknowledgement
-  } from '$lib/browser/recovery';
+  import { captureBrowserAcknowledgement } from '$lib/browser/recovery';
+  import { checkpointBrowserDocument } from '$lib/browser/document-recovery';
   import { sharedInkAnnotations } from '$lib/ink/pdf-annotations';
   import { useNavOverlay } from '$lib/mobile/state.svelte';
   import { InkDocument } from '$lib/ink/document';
@@ -1182,15 +1180,9 @@
 
   const saveScheduler = createSaveScheduler({
     canSave: () => !isTrashed && saveReady && !!yDoc,
-    checkpoint: () =>
-      checkpointBrowserNote(() =>
-        yDoc && !isTrashed
-          ? {
-              id: noteId,
-              yrs_state: Array.from(Y.encodeStateAsUpdate(yDoc))
-            }
-          : null
-      ),
+    checkpoint: () => {
+      if (yDoc && !isTrashed) checkpointBrowserDocument(noteId, yDoc);
+    },
     capture: captureSave,
     onError: (error) => {
       console.error('[PdfNoteViewer] save failed', error);

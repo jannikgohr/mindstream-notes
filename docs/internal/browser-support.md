@@ -419,7 +419,11 @@ The app permits one owning tab per vault, browser profile, and origin. A second 
 shows the vault picker (see [Vaults](#vaults)), where the owned vault is marked
 open in another tab and becomes available once that tab closes. Browser editors synchronously copy pending content
 into a localStorage recovery journal before their save debounce. The next owner
-replays that content into SQLite before reading the vault. Up to 0.5.0, Markdown
+replays that content into SQLite before reading the vault. An editor over a Yjs
+document copies the whole document with the first edit after a save. The edits
+after it add only their Yjs updates, each before the browser shows it, so typing
+in a large note does not copy it for every key. The updates hold no Markdown or
+board text; recovery renders the body from the document they make. Up to 0.5.0, Markdown
 notes had a Source view whose typing the journal kept under its own key; the
 next owner turns such a copy into a history version of its note, or keeps it as
 a retained copy when that fails. Recovery never relies on unload handlers: Firefox stops the page's

@@ -482,10 +482,11 @@ export async function invokeBrowser(
   command: BrowserCommand,
   args: Record<string, unknown> = {}
 ): Promise<unknown> {
-  // `insert_demo_notes` is browser-only, so it has no entry in the shared
-  // command table.
+  // These two are browser-only, so they have no entry in the shared command
+  // table.
   const writes =
-    command === 'insert_demo_notes' || commandWrites(command, args);
+    command === 'insert_demo_notes' ||
+    (command !== 'render_markdown_state' && commandWrites(command, args));
   if (writes) {
     await requireVaultAccess(command);
     // The import is one transaction in the worker; a write would only queue

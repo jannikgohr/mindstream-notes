@@ -202,6 +202,7 @@ export default ts.config(
       'src/lib/storage/app-storage.ts',
       'src/lib/api/core.ts',
       'src/lib/browser/recovery.ts',
+      'src/lib/browser/recovery-log.ts',
       'src/lib/browser/vaults.ts',
       'src/lib/browser/vault-manage.ts',
       'src/lib/components/VaultPicker.svelte',

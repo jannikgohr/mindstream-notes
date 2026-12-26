@@ -59,6 +59,9 @@ export interface BrowserCommands {
     Note
   >;
   save_note: Operation<{ input: UpdateNoteInput }, SavedNote>;
+  /** The body of a Markdown note with this state, or null for a state with
+   *  content this version does not know. */
+  render_markdown_state: Operation<{ state: number[] }, string | null>;
   trash_note: Operation<Id, void>;
   restore_note: Operation<Id, void>;
   purge_note: Operation<Id, void>;
@@ -219,6 +222,7 @@ const commands = {
   load_note: true,
   create_note: true,
   save_note: true,
+  render_markdown_state: true,
   trash_note: true,
   restore_note: true,
   purge_note: true,

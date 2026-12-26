@@ -1,8 +1,6 @@
 <script lang="ts">
-  import {
-    checkpointBrowserNote,
-    captureBrowserAcknowledgement
-  } from '$lib/browser/recovery';
+  import { captureBrowserAcknowledgement } from '$lib/browser/recovery';
+  import { checkpointBrowserDocument } from '$lib/browser/document-recovery';
   import { registerNoteOutline } from '$lib/stores/note-outline.svelte';
   import { createSaveScheduler } from '$lib/editor/save-scheduler';
   import { createCollabSession } from '$lib/editor/collab-session';
@@ -1460,7 +1458,10 @@
 
   const saveScheduler = createSaveScheduler({
     canSave: () => !isReadOnly,
-    checkpoint: () => checkpointBrowserNote(currentNoteSaveInput),
+    checkpoint: () => {
+      if (yDoc && getMarkdown && !isReadOnly)
+        checkpointBrowserDocument(noteId, yDoc, 'markdown');
+    },
     capture: captureCurrentNoteSave,
     delayMs: () => saveDebounceMs,
     onError: (error) => {
