@@ -32,6 +32,7 @@ describe('isolated browser test vaults', () => {
       'directory',
       'lock',
       'draft',
+      'log',
       'archive',
       'reset'
     ] as const) {
@@ -87,15 +88,18 @@ describe('isolated browser test vaults', () => {
     const normal = vaultNamespace();
     for (const names of [qa, other, normal]) {
       localStorage.setItem(names.draft + 'note', 'draft');
+      localStorage.setItem(names.log + 'log:0', 'log');
       localStorage.setItem(names.archive + 'note', 'retained');
     }
     localStorage.setItem('theme', 'dark');
     expect(() => clearBrowserTestRecovery('other')).toThrow();
     clearBrowserTestRecovery('qa');
     expect(localStorage.getItem(qa.draft + 'note')).toBeNull();
+    expect(localStorage.getItem(qa.log + 'log:0')).toBeNull();
     expect(localStorage.getItem(qa.archive + 'note')).toBeNull();
     for (const names of [other, normal]) {
       expect(localStorage.getItem(names.draft + 'note')).toBe('draft');
+      expect(localStorage.getItem(names.log + 'log:0')).toBe('log');
       expect(localStorage.getItem(names.archive + 'note')).toBe('retained');
     }
     expect(localStorage.getItem('theme')).toBe('dark');

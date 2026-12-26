@@ -4,6 +4,7 @@ import type {
   NoteLinks,
   NoteLinksAround,
   NoteSummary,
+  SavedNote,
   UpdateNoteInput
 } from '../api/notes';
 import type {
@@ -11,6 +12,7 @@ import type {
   CreateCollectionInput,
   UpdateCollectionInput
 } from '../api/collections';
+import type { NoteContentStats } from '../api/content-stats';
 import type { AccountRetention } from '../api/data';
 import type { SearchFilters, SearchHit } from '../api/search';
 import type {
@@ -56,7 +58,10 @@ export interface BrowserCommands {
     { input: CreateNoteInput; sourceNoteId?: string },
     Note
   >;
-  save_note: Operation<{ input: UpdateNoteInput }, Note>;
+  save_note: Operation<{ input: UpdateNoteInput }, SavedNote>;
+  /** The body of a Markdown note with this state, or null for a state with
+   *  content this version does not know. */
+  render_markdown_state: Operation<{ state: number[] }, string | null>;
   trash_note: Operation<Id, void>;
   restore_note: Operation<Id, void>;
   purge_note: Operation<Id, void>;
@@ -71,7 +76,7 @@ export interface BrowserCommands {
   >;
   list_note_links: Operation<{ around?: NoteLinksAround }, NoteLinks[]>;
   deleted_notes_among: Operation<{ ids: string[] }, string[]>;
-  note_word_count: Operation<{ noteId: string }, number>;
+  note_content_stats: Operation<{ noteId: string }, NoteContentStats>;
   move_many: Operation<
     { items: TreeItemRef[]; targetCollectionId: string | null },
     BatchCounts
@@ -217,6 +222,7 @@ const commands = {
   load_note: true,
   create_note: true,
   save_note: true,
+  render_markdown_state: true,
   trash_note: true,
   restore_note: true,
   purge_note: true,
@@ -228,7 +234,7 @@ const commands = {
   search_notes: true,
   list_note_links: true,
   deleted_notes_among: true,
-  note_word_count: true,
+  note_content_stats: true,
   move_many: true,
   trash_many: true,
   restore_many: true,

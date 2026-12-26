@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
+import type { SavedNote } from '$lib/api';
 import {
   isNewerVersionRefusal,
   isStaleNote,
-  rebaseText
+  rebaseText,
+  takeInSaved
 } from './remote-change';
 
 describe('rebaseText', () => {
@@ -74,5 +77,35 @@ describe('save refusals', () => {
     expect(isStaleNote(newer)).toBe(false);
     for (const other of [null, 'note_schema_unknown', new Error('x')])
       expect(isNewerVersionRefusal(other)).toBe(false);
+  });
+});
+
+describe('takeInSaved', () => {
+  const typed = (client: number, text: string) => {
+    const doc = new Y.Doc();
+    doc.clientID = client;
+    doc.getText('t').insert(0, text);
+    return doc;
+  };
+  const saved = { id: 'note', revision: 7 } as SavedNote;
+
+  it('takes in what a merged save brought, so the next save holds it too', () => {
+    const editor = typed(1, 'mine');
+    const sent = Array.from(Y.encodeStateAsUpdate(editor));
+    const merged = typed(2, 'theirs');
+    Y.applyUpdate(merged, new Uint8Array(sent));
+
+    const stored = takeInSaved(editor, sent, {
+      ...saved,
+      yrs_state: Array.from(Y.encodeStateAsUpdate(merged))
+    });
+    expect(editor.getText('t').toString()).toContain('theirs');
+    expect(stored).toEqual({ id: 'note', revision: 7 });
+  });
+
+  it('leaves the document alone when the answer has no state', () => {
+    const editor = typed(1, 'mine');
+    expect(takeInSaved(editor, [1, 2, 3], saved).revision).toBe(7);
+    expect(editor.getText('t').toString()).toBe('mine');
   });
 });

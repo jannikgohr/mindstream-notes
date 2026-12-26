@@ -1,8 +1,6 @@
 <script lang="ts">
-  import {
-    checkpointBrowserNote,
-    captureBrowserAcknowledgement
-  } from '$lib/browser/recovery';
+  import { captureBrowserAcknowledgement } from '$lib/browser/recovery';
+  import { checkpointBrowserDocument } from '$lib/browser/document-recovery';
 
   import { createSaveScheduler } from '$lib/editor/save-scheduler';
   /**
@@ -601,7 +599,7 @@
   function captureSave(): (() => Promise<void>) | null {
     if (!yDoc || isTrashed) return null;
     const capturedNoteId = noteId;
-    const yrsState = Array.from(Y.encodeStateAsUpdate(yDoc));
+    const yrsState = Y.encodeStateAsUpdate(yDoc);
     const acknowledge = captureBrowserAcknowledgement(capturedNoteId);
     // A sync may store another state before this one lands. Naming the
     // revision it was made from has the two merged.
@@ -638,16 +636,9 @@
 
   const saveScheduler = createSaveScheduler({
     canSave: () => !isTrashed && !!yDoc,
-    checkpoint: () =>
-      checkpointBrowserNote(() =>
-        yDoc && !isTrashed
-          ? {
-              id: noteId,
-              body: '',
-              yrs_state: Array.from(Y.encodeStateAsUpdate(yDoc))
-            }
-          : null
-      ),
+    checkpoint: () => {
+      if (yDoc && !isTrashed) checkpointBrowserDocument(noteId, yDoc);
+    },
     capture: captureSave,
     onError: (error) => {
       console.error('[FreeformNoteEditor] save failed', error);

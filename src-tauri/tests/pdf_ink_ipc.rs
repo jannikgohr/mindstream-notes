@@ -25,6 +25,8 @@ fn fixture() -> (tauri::App<MockRuntime>, tauri::WebviewWindow<MockRuntime>) {
             mindstream_notes_lib::pdf_text::pdf_notes_missing_text,
             mindstream_notes_lib::pdf_text::pdf_note_needs_text,
             mindstream_notes_lib::search::search_notes,
+            mindstream_notes_lib::notes::create_note,
+            mindstream_notes_lib::notes::save_note_bytes,
         ])
         .build(mock_context(noop_assets()))
         .unwrap();
@@ -161,6 +163,30 @@ fn binary_commands_round_trip_desktop_and_android_payloads_without_echoing_uploa
         )
         .is_err());
     }
+}
+
+#[test]
+fn a_save_takes_its_state_in_bytes_and_a_body_of_any_length() {
+    let (app, view) = fixture();
+    let create = InvokeBody::Json(json!({"input": {"title": "Long", "body": ""}}));
+    let note: Note = call(&view, "create_note", create)
+        .unwrap()
+        .deserialize()
+        .unwrap();
+    let state = ink_pages("asset");
+    let body = "Grüße ".repeat(200_000);
+    let save = payload(json!({"id": note.summary.id, "body": body}), &state);
+    let saved: Value = call(&view, "save_note_bytes", InvokeBody::Raw(save))
+        .unwrap()
+        .deserialize()
+        .unwrap();
+    assert_eq!(saved["body"], body);
+    assert!(saved.get("yrs_state").is_none());
+    let stored = app
+        .state::<Db>()
+        .with_conn(|conn| mindstream_notes_lib::notes::load(conn, &note.summary.id))
+        .unwrap();
+    assert_eq!(stored.yrs_state, state);
 }
 
 #[test]

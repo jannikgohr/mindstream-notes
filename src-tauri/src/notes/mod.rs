@@ -29,6 +29,10 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
     mindstream_storage_core::notes::update(conn, input).map_err(Into::into)
 }
 
+pub fn save(conn: &mut Connection, input: UpdateNote) -> AppResult<SavedNote> {
+    mindstream_storage_core::notes::save(conn, input).map_err(Into::into)
+}
+
 pub fn trash(conn: &Connection, id: &str) -> AppResult<()> {
     mindstream_storage_core::notes::trash(conn, id).map_err(Into::into)
 }
@@ -101,8 +105,20 @@ pub fn create_note(
 }
 
 #[tauri::command]
-pub fn save_note(db: tauri::State<'_, Db>, input: UpdateNote) -> CommandResult<Note> {
-    db.with_conn_mut(|c| update(c, input)).map_err(Into::into)
+pub fn save_note(db: tauri::State<'_, Db>, input: UpdateNote) -> CommandResult<SavedNote> {
+    db.with_conn_mut(|c| save(c, input)).map_err(Into::into)
+}
+
+/// [`save_note`] with the state as bytes behind the rest of the input. As a
+/// JSON number array it held up typing in a large note.
+#[tauri::command]
+pub fn save_note_bytes(
+    db: tauri::State<'_, Db>,
+    request: tauri::ipc::Request<'_>,
+) -> CommandResult<SavedNote> {
+    let (mut input, state) = crate::assets::binary::decode::<UpdateNote>(request.body())?;
+    input.yrs_state = Some(state);
+    db.with_conn_mut(|c| save(c, input)).map_err(Into::into)
 }
 
 #[tauri::command]

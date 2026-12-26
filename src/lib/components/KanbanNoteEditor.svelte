@@ -1,8 +1,6 @@
 <script lang="ts">
-  import {
-    checkpointBrowserNote,
-    captureBrowserAcknowledgement
-  } from '$lib/browser/recovery';
+  import { captureBrowserAcknowledgement } from '$lib/browser/recovery';
+  import { checkpointBrowserDocument } from '$lib/browser/document-recovery';
   import {
     createSaveScheduler,
     SAVE_DEBOUNCE_MS
@@ -131,7 +129,6 @@
     isLocalOnly,
     observeBoard,
     readBoardFromYDoc,
-    boardToPlainText,
     removeCardFromYDoc,
     removeColumnFromYDoc,
     removeLabelFromYDoc,
@@ -1178,16 +1175,9 @@
 
   const saveScheduler = createSaveScheduler({
     canSave: () => !isTrashed && saveReady && !!yDoc,
-    checkpoint: () =>
-      checkpointBrowserNote(() =>
-        yDoc && !isTrashed
-          ? {
-              id: noteId,
-              body: boardToPlainText(readBoardFromYDoc(yDoc)),
-              yrs_state: Array.from(Y.encodeStateAsUpdate(yDoc))
-            }
-          : null
-      ),
+    checkpoint: () => {
+      if (yDoc && !isTrashed) checkpointBrowserDocument(noteId, yDoc, 'kanban');
+    },
     capture: captureSave,
     delayMs: () => saveDebounceMs,
     onError: (error) => {

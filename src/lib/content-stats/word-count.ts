@@ -2,7 +2,7 @@
  * Word counting — TS mirror of src-tauri/src/content_stats.rs.
  *
  * The Rust side is the source of truth (the sidebar reads its word count from
- * the `note_word_count` command, and history deltas are computed there). This
+ * the `note_content_stats` command, and history deltas are computed there). This
  * mirror exists only for the browser-dev mock store, so dev behaves like the
  * real app. Keep the two in sync.
  */

@@ -4,6 +4,7 @@ import { createSavedSessions } from './saved-sessions';
 import { browserDeviceName } from './device-name';
 import { PickedFiles } from './picked-files';
 import { vaultNamespace, type VaultTarget } from './namespace';
+import type { UpdateNoteInput } from '../api/notes';
 import { signedOutRemoteOutcome } from './remote-gate';
 import {
   parseRequest,
@@ -333,6 +334,17 @@ function loadImportWasm(): Promise<ImportWasmModule> {
   return importWasmPromise;
 }
 
+/** Rust reads the arguments as JSON, and a state in them as a number array. */
+function jsonArgs(args: unknown): unknown {
+  const input = (args as { input?: UpdateNoteInput } | undefined)?.input;
+  return input?.yrs_state instanceof Uint8Array
+    ? {
+        ...(args as object),
+        input: { ...input, yrs_state: Array.from(input.yrs_state) }
+      }
+    : args;
+}
+
 function vaultVfsName(): string {
   if (target.testId) return `mindstream-test-${target.testId}`;
   if (target.vaultId) return `mindstream-vault-${target.vaultId}`;
@@ -638,7 +650,7 @@ async function handle(request: StorageRequest): Promise<unknown> {
       return database.invoke(
         JSON.stringify({
           command: request.args.command,
-          args: request.args.args
+          args: jsonArgs(request.args.args)
         }),
         request.args.recoveryToken
       );

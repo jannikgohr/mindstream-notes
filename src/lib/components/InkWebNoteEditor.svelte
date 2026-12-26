@@ -1,8 +1,6 @@
 <script lang="ts">
-  import {
-    checkpointBrowserNote,
-    captureBrowserAcknowledgement
-  } from '$lib/browser/recovery';
+  import { captureBrowserAcknowledgement } from '$lib/browser/recovery';
+  import { checkpointBrowserDocument } from '$lib/browser/document-recovery';
   import InkPageManager from '$lib/ink/InkPageManager.svelte';
   import { useNavOverlay } from '$lib/mobile/state.svelte';
   import RecognizedTextSheet from '$lib/ink/RecognizedTextSheet.svelte';
@@ -629,15 +627,9 @@
   }
 
   const inkSave = createInkSaveController({
-    checkpoint: () =>
-      checkpointBrowserNote(() =>
-        doc && !isTrashed
-          ? {
-              id: noteId,
-              yrs_state: Array.from(doc.encode())
-            }
-          : null
-      ),
+    checkpoint: () => {
+      if (doc && !isTrashed) checkpointBrowserDocument(noteId, doc.doc);
+    },
     captureAcknowledgement: () => captureBrowserAcknowledgement(noteId),
     canSave: () => !isTrashed,
     encode: () => doc?.encode() ?? null,

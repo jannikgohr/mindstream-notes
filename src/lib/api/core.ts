@@ -165,7 +165,7 @@ export enum TauriCommandName {
   PatchUiSetting = 'patch_ui_setting',
   NoteRoomInfo = 'note_room_info',
   NoteRoomTicket = 'note_room_ticket',
-  NoteWordCount = 'note_word_count',
+  NoteContentStats = 'note_content_stats',
   NotesExportPickDir = 'notes_export_pick_dir',
   NotesImportCancel = 'notes_import_cancel',
   NotesImportRunning = 'notes_import_running',
@@ -233,6 +233,7 @@ export enum TauriCommandName {
   RestoreMany = 'restore_many',
   RestoreNote = 'restore_note',
   SaveNote = 'save_note',
+  SaveNoteBytes = 'save_note_bytes',
   SaveSignature = 'save_signature',
   SearchNotes = 'search_notes',
   SetCloseToTray = 'set_close_to_tray',
@@ -334,7 +335,7 @@ async function appIsImporting(): Promise<boolean> {
  * Send file bytes without expanding them into a JSON number array: a
  * four-byte little-endian metadata length, JSON metadata, then the bytes.
  * Rust decodes it with `assets::binary::decode`. Android's bridge still
- * turns the body into JSON, so callers keep each payload small.
+ * turns all of it into JSON.
  */
 export async function invokeFile<T>(
   command: TauriCommandName,
@@ -441,7 +442,11 @@ export function assertStringArray(value: unknown, context: string): string[] {
 
 export function assertNumberArray(value: unknown, context: string): number[] {
   if (!Array.isArray(value)) throw new Error(`${context} must be an array`);
-  return value.map((item, index) => assertNumber(item, `${context}[${index}]`));
+  // A large note's bytes: no work per item beyond the check itself.
+  for (let i = 0; i < value.length; i++) {
+    if (!Number.isFinite(value[i])) assertNumber(value[i], `${context}[${i}]`);
+  }
+  return value as number[];
 }
 
 export function optionalString(value: unknown, context: string): string | null {

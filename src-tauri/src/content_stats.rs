@@ -4,13 +4,17 @@ use crate::error::{AppResult, CommandResult};
 pub use mindstream_storage_core::content_stats::*;
 use rusqlite::Connection;
 
-pub fn note_word_count_inner(conn: &Connection, note_id: &str) -> AppResult<i64> {
-    mindstream_storage_core::content_stats::note_word_count_inner(conn, note_id).map_err(Into::into)
+pub fn note_content_stats_inner(conn: &Connection, note_id: &str) -> AppResult<NoteContentStats> {
+    mindstream_storage_core::content_stats::note_content_stats_inner(conn, note_id)
+        .map_err(Into::into)
 }
 
 #[tauri::command]
-pub fn note_word_count(db: tauri::State<'_, Db>, note_id: String) -> CommandResult<i64> {
-    db.with_conn(|c| note_word_count_inner(c, &note_id))
+pub fn note_content_stats(
+    db: tauri::State<'_, Db>,
+    note_id: String,
+) -> CommandResult<NoteContentStats> {
+    db.with_conn(|c| note_content_stats_inner(c, &note_id))
         .map_err(Into::into)
 }
 
@@ -81,7 +85,7 @@ mod tests {
     }
 
     #[test]
-    fn note_word_count_reads_db_content() {
+    fn note_content_stats_reads_db_content() {
         let db = open_memory_for_tests();
         let id = db
             .with_conn(|c| {
@@ -89,7 +93,11 @@ mod tests {
                     c,
                     CreateNote {
                         title: Some("t".into()),
-                        body: Some("# Hi\n\nhello world".into()),
+                        body: Some(
+                            "# Hi\n\nhello world\n\n![](asset:mindstream/a) \
+                             ![](asset:mindstream/b) ![](asset:mindstream/a)"
+                                .into(),
+                        ),
                         parent_collection_id: None,
                         note_kind: Some("markdown".into()),
                         tags: Vec::new(),
@@ -101,8 +109,11 @@ mod tests {
             .summary
             .id;
         assert_eq!(
-            db.with_conn(|c| note_word_count_inner(c, &id)).unwrap(),
-            3 // Hi, hello, world
+            db.with_conn(|c| note_content_stats_inner(c, &id)).unwrap(),
+            NoteContentStats {
+                words: 3, // Hi, hello, world
+                attachments: 2,
+            }
         );
     }
 }

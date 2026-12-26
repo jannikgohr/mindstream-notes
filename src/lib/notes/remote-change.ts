@@ -1,5 +1,10 @@
 import * as Y from 'yjs';
-import { loadNote, type Note } from '$lib/api';
+import {
+  loadNote,
+  type Note,
+  type SavedNote,
+  type UpdateNoteInput
+} from '$lib/api';
 import { listen, TauriEventName } from '$lib/api/events';
 import type { CommandError } from '$lib/api/core';
 
@@ -63,22 +68,18 @@ export interface StoredRevision {
 }
 
 /**
- * Take in what a save of `sent` stored. Another state coming back means the
- * save was merged with what a sync had stored. The document takes that in
+ * Take in what a save of `sent` stored. A state coming back means the save
+ * was merged with what a sync had stored. The document takes that in
  * before it counts as made from the new revision, or its next save would
  * replace it.
  */
 export function takeInSaved(
   doc: Y.Doc,
-  sent: number[] | undefined,
-  saved: Note,
+  sent: UpdateNoteInput['yrs_state'],
+  saved: SavedNote,
   origin?: unknown
 ): StoredRevision {
-  if (
-    sent &&
-    (saved.yrs_state.length !== sent.length ||
-      saved.yrs_state.some((byte, i) => byte !== sent[i]))
-  ) {
+  if (sent && saved.yrs_state) {
     Y.applyUpdate(doc, new Uint8Array(saved.yrs_state), origin);
   }
   return { id: saved.id, revision: saved.revision };

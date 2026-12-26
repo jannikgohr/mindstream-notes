@@ -341,7 +341,7 @@ export async function setNoteBody(
   body: string,
   recoveryToken?: string,
   baseRevision?: number
-): Promise<api.Note> {
+): Promise<api.SavedNote> {
   const input = {
     id,
     body,
@@ -653,7 +653,7 @@ function renameNode(nodes: TreeNode[], id: string, name: string): TreeNode[] {
 }
 
 /** Apply the command result without fetching every note and tag in the vault. */
-async function applyNoteSummary(note: api.Note): Promise<void> {
+async function applyNoteSummary(note: api.SavedNote): Promise<void> {
   const { body: _body, yrs_state: _state, ...summary } = note;
   tree.patchNote(note.id, summary);
   await finishLocalChange();

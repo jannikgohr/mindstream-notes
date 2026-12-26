@@ -6,6 +6,7 @@
  */
 
 import { currentNoteId } from '$lib/notes/replaced-ids';
+import { isAndroid } from '$lib/platform';
 import {
   assertBoolean,
   assertNumber,
@@ -15,7 +16,9 @@ import {
   assertStringArray,
   assertVoid,
   TauriCommandName,
+  invokeFile,
   invokeOrFallback,
+  isTauri,
   optionalString
 } from './core';
 import { mockApi } from './mock-store';
@@ -174,6 +177,15 @@ export interface Note extends NoteSummary {
   revision?: number;
 }
 
+/** What a save answers. */
+export interface SavedNote extends Omit<Note, 'yrs_state'> {
+  /**
+   * Absent when the state sent is what was stored. Otherwise the stored one:
+   * after a merge, the editor has to take it in before it saves again.
+   */
+  yrs_state?: number[];
+}
+
 export interface CreateNoteInput {
   title?: string;
   body?: string;
@@ -202,7 +214,7 @@ export interface UpdateNoteInput {
    * markdown-diff path. A Markdown note that has a state refuses a body
    * without one.
    */
-  yrs_state?: number[];
+  yrs_state?: number[] | Uint8Array;
   /**
    * The `Note.revision` this edit was made from. If the note has changed
    * since, a state is merged with the stored one and a body alone is
@@ -298,7 +310,7 @@ export function createNote(
 export function saveNote(
   input: UpdateNoteInput,
   recoveryToken?: string
-): Promise<Note> {
+): Promise<SavedNote> {
   assertUpdateNoteInput(input);
   // An editor still open on a note a sync replaced with its copy. The copy
   // has a revision of its own: a state is merged into it whatever the base,
@@ -308,11 +320,22 @@ export function saveNote(
     input = { ...input, id };
     if (input.yrs_state === undefined) delete input.base_revision;
   }
-  return invokeOrFallback<Note>(
+  const { yrs_state, ...rest } = input;
+  if (isTauri() && yrs_state instanceof Uint8Array) {
+    // Android's bridge would expand the body along with the state.
+    if (!isAndroid())
+      return invokeFile<unknown>(
+        TauriCommandName.SaveNoteBytes,
+        rest,
+        yrs_state
+      ).then(parseSavedNote);
+    input = { ...rest, yrs_state: Array.from(yrs_state) };
+  }
+  return invokeOrFallback<SavedNote>(
     TauriCommandName.SaveNote,
     { input, ...(recoveryToken ? { recoveryToken } : {}) },
     () => mockApi.saveNote(input),
-    parseNote
+    parseSavedNote
   );
 }
 
@@ -430,7 +453,11 @@ function assertUpdateNoteInput(input: UpdateNoteInput): void {
   if (input.tags !== undefined && !Array.isArray(input.tags)) {
     throw new Error('UpdateNoteInput.tags must be an array');
   }
-  if (input.yrs_state !== undefined && !Array.isArray(input.yrs_state)) {
+  if (
+    input.yrs_state !== undefined &&
+    !Array.isArray(input.yrs_state) &&
+    !(input.yrs_state instanceof Uint8Array)
+  ) {
     throw new Error('UpdateNoteInput.yrs_state must be an array');
   }
 }
@@ -554,14 +581,21 @@ export function parseTreeNoteSummary(
   return summary;
 }
 
-export function parseNote(value: unknown): Note {
+function parseSavedNote(value: unknown): SavedNote {
   const raw = assertRecord(value, 'Note');
   return {
     ...parseNoteSummary(raw),
     body: assertString(raw.body, 'Note.body'),
-    yrs_state: assertNumberArray(raw.yrs_state, 'Note.yrs_state'),
+    ...(raw.yrs_state === undefined
+      ? {}
+      : { yrs_state: assertNumberArray(raw.yrs_state, 'Note.yrs_state') }),
     ...(typeof raw.revision === 'number' ? { revision: raw.revision } : {})
   };
+}
+
+export function parseNote(value: unknown): Note {
+  const { yrs_state, ...note } = parseSavedNote(value);
+  return { ...note, yrs_state: assertNumberArray(yrs_state, 'Note.yrs_state') };
 }
 
 function parseNoteSummaries(value: unknown): NoteSummary[] {

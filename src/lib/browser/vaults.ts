@@ -144,7 +144,7 @@ const NAMED_DIRECTORY = new RegExp(
   `^\\.mindstream-browser-vault-(${VAULT_ID})$`
 );
 const RECOVERY_KEY = new RegExp(
-  `^mindstream:browser-vault:(?:(${VAULT_ID}):)?(?:draft|source|recovery):v1:`
+  `^mindstream:browser-vault:(?:(${VAULT_ID}):)?(?:draft|log|source|recovery):v1:`
 );
 const VAULT_KEY = new RegExp(`:vault:(${VAULT_ID})$`);
 
