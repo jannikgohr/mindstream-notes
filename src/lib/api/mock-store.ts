@@ -16,6 +16,7 @@ import type {
   NoteLinksAround,
   NoteKind,
   NoteSummary,
+  SavedNote,
   UpdateNoteInput
 } from './notes';
 import type { Asset, UploadAssetInput } from './assets';
@@ -431,7 +432,7 @@ export const mockApi = {
       );
     return found[0]?.id ?? null;
   },
-  async saveNote(input: UpdateNoteInput): Promise<Note> {
+  async saveNote(input: UpdateNoteInput): Promise<SavedNote> {
     const n = notes.get(input.id);
     if (!n) throw new Error(`note ${input.id} not found`);
     if (
@@ -473,7 +474,8 @@ export const mockApi = {
       n.yrs_state = [...input.yrs_state];
     }
     n.modified = nowIso();
-    return { ...n };
+    const { yrs_state, ...saved } = n;
+    return input.yrs_state === undefined ? { ...saved, yrs_state } : saved;
   },
   async trashNote(id: string): Promise<void> {
     const n = notes.get(id);

@@ -4,6 +4,7 @@ import type {
   NoteLinks,
   NoteLinksAround,
   NoteSummary,
+  SavedNote,
   UpdateNoteInput
 } from '../api/notes';
 import type {
@@ -56,7 +57,7 @@ export interface BrowserCommands {
     { input: CreateNoteInput; sourceNoteId?: string },
     Note
   >;
-  save_note: Operation<{ input: UpdateNoteInput }, Note>;
+  save_note: Operation<{ input: UpdateNoteInput }, SavedNote>;
   trash_note: Operation<Id, void>;
   restore_note: Operation<Id, void>;
   purge_note: Operation<Id, void>;

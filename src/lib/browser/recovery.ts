@@ -32,7 +32,10 @@ function enabled(): boolean {
 
 // A content fingerprint, independent of metadata and modification timestamps.
 // It is a concurrency check, not a cryptographic integrity or security boundary.
-function revision(note: Pick<Note, 'body' | 'yrs_state'>): string {
+function revision(note: {
+  body: string;
+  yrs_state: ArrayLike<number>;
+}): string {
   let a = 0x811c9dc5,
     b = 0x9e3779b9;
   const add = (value: number) => {
@@ -41,20 +44,25 @@ function revision(note: Pick<Note, 'body' | 'yrs_state'>): string {
   };
   for (let i = 0; i < note.body.length; i++) add(note.body.charCodeAt(i));
   add(0x10000);
-  for (const byte of note.yrs_state) add(byte);
+  for (let i = 0; i < note.yrs_state.length; i++) add(note.yrs_state[i]);
   return `${a >>> 0}:${b >>> 0}`;
 }
 
-/** Remember the content actually read or committed by SQLite. */
-export function rememberBrowserNote(value: unknown): void {
+/** Remember the content actually read or committed by SQLite. `sent` is the
+ * state of the save this answers, which an answer without one says is stored. */
+export function rememberBrowserNote(
+  value: unknown,
+  sent?: UpdateNoteInput['yrs_state']
+): void {
   if (!value || typeof value !== 'object') return;
   const note = value as Note;
+  const yrs_state = note.yrs_state ?? sent;
   if (
     typeof note.id === 'string' &&
     typeof note.body === 'string' &&
-    Array.isArray(note.yrs_state)
+    yrs_state
   ) {
-    revisions.set(note.id, revision(note));
+    revisions.set(note.id, revision({ body: note.body, yrs_state }));
   }
 }
 
@@ -332,7 +340,7 @@ export async function recoverBrowserNotes(
             args: { input: draft },
             recoveryToken: token
           });
-          rememberBrowserNote(saved);
+          rememberBrowserNote(saved, draft.yrs_state);
         } finally {
           if (inFlight.get(draft.id) === active) inFlight.delete(draft.id);
         }

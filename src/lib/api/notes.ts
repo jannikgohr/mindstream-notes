@@ -174,6 +174,15 @@ export interface Note extends NoteSummary {
   revision?: number;
 }
 
+/** What a save answers. */
+export interface SavedNote extends Omit<Note, 'yrs_state'> {
+  /**
+   * Absent when the state sent is what was stored. Otherwise the stored one:
+   * after a merge, the editor has to take it in before it saves again.
+   */
+  yrs_state?: number[];
+}
+
 export interface CreateNoteInput {
   title?: string;
   body?: string;
@@ -298,7 +307,7 @@ export function createNote(
 export function saveNote(
   input: UpdateNoteInput,
   recoveryToken?: string
-): Promise<Note> {
+): Promise<SavedNote> {
   assertUpdateNoteInput(input);
   // An editor still open on a note a sync replaced with its copy. The copy
   // has a revision of its own: a state is merged into it whatever the base,
@@ -308,11 +317,11 @@ export function saveNote(
     input = { ...input, id };
     if (input.yrs_state === undefined) delete input.base_revision;
   }
-  return invokeOrFallback<Note>(
+  return invokeOrFallback<SavedNote>(
     TauriCommandName.SaveNote,
     { input, ...(recoveryToken ? { recoveryToken } : {}) },
     () => mockApi.saveNote(input),
-    parseNote
+    parseSavedNote
   );
 }
 
@@ -554,14 +563,21 @@ export function parseTreeNoteSummary(
   return summary;
 }
 
-export function parseNote(value: unknown): Note {
+function parseSavedNote(value: unknown): SavedNote {
   const raw = assertRecord(value, 'Note');
   return {
     ...parseNoteSummary(raw),
     body: assertString(raw.body, 'Note.body'),
-    yrs_state: assertNumberArray(raw.yrs_state, 'Note.yrs_state'),
+    ...(raw.yrs_state === undefined
+      ? {}
+      : { yrs_state: assertNumberArray(raw.yrs_state, 'Note.yrs_state') }),
     ...(typeof raw.revision === 'number' ? { revision: raw.revision } : {})
   };
+}
+
+export function parseNote(value: unknown): Note {
+  const { yrs_state, ...note } = parseSavedNote(value);
+  return { ...note, yrs_state: assertNumberArray(yrs_state, 'Note.yrs_state') };
 }
 
 function parseNoteSummaries(value: unknown): NoteSummary[] {

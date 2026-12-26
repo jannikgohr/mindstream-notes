@@ -11,6 +11,7 @@ import {
   clearBrowserTestRecovery
 } from './recovery';
 import type { BrowserCommand, BrowserRequest } from './commands';
+import type { UpdateNoteInput } from '../api/notes';
 import type { SearchFilters } from '../api/search';
 import { isBrowserDemo } from './demo';
 import {
@@ -518,7 +519,12 @@ export async function invokeBrowser(
       args: operationArgs,
       ...(write.token ? { recoveryToken: write.token } : {})
     } as BrowserRequest & { recoveryToken?: string });
-    rememberBrowserNote(result);
+    rememberBrowserNote(
+      result,
+      command === 'save_note'
+        ? (args.input as UpdateNoteInput).yrs_state
+        : undefined
+    );
     // Startup hands the trash setting over, which gives the vault nothing to
     // lose.
     if (writes && command !== 'settle_trash_retention')

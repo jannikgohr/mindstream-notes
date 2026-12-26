@@ -336,7 +336,7 @@ pub fn dispatch_json(conn: &mut Connection, request: VaultRequest) -> AppResult<
             Some(source) => notes::create_from(conn, input, &source)?,
             None => notes::create(conn, input)?,
         }),
-        SaveNote { input } => result(notes::update(conn, input)?),
+        SaveNote { input } => result(notes::save(conn, input)?),
         TrashNote { id } => result(notes::trash(conn, &id)?),
         RestoreNote { id } => result(notes::restore(conn, &id)?),
         PurgeNote { id } => result(notes::purge(conn, &id)?),
@@ -633,6 +633,40 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    /// An editor that does not take the merged state in overwrites what a sync
+    /// brought with its next save, so that answer has to hold it.
+    #[test]
+    fn a_save_answers_with_the_state_only_when_it_is_not_the_one_sent() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&mut conn).unwrap();
+        let note = call(&mut conn, "create_note", json!({"input":{"title":"T"}})).unwrap();
+        let id = note["id"].as_str().unwrap().to_string();
+        let mut save = |mut input: Value| {
+            input["id"] = json!(id);
+            call(&mut conn, "save_note", json!({ "input": input })).unwrap()
+        };
+        let base = crate::yrs_doc::editor_state_for_tests("Draft");
+        let append = crate::yrs_doc::append_editor_block_for_tests;
+        let theirs = append(&base, 7, "Their line", None);
+        let mine = append(&base, 9, "My line", None);
+
+        let opened = save(json!({"body":"Draft\n","yrs_state":base}));
+        assert!(opened.get("yrs_state").is_none(), "{opened}");
+        let revision = &opened["revision"];
+        let pulled = save(json!({"body":"Draft\n\nTheir line\n","yrs_state":theirs}));
+        assert!(pulled.get("yrs_state").is_none(), "{pulled}");
+
+        let merged =
+            save(json!({"body":"Draft\n\nMy line\n","yrs_state":mine,"base_revision":revision}));
+        let state: Vec<u8> = serde_json::from_value(merged["yrs_state"].clone()).unwrap();
+        for other in [&theirs, &mine] {
+            assert!(crate::yrs_doc::contains_state(&state, other));
+        }
+
+        let renamed = save(json!({"title":"Renamed"}));
+        assert_eq!(renamed["yrs_state"], merged["yrs_state"]);
     }
 
     /// A note made from a template in another space shows the template's

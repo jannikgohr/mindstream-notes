@@ -29,6 +29,10 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
     mindstream_storage_core::notes::update(conn, input).map_err(Into::into)
 }
 
+pub fn save(conn: &mut Connection, input: UpdateNote) -> AppResult<SavedNote> {
+    mindstream_storage_core::notes::save(conn, input).map_err(Into::into)
+}
+
 pub fn trash(conn: &Connection, id: &str) -> AppResult<()> {
     mindstream_storage_core::notes::trash(conn, id).map_err(Into::into)
 }
@@ -101,8 +105,8 @@ pub fn create_note(
 }
 
 #[tauri::command]
-pub fn save_note(db: tauri::State<'_, Db>, input: UpdateNote) -> CommandResult<Note> {
-    db.with_conn_mut(|c| update(c, input)).map_err(Into::into)
+pub fn save_note(db: tauri::State<'_, Db>, input: UpdateNote) -> CommandResult<SavedNote> {
+    db.with_conn_mut(|c| save(c, input)).map_err(Into::into)
 }
 
 #[tauri::command]

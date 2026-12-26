@@ -204,6 +204,19 @@ pub struct Note {
     pub revision: i64,
 }
 
+/// What a save answers: the note as [`Note`], with its state only when that is
+/// not the one sent. It then holds what the save was merged with, which the
+/// editor has to take in before it saves again.
+#[derive(Debug, Clone, Serialize)]
+pub struct SavedNote {
+    #[serde(flatten)]
+    pub summary: NoteSummary,
+    pub body: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub yrs_state: Option<Vec<u8>>,
+    pub revision: i64,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct CreateNote {
     pub title: Option<String>,
@@ -1107,6 +1120,18 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
 
     tx.commit()?;
     load(conn, &input.id)
+}
+
+/// [`update`] for an editor or another caller across the app's border.
+pub fn save(conn: &mut Connection, input: UpdateNote) -> AppResult<SavedNote> {
+    let sent = input.yrs_state.clone();
+    let note = update(conn, input)?;
+    Ok(SavedNote {
+        yrs_state: (sent.as_ref() != Some(&note.yrs_state)).then_some(note.yrs_state),
+        summary: note.summary,
+        body: note.body,
+        revision: note.revision,
+    })
 }
 
 /// Put a note in the trash where it is.
