@@ -120,6 +120,7 @@
   import { Selection as ProseSelection } from '@milkdown/kit/prose/state';
   import { isEditorEndClick } from '$lib/editor/end-click';
   import { trimTrailing } from '$lib/editor/trim-trailing';
+  import { visibleCharCount } from '$lib/editor/char-count';
   import {
     registerEditor,
     unregisterEditor,
@@ -317,6 +318,7 @@
   // read the live markdown without going through the listener plugin —
   // see the long comment around the yDoc 'update' hook below.
   let getMarkdown: (() => string) | null = null;
+  let currentDocument: (() => ProseMirrorNode) | null = null;
   let yDocUpdateHandler:
     | ((update: Uint8Array, origin: unknown) => void)
     | null = null;
@@ -340,10 +342,10 @@
   let historyDirty = false;
   /** One of those edits was made here, not brought by a peer or a sync. */
   let historyLocalEdit = false;
-  /** Non-whitespace char count of the last captured snapshot (threshold base). */
-  let lastSnapshotTokens = 0;
-  /** Throttle for the (serializing) token-threshold check. */
-  let lastTokenCheck = 0;
+  /** `visibleCharCount` of the last captured snapshot (threshold base). */
+  let lastSnapshotChars = 0;
+  /** Throttle for the character-threshold check. */
+  let lastCharCheck = 0;
   /** Programmatic restore/checkpoint changes write explicit history entries. */
   let suppressHistoryAutoCapture = false;
   let unregisterHistory: (() => void) | null = null;
@@ -663,7 +665,6 @@
       // Bind y-doc + awareness AFTER create, then snapshot the serializer
       // + view so we can render markdown on demand from any save trigger.
       let observedDocument: ProseMirrorNode;
-      let currentDocument: () => ProseMirrorNode;
       crepe.editor.action((ctx) => {
         if (foundOnOpen) return;
         // Registered before the binding so it runs ahead of the binding's
@@ -743,7 +744,8 @@
         // y-prosemirror can normalize its CRDT attributes on a selection-only
         // transaction after mount. Persist actual document edits, while still
         // retaining every live peer update even when its rendered text matches.
-        const document = currentDocument();
+        const document = currentDocument?.();
+        if (!document) return;
         const changed = !document.eq(observedDocument);
         observedDocument = document;
         if (changed) readLeadingHeading(document);
@@ -1212,6 +1214,7 @@
     }
     yDocUpdateHandler = null;
     getMarkdown = null;
+    currentDocument = null;
 
     // Detach y-prosemirror's collab plugins (ySyncPlugin / yCursorPlugin)
     // *synchronously* before the provider's awareness teardown runs.
@@ -1317,14 +1320,14 @@
     const body = getMarkdown ? getMarkdown() : '';
     // Started first: it reads whether a peer or a sync made the pending edits.
     const capture = captureHistoryMarkdown('edited', body);
-    clearPendingHistoryCapture(body);
+    clearPendingHistoryCapture();
     const checkpoint = await capture;
     return { body, checkpointId: checkpoint?.id ?? null };
   }
 
   function restoreMarkdownSnapshot(markdown: string) {
     withHistoryAutoCaptureSuppressed(() => applyMarkdown(markdown));
-    clearPendingHistoryCapture(getMarkdown ? getMarkdown() : markdown);
+    clearPendingHistoryCapture();
   }
 
   /**
@@ -1341,8 +1344,11 @@
     await captureHistoryVersion('edited');
   }
 
-  function nonWhitespaceCount(s: string): number {
-    return s.replace(/\s+/g, '').length;
+  /** Characters in the document, not in its Markdown: writing a large note
+   *  out as Markdown takes too long to do while someone types. */
+  function currentCharCount(): number {
+    const document = currentDocument?.();
+    return document ? visibleCharCount(document) : 0;
   }
 
   /** Configured idle delay (ms) before an auto-snapshot; default 3 min. */
@@ -1357,16 +1363,15 @@
     return Number.isFinite(v) && v > 0 ? v : HISTORY_TOKENS_DEFAULT;
   }
 
-  function clearPendingHistoryCapture(markdown?: string) {
+  function clearPendingHistoryCapture() {
     if (historyTimer) {
       clearTimeout(historyTimer);
       historyTimer = null;
     }
     historyDirty = false;
     historyLocalEdit = false;
-    const baseline = markdown ?? (getMarkdown ? getMarkdown() : '');
-    lastSnapshotTokens = nonWhitespaceCount(baseline);
-    lastTokenCheck = Date.now();
+    lastSnapshotChars = currentCharCount();
+    lastCharCheck = Date.now();
   }
 
   function withHistoryAutoCaptureSuppressed<T>(fn: () => T): T {
@@ -1383,8 +1388,7 @@
    * Called on every editor change. Arms the idle-debounce snapshot, and — so a
    * long uninterrupted session still gets versions — snapshots immediately once
    * the configured number of visible characters has changed since the last one.
-   * The (serializing) token check is throttled so fast typing doesn't re-render
-   * markdown on every keystroke.
+   * The check is throttled, so fast typing doesn't count on every keystroke.
    */
   function scheduleHistoryCapture(origin: VersionOrigin) {
     if (isReadOnly) return;
@@ -1393,10 +1397,10 @@
     if (origin === 'local') historyLocalEdit = true;
 
     const now = Date.now();
-    if (getMarkdown && now - lastTokenCheck >= 750) {
-      lastTokenCheck = now;
-      const tokens = nonWhitespaceCount(getMarkdown());
-      if (Math.abs(tokens - lastSnapshotTokens) >= historyTokenThreshold()) {
+    if (now - lastCharCheck >= 750) {
+      lastCharCheck = now;
+      const changed = Math.abs(currentCharCount() - lastSnapshotChars);
+      if (changed >= historyTokenThreshold()) {
         if (historyTimer) {
           clearTimeout(historyTimer);
           historyTimer = null;
@@ -1430,9 +1434,9 @@
         : 'local';
     historyDirty = false;
     historyLocalEdit = false;
-    // Reset the token-threshold baseline to the snapshot we're taking (even on
-    // a no-op dedup the content is now the baseline, so we don't re-fire).
-    lastSnapshotTokens = nonWhitespaceCount(markdown);
+    // Reset the threshold baseline to the snapshot we're taking (even on a
+    // no-op dedup the content is now the baseline, so we don't re-fire).
+    lastSnapshotChars = currentCharCount();
     try {
       const created = await captureNoteVersion(
         noteId,
