@@ -75,8 +75,34 @@ pub(super) fn take_content_pulled() -> usize {
 }
 
 thread_local! {
+    /// How many requests for content this thread's pulls made.
+    static FETCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many items each commit of this thread's pulls wrote.
     static COMMITS: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+thread_local! {
+    /// Runs once, right before the next request for content.
+    static BEFORE_FETCH: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        std::cell::RefCell::new(None);
+}
+
+/// Run `hook` right before the next request for content: another device's
+/// revision landing between a pull's listing and its fetch.
+pub(super) fn before_next_fetch(hook: impl FnOnce() + 'static) {
+    BEFORE_FETCH.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+}
+
+pub(super) fn fetching() {
+    FETCHES.with(|n| n.set(n.get() + 1));
+    if let Some(hook) = BEFORE_FETCH.with(|slot| slot.borrow_mut().take()) {
+        hook();
+    }
+}
+
+/// How many requests for content were made since the last call.
+pub(super) fn take_fetches() -> usize {
+    FETCHES.with(|n| n.replace(0))
 }
 
 pub(super) fn wrote(items: usize) {

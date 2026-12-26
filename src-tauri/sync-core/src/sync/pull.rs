@@ -117,9 +117,9 @@ impl ItemKind {
         }
     }
 
-    /// How many items to ask for in one request when fetching content. The
-    /// answer is not cut to a size by the server, so the kinds that can be
-    /// large go a few at a time.
+    /// How many items to ask for at first in one request when fetching
+    /// content. The kinds that can be large go a few at a time. A pull asks
+    /// for more once it has seen how large they are, see [`FetchRoom`].
     pub(super) fn batch(self) -> usize {
         match self {
             ItemKind::Folder => 200,
@@ -136,6 +136,82 @@ impl ItemKind {
 /// it holds the longer it takes.
 const COMMIT_ITEMS: usize = 20;
 const COMMIT_BYTES: usize = 4 * 1024 * 1024;
+
+/// How many items of a kind the next request of a pull asks for.
+///
+/// A request has 30 seconds for its whole answer, so what is large goes a
+/// few at a time and what is small many. Nothing but the content itself says
+/// how large it is, so this follows what came last.
+pub(super) struct FetchRoom {
+    pub(super) most: usize,
+    least: usize,
+    ceiling: usize,
+    /// What came since `most` was last worked out, and what it held.
+    came: usize,
+    bytes: usize,
+}
+
+impl FetchRoom {
+    /// What an answer should bring at most.
+    const BYTES: usize = 4 * 1024 * 1024;
+    const MOST: usize = 500;
+
+    pub(super) fn new(kind: ItemKind) -> Self {
+        let least = kind.batch();
+        FetchRoom {
+            most: least,
+            least,
+            // The browser's worker answers nothing else while it writes what
+            // one request brought.
+            ceiling: if cfg!(target_arch = "wasm32") {
+                least
+            } else {
+                Self::MOST
+            },
+            came: 0,
+            bytes: 0,
+        }
+    }
+
+    /// Items came with their content.
+    pub(super) fn came(&mut self, items: usize) {
+        self.came += items;
+    }
+
+    /// Content of `bytes` was written.
+    pub(super) fn wrote(&mut self, bytes: usize) {
+        self.bytes += bytes;
+    }
+
+    /// All that came is written: work out `most` from it.
+    pub(super) fn settle(&mut self) {
+        let (came, bytes) = (
+            std::mem::take(&mut self.came),
+            std::mem::take(&mut self.bytes),
+        );
+        if came > 0 {
+            let fit = came * Self::BYTES / bytes.max(1);
+            self.most = fit.min(came * 4).max(self.least).min(self.ceiling);
+        }
+    }
+
+    /// How many to ask for after a request for `asked` items failed, when
+    /// asking for fewer may get through. No later request asks for more.
+    pub(super) fn after(&mut self, error: &EtebaseError, asked: usize) -> Option<usize> {
+        let fewer = match error {
+            EtebaseError::Refused { code, .. } if code == etebase::refusal::TOO_MUCH_AT_ONCE => {
+                asked / 2
+            }
+            EtebaseError::Connection(_) if asked > self.least => self.least,
+            _ => 0,
+        };
+        (fewer > 0).then(|| {
+            self.ceiling = fewer;
+            self.most = fewer;
+            fewer
+        })
+    }
+}
 
 /// A space whose pull brought items it could not apply yet, because the
 /// rows they name were at home in another space, or rows whose folder is
@@ -538,57 +614,148 @@ impl<'a> Applier<'a> {
         }
     }
 
-    /// Fetch these items of one kind with their content and apply them.
+    /// Apply the items of one kind in the order listed, fetching the content
+    /// of what changed on the way.
     ///
-    /// The server answers with content for as many as fit its size limit,
-    /// from the first, and the rest as the uids of their chunks. Those are
-    /// asked for again, which puts one of them first. An item that comes
-    /// back first and still without content is too large for any answer.
+    /// A delete waits for what came before it: a subfolder moved out of a
+    /// folder before the folder's delete is out by then, and a note's delete
+    /// comes before its attachment's, which asks whether a note still shows
+    /// it. What came after it can be fetched before, and waits here.
     #[maybe_async::maybe_async]
-    async fn apply_fetched(
+    async fn pull_kind(
         &mut self,
         im: &ItemManager,
         kind: ItemKind,
-        uids: &[String],
+        listed: Vec<Listed>,
     ) -> AppResult<()> {
-        let mut waiting = vec![uids.to_vec()];
-        while let Some(wanted) = waiting.pop() {
-            let fetched = match im
+        let mut listed = VecDeque::from(listed);
+        let mut fetched = HashMap::<String, Option<Item>>::new();
+        let mut skipped = Vec::new();
+        let mut room = FetchRoom::new(kind);
+        loop {
+            let mut ready = Vec::new();
+            while let Some(entry) = listed.pop_front() {
+                let (uid, etag) = match entry {
+                    Listed::Deleted(item) => {
+                        ready.push(item);
+                        continue;
+                    }
+                    Listed::Changed(uid, etag) => (uid, etag),
+                };
+                if let Some(answer) = fetched.remove(&uid) {
+                    ready.extend(answer);
+                    continue;
+                }
+                // Asked only now: what was applied before may have taken a
+                // row off the revision it had, a folder's delete its notes.
+                if ready.iter().any(Item::is_deleted) {
+                    room.wrote(self.apply(kind, &std::mem::take(&mut ready))?);
+                }
+                if self.holds(kind, &uid, &etag)? {
+                    skipped.push((uid, etag));
+                    continue;
+                }
+                listed.push_front(Listed::Changed(uid, etag));
+                break;
+            }
+            room.wrote(self.apply(kind, &ready)?);
+            drop(ready);
+            if listed.is_empty() {
+                // A later delete may have taken the row of one skipped: a
+                // subfolder put into a folder another device deleted unseen.
+                for (uid, etag) in std::mem::take(&mut skipped) {
+                    if self.live_row(&uid, &etag)?.is_none() {
+                        listed.push_back(Listed::Changed(uid, etag));
+                    }
+                }
+                if listed.is_empty() {
+                    return Ok(());
+                }
+            }
+            // The first has not come. When later ones have, it changed since
+            // the listing and is behind them in every answer: it is asked for
+            // alone, so that no more than one answer is ever kept.
+            let most = if fetched.values().any(Option::is_some) {
+                1
+            } else {
+                room.settle();
+                room.most
+            };
+            let mut wanted = Vec::new();
+            for entry in &listed {
+                if wanted.len() == most {
+                    break;
+                }
+                if let Listed::Changed(uid, etag) = entry {
+                    let more = !fetched.contains_key(uid) && !self.holds(kind, uid, etag)?;
+                    if wanted.is_empty() || more {
+                        wanted.push(uid.clone());
+                    }
+                }
+            }
+            self.fetch(im, kind, wanted, &mut room, &mut fetched)
+                .await?;
+        }
+    }
+
+    /// Fetch items of one kind with their content into `fetched`: an item,
+    /// or `None` for one that is not to be applied.
+    ///
+    /// The server answers with content for as many as fit its size limit,
+    /// from the first, and the rest as the uids of their chunks. Those are
+    /// left out, to be asked for again, which puts one of them first. An item
+    /// that comes back first and still without content is too large for any
+    /// answer.
+    #[maybe_async::maybe_async]
+    async fn fetch(
+        &mut self,
+        im: &ItemManager,
+        kind: ItemKind,
+        mut wanted: Vec<String>,
+        room: &mut FetchRoom,
+        fetched: &mut HashMap<String, Option<Item>>,
+    ) -> AppResult<()> {
+        let answer = loop {
+            #[cfg(test)]
+            tests::fetching();
+            let error = match im
                 .fetch_multi(wanted.iter().map(String::as_str), None)
                 .await
             {
-                Ok(fetched) => fetched,
-                Err(e) => match in_two_turns(&e, &wanted) {
-                    Some(turns) => {
-                        waiting.extend(turns);
-                        continue;
-                    }
-                    None => {
-                        let what = spaces::id(self.space.scope);
-                        return Err(from_server(format_args!("fetch {what} items"), e));
-                    }
-                },
+                Ok(answer) => break answer,
+                Err(error) => error,
             };
-            self.set_aside_unreadable(fetched.unreadable())?;
-            let (mut again, mut items) = (Vec::new(), Vec::new());
-            for (place, item) in fetched.data().iter().enumerate() {
-                // Changed again since the listing, into something else or
-                // into nothing: the next pull brings it.
-                if quarantine::kind_of(item).ok().map(|(of, _)| of) != Some(kind) {
+            let Some(fewer) = room.after(&error, wanted.len()) else {
+                let what = spaces::id(self.space.scope);
+                return Err(from_server(format_args!("fetch {what} items"), error));
+            };
+            wanted.truncate(fewer);
+        };
+        self.set_aside_unreadable(answer.unreadable())?;
+        let mut later = HashSet::new();
+        for (place, item) in answer.data().iter().enumerate() {
+            // Changed again since the listing, into something else or into
+            // nothing: the next pull brings it.
+            if quarantine::kind_of(item).ok().map(|(of, _)| of) != Some(kind) {
+                continue;
+            }
+            let arrived = Arrived::at(place, held_back(item));
+            #[cfg(test)]
+            tests::content_pulled(usize::from(arrived != Arrived::Later));
+            let item = match arrived {
+                Arrived::Whole => item.clone(),
+                Arrived::TooLarge => whole(im, item).await?,
+                Arrived::Later => {
+                    later.insert(item.uid());
                     continue;
                 }
-                let arrived = Arrived::at(place, held_back(item));
-                #[cfg(test)]
-                tests::content_pulled(usize::from(arrived != Arrived::Later));
-                match arrived {
-                    Arrived::Whole => items.push(item.clone()),
-                    Arrived::TooLarge => items.push(whole(im, item).await?),
-                    Arrived::Later => again.push(item.uid().to_string()),
-                }
-            }
-            self.apply(kind, &items)?;
-            if !again.is_empty() {
-                waiting.push(again);
+            };
+            room.came(1);
+            fetched.insert(item.uid().to_string(), Some(item));
+        }
+        for uid in wanted {
+            if !later.contains(uid.as_str()) {
+                fetched.entry(uid).or_insert(None);
             }
         }
         Ok(())
@@ -633,39 +800,8 @@ impl<'a> Applier<'a> {
 
         self.note_deletes(&listed)?;
         for kind in ItemKind::IN_ORDER {
-            // In the order listed, after every kind before it. A delete
-            // waits for what came before it: a subfolder moved out of a
-            // folder before the folder's delete is out by then, and a note's
-            // delete comes before its attachment's, which asks whether a
-            // note still shows it.
-            let mut uids = Vec::new();
-            let mut skipped = Vec::new();
-            for entry in std::mem::take(&mut listed[kind as usize]) {
-                match entry {
-                    // Asked only now: what was applied before may have taken
-                    // a row off the revision it had, a folder's delete its
-                    // notes.
-                    Listed::Changed(uid, etag) => {
-                        if self.holds(kind, &uid, &etag)? {
-                            skipped.push((uid, etag));
-                        } else {
-                            uids.push(uid);
-                        }
-                    }
-                    Listed::Deleted(item) => {
-                        self.fetch_and_apply(im, kind, &mut uids).await?;
-                        self.apply(kind, &[item])?;
-                    }
-                }
-            }
-            // A later delete may have taken the row of one skipped: a
-            // subfolder put into a folder another device deleted unseen.
-            for (uid, etag) in skipped {
-                if self.live_row(&uid, &etag)?.is_none() {
-                    uids.push(uid);
-                }
-            }
-            self.fetch_and_apply(im, kind, &mut uids).await?;
+            let listed = std::mem::take(&mut listed[kind as usize]);
+            self.pull_kind(im, kind, listed).await?;
             self.after(kind)?;
         }
         // What is left was written over or deleted since: it does not come.
@@ -766,20 +902,6 @@ impl<'a> Applier<'a> {
         })
     }
 
-    #[maybe_async::maybe_async]
-    async fn fetch_and_apply(
-        &mut self,
-        im: &ItemManager,
-        kind: ItemKind,
-        uids: &mut Vec<String>,
-    ) -> AppResult<()> {
-        for batch in uids.chunks(kind.batch()) {
-            self.apply_fetched(im, kind, batch).await?;
-        }
-        uids.clear();
-        Ok(())
-    }
-
     /// What has to happen once every item of a kind has been applied.
     fn after(&mut self, kind: ItemKind) -> AppResult<()> {
         if kind == ItemKind::Folder {
@@ -842,8 +964,9 @@ impl<'a> Applier<'a> {
     ///
     /// When one item fails, or the commit does, nothing of that commit stays,
     /// and its items are applied one by one: a commit that fails for one item
-    /// costs no other.
-    fn apply(&mut self, kind: ItemKind, items: &[Item]) -> AppResult<()> {
+    /// costs no other. Returns how much content was written.
+    fn apply(&mut self, kind: ItemKind, items: &[Item]) -> AppResult<usize> {
+        let mut written = 0;
         let mut items = items.iter();
         loop {
             // Read with the lock let go.
@@ -858,8 +981,9 @@ impl<'a> Applier<'a> {
                 ready.push_back(read);
             }
             if ready.is_empty() {
-                return Ok(());
+                return Ok(written);
             }
+            written += bytes;
             while !ready.is_empty() {
                 let left: Vec<&Item> = ready.iter().map(|ready| ready.item).collect();
                 let Err(e) = self.commit(&mut ready) else {
