@@ -1,16 +1,14 @@
-// A drawing that leaves a shared folder takes along the record that it was in
-// one, to the owner's other device too, and its web embeds stay limited. The member puts an embed into D
-// and E, both made in the shared folder F, E in its subfolder I. a1 moves D
-// and I to the vault. O, with the same embed, was never shared.
-//   Expect the record in D and E on a1 and a2, and none in O.
-//   On a2, all three show a placeholder.
+// The web embeds of a drawing stay limited after it leaves a shared folder.
+// The member puts an embed into D and E, both made in the shared folder F, E in
+// its subfolder I. a1 moves D and I to the vault. O, with the same embed, was
+// never shared.
+//   Expect a placeholder in all three on a2.
 // L is in the shared folder G. a1 removes m from G and then stops sharing it,
 // while m and a2 each hold a rename of L that they have not sent.
 // C is in G too, and nobody has a change of it. a1 renames it once G is no
 // longer shared.
-//   Expect the record in L and C on a1 and a2, and C under its new name.
-//   Expect it too in the "(unsynced, from …)" copy of L that m keeps, which
-//   shows a placeholder.
+//   Expect L and C on a1 and a2, C under its new name.
+//   Expect a placeholder in the "(unsynced, from …)" copy of L that m keeps.
 import type { Device } from '../lab.js';
 import {
   accept,
@@ -24,7 +22,7 @@ import {
   share,
   stopSharing
 } from '../helpers/data.js';
-import { notes, wasShared } from '../helpers/read.js';
+import { notes } from '../helpers/read.js';
 import { scenario } from '../helpers/scenario.js';
 import { step, steps } from '../helpers/sync.js';
 import { openNote, reload, waitInPage } from '../helpers/ui.js';
@@ -81,8 +79,6 @@ await scenario(
     await drawEmbed(m, ids.D, 'EMBED-D', LINK);
     await drawEmbed(m, ids.E, 'EMBED-E', LINK);
     await steps([m, a1, a2]);
-    for (const [key, id] of Object.entries(ids))
-      if (wasShared(a1, id)) problems.push(`a1: ${key} has the record early`);
 
     await moveNote(a1, ids.D, null);
     await moveFolder(a1, inner, null);
@@ -94,17 +90,9 @@ await scenario(
     await rename(a1, ids.C, 'SL C of a1');
     await steps([a1, a2, m], 3);
 
-    for (const d of [a1, a2])
-      for (const [key, id] of Object.entries(ids))
-        if (wasShared(d, id) !== (key !== 'O'))
-          problems.push(
-            `${d.name}: ${key} ${key === 'O' ? 'has a' : 'lacks the'} record`
-          );
-
     const kept = notes(m).find((n) => n.title.startsWith('SL L of m ('));
     if (!kept) problems.push('m: kept no copy of L');
     else {
-      if (!wasShared(m, kept.id)) problems.push('m: L lacks the record');
       await reload(m);
       await openNote(m, kept.id);
       const shown = await shownEmbed(m);

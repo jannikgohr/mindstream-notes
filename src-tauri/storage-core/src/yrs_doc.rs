@@ -72,51 +72,6 @@ pub fn drawing_asset_ids(state: &[u8]) -> Vec<String> {
     ids
 }
 
-/// A drawing's record of the shared folders it was in, one entry each time
-/// it entered or left one. The editor holds the web embeds of a drawing with
-/// an entry to the rule for shared ones (`embed-policy.ts`).
-///
-/// An array, because nobody can undo an entry they have not seen: with a map
-/// key, an edit a member of the folder made before the drawing left could
-/// still win over the entry written as it left.
-const DRAWING_SHARED: &str = "excalidraw:shared";
-
-/// The drawing `state` with an entry added to [`DRAWING_SHARED`], or `None`
-/// for bytes this app cannot read.
-pub fn mark_drawing_shared(state: &[u8]) -> Option<Vec<u8>> {
-    let doc = Doc::new();
-    if !state.is_empty() {
-        let update = Update::decode_v1(state).ok()?;
-        doc.transact_mut().apply_update(update).ok()?;
-    }
-    let shared = doc.get_or_insert_array(DRAWING_SHARED);
-    shared.push_back(&mut doc.transact_mut(), true);
-    Some(encode_state(&doc))
-}
-
-/// Whether the drawing `state` says it was in a shared folder.
-#[cfg(any(test, feature = "test-support"))]
-pub fn drawing_was_shared(state: &[u8]) -> bool {
-    let doc = load(state);
-    let shared = doc.get_or_insert_array(DRAWING_SHARED);
-    let len = shared.len(&doc.transact());
-    len > 0
-}
-
-/// The drawing with every entry of [`DRAWING_SHARED`] removed, as a client
-/// that wants to could do.
-#[cfg(test)]
-pub fn without_shared_record_for_tests(state: &[u8]) -> Vec<u8> {
-    let doc = load(state);
-    let shared = doc.get_or_insert_array(DRAWING_SHARED);
-    {
-        let mut txn = doc.transact_mut();
-        let len = shared.len(&txn);
-        shared.remove_range(&mut txn, 0, len);
-    }
-    encode_state(&doc)
-}
-
 pub fn ink_background_signature(state: &[u8]) -> String {
     let doc = load(state);
     let pages = doc.get_or_insert_map("ink:pages");
