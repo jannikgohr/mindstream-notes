@@ -5,8 +5,10 @@ use std::path::{Path, PathBuf};
 
 use mindstream_storage_core::migrations::{lineage, Lineage};
 use rusqlite::{config::DbConfig, Connection, OpenFlags};
+use tauri::{AppHandle, Manager, Runtime};
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, CommandError, CommandResult};
+use crate::vault_jobs::Jobs;
 
 pub mod migrations;
 
@@ -88,6 +90,49 @@ fn reader(path: &Path) -> AppResult<Connection> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     conn.pragma_update(None, "cache_size", -2000_i64)?;
     Ok(conn)
+}
+
+/// Held by work that changes the vault, for as long as it does.
+static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Waits until every change that arrived before this one is made. For the
+/// quick changes that stay on the main thread.
+pub fn turn() -> tokio::sync::MutexGuard<'static, ()> {
+    TURN.blocking_lock()
+}
+
+/// Runs work on the vault that can take a while, off the main thread, so that
+/// the window stays usable. Closing the vault waits for it.
+pub async fn off_main<R: Runtime, T: Send + 'static>(
+    app: AppHandle<R>,
+    work: impl FnOnce(&Db) -> AppResult<T> + Send + 'static,
+) -> CommandResult<T> {
+    let job = app.state::<Jobs>().enter()?;
+    run(app, job, work).await
+}
+
+/// [`off_main`] for work that changes the vault: such changes are made in the
+/// order they arrived.
+pub async fn in_turn<R: Runtime, T: Send + 'static>(
+    app: AppHandle<R>,
+    work: impl FnOnce(&Db) -> AppResult<T> + Send + 'static,
+) -> CommandResult<T> {
+    let job = app.state::<Jobs>().enter()?;
+    let turn = TURN.lock().await;
+    run(app, (job, turn), work).await
+}
+
+async fn run<R: Runtime, T: Send + 'static>(
+    app: AppHandle<R>,
+    held: impl Send + 'static,
+    work: impl FnOnce(&Db) -> AppResult<T> + Send + 'static,
+) -> CommandResult<T> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _held = held;
+        work(&app.state::<Db>()).map_err(Into::into)
+    })
+    .await
+    .map_err(|e| CommandError::task(format!("vault task: {e}")))?
 }
 
 pub(crate) fn sidecar(file: &Path, suffix: &str) -> std::path::PathBuf {

@@ -80,8 +80,8 @@ pub fn trash_counts(
 /// Permanently delete what is in the trash, in the vault and in shared
 /// folders this account owns.
 #[tauri::command]
-pub fn empty_trash(db: tauri::State<'_, Db>) -> CommandResult<TrashCounts> {
-    db.with_conn_mut(empty).map_err(Into::into)
+pub async fn empty_trash<R: tauri::Runtime>(app: AppHandle<R>) -> CommandResult<TrashCounts> {
+    crate::db::in_turn(app, |db| db.with_conn_mut(empty)).await
 }
 
 fn counts(conn: &Connection, older_than_days: Option<u32>) -> AppResult<TrashCounts> {
@@ -226,17 +226,13 @@ pub fn set_trash_retention(
 /// purged. The window calls this on startup and after a change, so the user
 /// doesn't have to wait up to an hour for the first scheduled tick.
 #[tauri::command]
-pub fn sweep_trash_retention(
-    app: AppHandle,
-    db: tauri::State<'_, Db>,
-    jobs: tauri::State<'_, crate::vault_jobs::Jobs>,
-    days: u32,
-) -> CommandResult<u32> {
-    let _job = jobs.enter()?;
+pub async fn sweep_trash_retention(app: AppHandle, days: u32) -> CommandResult<u32> {
     let signed_in = signed_in(&app);
-    db.with_conn_mut(|c| sweep(c, days, signed_in))
-        .map(Option::unwrap_or_default)
-        .map_err(Into::into)
+    crate::db::in_turn(app, move |db| {
+        db.with_conn_mut(|c| sweep(c, days, signed_in))
+            .map(Option::unwrap_or_default)
+    })
+    .await
 }
 
 /// Hand over the device's own setting, `None` when the user never chose one,

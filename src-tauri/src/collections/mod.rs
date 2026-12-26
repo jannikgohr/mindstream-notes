@@ -33,6 +33,7 @@ pub fn create_collection(
     db: tauri::State<'_, Db>,
     input: CreateCollection,
 ) -> CommandResult<Collection> {
+    let _turn = crate::db::turn();
     db.with_conn(|c| create(c, input)).map_err(Into::into)
 }
 
@@ -41,6 +42,7 @@ pub fn update_collection(
     db: tauri::State<'_, Db>,
     input: UpdateCollection,
 ) -> CommandResult<Collection> {
+    let _turn = crate::db::turn();
     // One transaction, so a move the re-home refuses (a demo note heading
     // into a shared folder) leaves the folder where it was.
     db.with_conn_mut(|c| {
@@ -53,8 +55,11 @@ pub fn update_collection(
 }
 
 #[tauri::command]
-pub fn delete_collection(db: tauri::State<'_, Db>, id: String) -> CommandResult<()> {
-    db.with_conn(|c| delete(c, &id)).map_err(Into::into)
+pub async fn delete_collection<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    id: String,
+) -> CommandResult<()> {
+    crate::db::in_turn(app, move |db| db.with_conn(|c| delete(c, &id))).await
 }
 
 #[cfg(test)]

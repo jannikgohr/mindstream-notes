@@ -105,13 +105,19 @@ pub fn upload_drawing_asset(db: tauri::State<'_, Db>, input: UploadAsset) -> Com
 }
 
 #[tauri::command]
-pub fn fetch_drawing_asset(
-    db: tauri::State<'_, Db>,
+pub async fn fetch_drawing_asset<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     note_id: String,
     id: String,
 ) -> CommandResult<Asset> {
-    db.with_conn(|c| load_for_note(c, &note_id, &id))
-        .map_err(Into::into)
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Db>()
+            .with_conn(|c| load_for_note(c, &note_id, &id))
+            .map_err(Into::into)
+    })
+    .await
+    .map_err(|e| crate::error::CommandError::task(format!("asset task: {e}")))?
 }
 
 #[tauri::command]
