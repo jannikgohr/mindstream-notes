@@ -28,6 +28,7 @@
 use super::*;
 
 use etebase::PrefetchOption;
+use mindstream_storage_core::asset_links::AssetLinks;
 
 use super::quarantine::{self, Body};
 use crate::error::from_server;
@@ -220,6 +221,7 @@ pub(super) fn settle_held(
             folders: Vec::new(),
             refused: Vec::new(),
             reads_again: false,
+            links: AssetLinks::default(),
         };
         for kind in ItemKind::IN_ORDER {
             for (_, item) in space.items.iter().filter(|(of, _)| *of == kind) {
@@ -371,6 +373,7 @@ async fn pull_space_once(
         folders: Vec::new(),
         refused: Vec::new(),
         reads_again: false,
+        links: AssetLinks::default(),
     };
 
     // Nothing pulled yet: what an earlier pull set aside is found again if
@@ -483,6 +486,7 @@ struct Applier<'a> {
     refused: Vec<(ItemKind, Item)>,
     /// An item set aside before reads now.
     reads_again: bool,
+    links: AssetLinks,
 }
 
 impl Applier<'_> {
@@ -892,7 +896,11 @@ impl Applier<'_> {
                 }
             }
             Body::Asset(payload) => {
-                match apply_asset_payload(db, &payload, uid, etag, scope)? {
+                let content_hash = crate::assets::content_hash(&payload.bytes);
+                let links = &mut self.links;
+                match db.with_conn(|c| {
+                    write_asset(c, &payload, &content_hash, uid, etag, scope, links)
+                })? {
                     ApplyAssetOutcome::Applied(id) => {
                         report.assets_pulled += 1;
                         self.delta.assets_pulled_ids.push(id);
