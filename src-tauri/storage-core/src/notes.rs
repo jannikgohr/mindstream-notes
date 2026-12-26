@@ -1129,20 +1129,24 @@ pub fn purge(conn: &Connection, id: &str) -> AppResult<()> {
         tx.commit()?;
         return Ok(());
     }
-    Purge::of([id]).note(conn, id)
+    Purge::of(conn, &[id.to_string()])?.note(conn, id)
 }
 
 /// Notes that are all deleted for good in one transaction, which reads the
-/// vault once for all of them ([`crate::assets::Release`]).
+/// vault once for all of them ([`crate::assets::Release`]) and writes the
+/// search index once ([`crate::search::forget`]).
 pub struct Purge {
     release: crate::assets::Release,
 }
 
 impl Purge {
-    pub fn of<'a>(ids: impl IntoIterator<Item = &'a str>) -> Self {
-        Self {
-            release: crate::assets::Release::of(ids),
-        }
+    /// Search no longer finds the notes `ids` from here on, so each of them
+    /// has to go before the transaction ends.
+    pub fn of(conn: &Connection, ids: &[String]) -> AppResult<Self> {
+        crate::search::forget(conn, ids)?;
+        Ok(Self {
+            release: crate::assets::Release::of(ids.iter().map(String::as_str)),
+        })
     }
 
     /// Delete `id`, one of the notes this is of.
