@@ -26,7 +26,7 @@ pub(crate) fn decode<T: DeserializeOwned>(body: &InvokeBody) -> AppResult<(T, Ve
         .and_then(|bytes| bytes.try_into().ok())
         .ok_or_else(|| AppError::InvalidArg("Missing file metadata".into()))?;
     let length = u32::from_le_bytes(prefix) as usize;
-    if length > 1_048_576 || length > payload.len() - 4 {
+    if length > payload.len() - 4 {
         return Err(AppError::InvalidArg("Invalid file metadata length".into()));
     }
     let metadata = serde_json::from_slice(&payload[4..4 + length])

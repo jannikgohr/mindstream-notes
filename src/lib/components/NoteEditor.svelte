@@ -915,7 +915,7 @@
       (saveScheduler.pending || origin !== REMOTE_SYNC_ORIGIN) &&
       yDoc
     ) {
-      const state = Array.from(Y.encodeStateAsUpdate(yDoc));
+      const state = Y.encodeStateAsUpdate(yDoc);
       void apiSaveNote({
         id: noteId,
         yrs_state: state,
@@ -1486,7 +1486,7 @@
     return {
       id: noteId,
       body: markdown,
-      yrs_state: yDoc ? Array.from(Y.encodeStateAsUpdate(yDoc)) : undefined,
+      yrs_state: yDoc ? Y.encodeStateAsUpdate(yDoc) : undefined,
       // Names what this document was made from. If a sync changed the note
       // since and the editor has not taken that in yet, the save is merged
       // with it and does not replace it.

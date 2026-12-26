@@ -233,6 +233,7 @@ export enum TauriCommandName {
   RestoreMany = 'restore_many',
   RestoreNote = 'restore_note',
   SaveNote = 'save_note',
+  SaveNoteBytes = 'save_note_bytes',
   SaveSignature = 'save_signature',
   SearchNotes = 'search_notes',
   SetCloseToTray = 'set_close_to_tray',
@@ -334,7 +335,7 @@ async function appIsImporting(): Promise<boolean> {
  * Send file bytes without expanding them into a JSON number array: a
  * four-byte little-endian metadata length, JSON metadata, then the bytes.
  * Rust decodes it with `assets::binary::decode`. Android's bridge still
- * turns the body into JSON, so callers keep each payload small.
+ * turns all of it into JSON.
  */
 export async function invokeFile<T>(
   command: TauriCommandName,

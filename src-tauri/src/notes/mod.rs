@@ -109,6 +109,18 @@ pub fn save_note(db: tauri::State<'_, Db>, input: UpdateNote) -> CommandResult<S
     db.with_conn_mut(|c| save(c, input)).map_err(Into::into)
 }
 
+/// [`save_note`] with the state as bytes behind the rest of the input. As a
+/// JSON number array it held up typing in a large note.
+#[tauri::command]
+pub fn save_note_bytes(
+    db: tauri::State<'_, Db>,
+    request: tauri::ipc::Request<'_>,
+) -> CommandResult<SavedNote> {
+    let (mut input, state) = crate::assets::binary::decode::<UpdateNote>(request.body())?;
+    input.yrs_state = Some(state);
+    db.with_conn_mut(|c| save(c, input)).map_err(Into::into)
+}
+
 #[tauri::command]
 pub fn trash_note(db: tauri::State<'_, Db>, id: String) -> CommandResult<()> {
     db.with_conn(|c| trash(c, &id)).map_err(Into::into)

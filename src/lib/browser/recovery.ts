@@ -91,7 +91,7 @@ export function rememberBrowserNote(
   }
 }
 
-function encode(bytes: number[]): string {
+function encode(bytes: number[] | Uint8Array): string {
   return bytesToBase64(bytes);
 }
 function decode(state: string): number[] {

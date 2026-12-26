@@ -1,5 +1,10 @@
 import * as Y from 'yjs';
-import { loadNote, type Note, type SavedNote } from '$lib/api';
+import {
+  loadNote,
+  type Note,
+  type SavedNote,
+  type UpdateNoteInput
+} from '$lib/api';
 import { listen, TauriEventName } from '$lib/api/events';
 import type { CommandError } from '$lib/api/core';
 
@@ -70,7 +75,7 @@ export interface StoredRevision {
  */
 export function takeInSaved(
   doc: Y.Doc,
-  sent: number[] | undefined,
+  sent: UpdateNoteInput['yrs_state'],
   saved: SavedNote,
   origin?: unknown
 ): StoredRevision {

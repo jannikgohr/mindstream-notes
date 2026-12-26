@@ -1202,7 +1202,7 @@
   function captureSave(): (() => Promise<void>) | null {
     if (!yDoc || isTrashed) return null;
     const capturedNoteId = noteId;
-    const yrsState = Array.from(Y.encodeStateAsUpdate(yDoc));
+    const yrsState = Y.encodeStateAsUpdate(yDoc);
     const acknowledge = captureBrowserAcknowledgement(capturedNoteId);
     // A sync or a plugin may store another state before this one lands.
     // Naming the revision it was made from has the two merged.

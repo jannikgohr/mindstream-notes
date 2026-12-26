@@ -11,7 +11,7 @@ import {
  * Rendered descriptions belong to this snapshot and never overwrite newer edits. */
 export function captureKanbanSave(
   doc: Y.Doc
-): () => Promise<{ body: string; yrs_state: number[] }> {
+): () => Promise<{ body: string; yrs_state: Uint8Array }> {
   const snapshotDoc = new Y.Doc();
   Y.applyUpdate(snapshotDoc, Y.encodeStateAsUpdate(doc));
   return async () => {
@@ -27,7 +27,7 @@ export function captureKanbanSave(
       upsertBoardIntoYDoc(snapshotDoc, snapshot, KANBAN_RENDER_ORIGIN);
       return {
         body: boardToPlainText(snapshot),
-        yrs_state: Array.from(Y.encodeStateAsUpdate(snapshotDoc))
+        yrs_state: Y.encodeStateAsUpdate(snapshotDoc)
       };
     } finally {
       snapshotDoc.destroy();

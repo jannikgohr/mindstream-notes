@@ -256,6 +256,7 @@ const COMMAND_ACCESS: Record<`${TauriCommandName}`, CommandAccess> = {
   restore_many: 'write',
   restore_note: 'write',
   save_note: 'write',
+  save_note_bytes: 'write',
   save_vault_summary: 'write',
   save_signature: 'write',
   set_note_favourite: 'write',

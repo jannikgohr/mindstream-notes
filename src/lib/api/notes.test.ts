@@ -163,6 +163,34 @@ describe('notes api (Tauri parse path)', () => {
     });
   });
 
+  it('saveNote sends a state in bytes, and as JSON on Android', async () => {
+    const { yrs_state: _, ...saved } = NOTE;
+    invoke.mockResolvedValue(saved);
+    const input = {
+      id: 'n1',
+      body: 'Grüße',
+      yrs_state: new Uint8Array([0, 255])
+    };
+    expect((await saveNote(input)).id).toBe('n1');
+    const [command, payload] = invoke.mock.calls[0] as [string, Uint8Array];
+    expect(command).toBe('save_note_bytes');
+    const end = 4 + new DataView(payload.buffer).getUint32(0, true);
+    expect(JSON.parse(new TextDecoder().decode(payload.slice(4, end)))).toEqual(
+      {
+        id: 'n1',
+        body: 'Grüße'
+      }
+    );
+    expect([...payload.slice(end)]).toEqual([0, 255]);
+
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Android');
+    await saveNote(input);
+    expect(invoke).toHaveBeenLastCalledWith('save_note', {
+      input: { id: 'n1', body: 'Grüße', yrs_state: [0, 255] }
+    });
+    vi.restoreAllMocks();
+  });
+
   it('a note of a newer version says so after parsing', async () => {
     invoke.mockResolvedValue({ ...NOTE, newer_version: true });
     expect((await loadNote('n1')).newer_version).toBe(true);
