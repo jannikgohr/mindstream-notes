@@ -441,7 +441,11 @@ export function assertStringArray(value: unknown, context: string): string[] {
 
 export function assertNumberArray(value: unknown, context: string): number[] {
   if (!Array.isArray(value)) throw new Error(`${context} must be an array`);
-  return value.map((item, index) => assertNumber(item, `${context}[${index}]`));
+  // A large note's bytes: no work per item beyond the check itself.
+  for (let i = 0; i < value.length; i++) {
+    if (!Number.isFinite(value[i])) assertNumber(value[i], `${context}[${i}]`);
+  }
+  return value as number[];
 }
 
 export function optionalString(value: unknown, context: string): string | null {
