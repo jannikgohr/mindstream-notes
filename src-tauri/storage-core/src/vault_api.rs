@@ -70,7 +70,7 @@ pub enum VaultRequest {
     DeletedNotesAmong {
         ids: Vec<String>,
     },
-    NoteWordCount {
+    NoteContentStats {
         note_id: String,
     },
     MoveMany {
@@ -354,7 +354,9 @@ pub fn dispatch_json(conn: &mut Connection, request: VaultRequest) -> AppResult<
         SearchNotes { query, filters } => result(search::search(conn, &query, &filters)?),
         ListNoteLinks { around } => result(note_links::read(conn, around)?),
         DeletedNotesAmong { ids } => result(crate::deleted_notes::among(conn, &ids)?),
-        NoteWordCount { note_id } => result(content_stats::note_word_count_inner(conn, &note_id)?),
+        NoteContentStats { note_id } => {
+            result(content_stats::note_content_stats_inner(conn, &note_id)?)
+        }
         MoveMany {
             items,
             target_collection_id,

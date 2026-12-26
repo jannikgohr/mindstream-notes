@@ -128,7 +128,7 @@ const COMMAND_ACCESS: Record<`${TauriCommandName}`, CommandAccess> = {
   load_note_version: 'read',
   note_room_info: 'read',
   note_room_ticket: 'read',
-  note_word_count: 'read',
+  note_content_stats: 'read',
   notes_import_detect: 'read',
   open_share_link: 'read',
   own_key_fingerprint: 'read',

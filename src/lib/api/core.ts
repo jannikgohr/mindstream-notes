@@ -165,7 +165,7 @@ export enum TauriCommandName {
   PatchUiSetting = 'patch_ui_setting',
   NoteRoomInfo = 'note_room_info',
   NoteRoomTicket = 'note_room_ticket',
-  NoteWordCount = 'note_word_count',
+  NoteContentStats = 'note_content_stats',
   NotesExportPickDir = 'notes_export_pick_dir',
   NotesImportCancel = 'notes_import_cancel',
   NotesImportRunning = 'notes_import_running',

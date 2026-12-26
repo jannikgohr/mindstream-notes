@@ -12,6 +12,7 @@ import type {
   CreateCollectionInput,
   UpdateCollectionInput
 } from '../api/collections';
+import type { NoteContentStats } from '../api/content-stats';
 import type { AccountRetention } from '../api/data';
 import type { SearchFilters, SearchHit } from '../api/search';
 import type {
@@ -72,7 +73,7 @@ export interface BrowserCommands {
   >;
   list_note_links: Operation<{ around?: NoteLinksAround }, NoteLinks[]>;
   deleted_notes_among: Operation<{ ids: string[] }, string[]>;
-  note_word_count: Operation<{ noteId: string }, number>;
+  note_content_stats: Operation<{ noteId: string }, NoteContentStats>;
   move_many: Operation<
     { items: TreeItemRef[]; targetCollectionId: string | null },
     BatchCounts
@@ -229,7 +230,7 @@ const commands = {
   search_notes: true,
   list_note_links: true,
   deleted_notes_among: true,
-  note_word_count: true,
+  note_content_stats: true,
   move_many: true,
   trash_many: true,
   restore_many: true,

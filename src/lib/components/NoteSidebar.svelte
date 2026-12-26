@@ -22,8 +22,7 @@
   import PageOverlayScrollbar from '$lib/layout/page-overlay-scrollbar.svelte';
   import { Surface } from '$lib/components/ui/surface';
   import {
-    loadNote,
-    noteWordCount,
+    noteContentStats,
     type Collection,
     type NoteSummary
   } from '$lib/api';
@@ -40,7 +39,6 @@
   import { resolvePluginString } from '$lib/plugins/plugin-i18n';
   import { formatNoteDateTime } from '$lib/date-time';
   import { findShareScopeCollectionId } from '$lib/notes/share-users';
-  import { pdfAssetIdFromBody } from '$lib/pdf/viewer-helpers';
   import { tUi, tUiCount } from '$lib/settings/i18n.svelte';
   import { getSettingValue } from '$lib/settings/store.svelte';
   import { ui } from '$lib/state.svelte';
@@ -177,10 +175,9 @@
     Boolean(note && authSession.current && !note.pushed)
   );
 
-  // Body is loaded only for the attachment scan; the word count comes from
-  // Rust (note_word_count) so it shares one definition with the History delta
-  // and never re-derives note content in JS.
-  let noteBody = $state('');
+  // Both counts come from Rust: loading a large note after every autosave just
+  // to count what is in it would hold up typing.
+  let attachmentCount = $state(0);
   let wordCount = $state(0);
   // The note the two values above describe. Every save reloads them; keeping
   // the previous values meanwhile stops the summary flashing on each autosave,
@@ -198,7 +195,7 @@
       !note ||
       (!hasContentStats(note.note_kind) && !canHaveAttachments(note.note_kind))
     ) {
-      noteBody = '';
+      attachmentCount = 0;
       wordCount = 0;
       statsNoteId = null;
       return;
@@ -207,14 +204,11 @@
     let cancelled = false;
     const id = note.id;
     void note.modified;
-    Promise.all([
-      noteWordCount(id),
-      loadNote(id).then((loaded) => loaded.body ?? '')
-    ])
-      .then(([words, body]) => {
+    noteContentStats(id)
+      .then((stats) => {
         if (!cancelled && ui.activeNoteId === id) {
-          wordCount = words;
-          noteBody = body;
+          wordCount = stats.words;
+          attachmentCount = stats.attachments;
           statsNoteId = id;
         }
       })
@@ -222,7 +216,7 @@
         console.warn('[sidebar] failed to load note content stats', err);
         if (!cancelled && ui.activeNoteId === id) {
           wordCount = 0;
-          noteBody = '';
+          attachmentCount = 0;
           statsNoteId = id;
         }
       });
@@ -233,7 +227,6 @@
   });
 
   const statsReady = $derived(note !== null && statsNoteId === note.id);
-  const attachmentCount = $derived(extractAssetIds(noteBody).length);
   const contentSummary = $derived.by(() => {
     if (!statsReady) return '…';
     const words = tUiCount('metadata.content.wordCount', wordCount);
@@ -282,16 +275,6 @@
 
   function canHaveAttachments(kind: string | null | undefined): boolean {
     return kind === 'markdown' || kind === 'freeform' || kind === 'pdf';
-  }
-
-  function extractAssetIds(body: string): string[] {
-    const ids = new Set<string>();
-    for (const match of body.matchAll(/asset:mindstream\/([A-Za-z0-9_-]+)/g)) {
-      ids.add(match[1]);
-    }
-    const pdfAssetId = pdfAssetIdFromBody(body);
-    if (pdfAssetId) ids.add(pdfAssetId);
-    return [...ids];
   }
 
   function attachmentsValue(count: number): string {

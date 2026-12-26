@@ -3,17 +3,20 @@
 //! Word counting lives in Rust so the two places that report it can't drift:
 //! the History "+N / −M words" delta (computed at capture from DB snapshots,
 //! see `history`) and the sidebar's "Words" stat. The sidebar reads the
-//! absolute count via `note_word_count`, which reads the note's content
+//! absolute count via `note_content_stats`, which reads the note's content
 //! straight from the DB (markdown `body`, or the already-extracted `pdf_text`
-//! for PDFs) — content is never shipped over IPC just to count it.
+//! for PDFs) — content is never shipped over IPC just to count it. The number of
+//! attachments the body shows comes with it.
 //!
 //! `markdownToPlain` / `countWords` are mirrored in TS for the browser-dev mock
 //! (src/lib/content-stats/word-count.ts); keep the two in sync.
 
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use regex::Regex;
 use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
 use similar::{ChangeTag, TextDiff};
 
 use crate::error::AppResult;
@@ -136,9 +139,16 @@ pub fn token_delta(old_md: &str, new_md: &str) -> (i64, i64) {
     (added, removed)
 }
 
-/// Absolute word count for a note, from its DB content. PDF notes count the
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub struct NoteContentStats {
+    pub words: i64,
+    /// Different attachments the body names.
+    pub attachments: usize,
+}
+
+/// A note's counts, from its DB content. PDF notes count the words of the
 /// extracted `pdf_text` (already plain, 0 until indexed); others strip markdown.
-pub fn note_word_count_inner(conn: &Connection, note_id: &str) -> AppResult<i64> {
+pub fn note_content_stats_inner(conn: &Connection, note_id: &str) -> AppResult<NoteContentStats> {
     let row: Option<(String, String, Option<String>)> = conn
         .query_row(
             "SELECT note_kind, body, pdf_text FROM notes WHERE id = ?1",
@@ -153,14 +163,19 @@ pub fn note_word_count_inner(conn: &Connection, note_id: &str) -> AppResult<i64>
         )
         .optional()?;
     let Some((kind, body, pdf_text)) = row else {
-        return Ok(0);
+        return Ok(NoteContentStats::default());
     };
+    let mut attachments = HashMap::new();
+    crate::assets::count_asset_refs(&body, &mut attachments);
     let words = if kind == "pdf" || kind == "ink" {
         count_words(&pdf_text.unwrap_or_default())
     } else {
         count_words(&markdown_to_plain(&body))
     };
-    Ok(words)
+    Ok(NoteContentStats {
+        words,
+        attachments: attachments.len(),
+    })
 }
 
 #[cfg(test)]

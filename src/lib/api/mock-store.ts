@@ -33,6 +33,9 @@ import type {
 import { mockSearchNotes } from './search-matcher';
 import { matchesSearchFilters } from '$lib/search/filters';
 import type { DemoNote } from './onboarding';
+import type { NoteContentStats } from './content-stats';
+import { extractAssetIds } from '$lib/notes-export/markdown';
+import { pdfAssetIdFromBody } from '$lib/pdf/viewer-helpers';
 import { serializeYjsSnapshot } from '$lib/history/snapshot';
 import {
   countWords,
@@ -642,12 +645,17 @@ export const mockApi = {
   },
 
   // ---- Content stats ----
-  async noteWordCount(noteId: string): Promise<number> {
+  async noteContentStats(noteId: string): Promise<NoteContentStats> {
     const n = notes.get(noteId);
-    if (!n) return 0;
-    if (n.note_kind === 'pdf' || n.note_kind === 'ink')
-      return countWords(pdfTexts.get(noteId) ?? '');
-    return countWords(markdownToPlain(n.body));
+    if (!n) return { words: 0, attachments: 0 };
+    const words =
+      n.note_kind === 'pdf' || n.note_kind === 'ink'
+        ? countWords(pdfTexts.get(noteId) ?? '')
+        : countWords(markdownToPlain(n.body));
+    const attachments = new Set(extractAssetIds(n.body));
+    const pdf = pdfAssetIdFromBody(n.body);
+    if (pdf) attachments.add(pdf);
+    return { words, attachments: attachments.size };
   },
 
   // ---- Note history ----

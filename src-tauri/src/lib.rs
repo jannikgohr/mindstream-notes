@@ -754,7 +754,7 @@ pub fn run() {
                 history::load_note_version,
                 history::prune_note_versions,
                 // Content stats (canonical word count, from DB content)
-                content_stats::note_word_count,
+                content_stats::note_content_stats,
                 // Assets (freeform drawing attachments)
                 assets::upload_drawing_asset,
                 assets::fetch_drawing_asset,
