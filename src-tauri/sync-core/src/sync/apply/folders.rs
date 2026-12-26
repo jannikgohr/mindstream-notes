@@ -18,7 +18,7 @@ pub(in crate::sync) fn claim_folder(
     scope: Option<&str>,
     preserve_local_edits: bool,
 ) -> AppResult<Pulled<Option<FolderPayload>>> {
-    claim_folder_in(db, payload, uid, etag, scope, None, preserve_local_edits)
+    db.with_conn(|c| claim_folder_in(c, payload, uid, etag, scope, None, preserve_local_edits))
 }
 
 /// The top folder of the share a pull brings, from its manifest, and
@@ -32,7 +32,7 @@ pub(in crate::sync) struct ShareTop<'a> {
 /// [`claim_folder`] for a pull that knows the top folder `root` of the
 /// share it pulls, before that folder is marked as its top.
 pub(in crate::sync) fn claim_folder_in(
-    db: &Db,
+    conn: &Connection,
     payload: FolderPayload,
     uid: &str,
     etag: &str,
@@ -42,12 +42,11 @@ pub(in crate::sync) fn claim_folder_in(
 ) -> AppResult<Pulled<Option<FolderPayload>>> {
     // Decided and written in one transaction: a move made here in between
     // would be written over by a decision that no longer holds.
-    db.with_conn_mut(|c| {
-        let tx = c.transaction()?;
+    in_transaction(conn, |tx| {
         let parent = payload.parent_folder_id.as_deref();
-        restored_elsewhere(&tx, &payload.id, parent, payload.trashed_at.is_some())?;
+        restored_elsewhere(tx, &payload.id, parent, payload.trashed_at.is_some())?;
         let claim = may_write(
-            &tx,
+            tx,
             "collections",
             &payload.id,
             uid,
@@ -89,12 +88,11 @@ pub(in crate::sync) fn claim_folder_in(
                 let id = payload.id.clone();
                 let came_from = payload.came_from.clone();
                 let applied =
-                    apply_folder_at(&tx, payload, uid, etag, scope, root, preserve_local_edits)?;
-                arrived(&tx, "collections", &id, came_from.as_ref())?;
+                    apply_folder_at(tx, payload, uid, etag, scope, root, preserve_local_edits)?;
+                arrived(tx, "collections", &id, came_from.as_ref())?;
                 Pulled::Done(applied)
             }
         };
-        tx.commit()?;
         Ok(pulled)
     })
 }
@@ -434,7 +432,7 @@ impl Unfiled {
     /// The row `id` of `table` just pulled, if its item named `parent` and
     /// the row has no folder and nothing to send.
     pub(in crate::sync) fn of(
-        db: &Db,
+        conn: &Connection,
         table: &'static str,
         id: &str,
         parent: &Option<String>,
@@ -442,16 +440,14 @@ impl Unfiled {
         let Some(parent) = parent else {
             return Ok(None);
         };
-        let unfiled: bool = db.with_conn(|c| {
-            Ok(c.query_row(
-                &format!(
-                    "SELECT EXISTS(SELECT 1 FROM {table}
-                      WHERE id = ?1 AND parent_collection_id IS NULL AND rev = pushed_rev)"
-                ),
-                params![id],
-                |r| r.get(0),
-            )?)
-        })?;
+        let unfiled: bool = conn.query_row(
+            &format!(
+                "SELECT EXISTS(SELECT 1 FROM {table}
+                  WHERE id = ?1 AND parent_collection_id IS NULL AND rev = pushed_rev)"
+            ),
+            params![id],
+            |r| r.get(0),
+        )?;
         Ok(unfiled.then(|| Unfiled {
             table,
             id: id.to_string(),

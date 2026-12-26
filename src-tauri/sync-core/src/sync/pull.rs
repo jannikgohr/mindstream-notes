@@ -27,6 +27,8 @@
 
 use super::*;
 
+use std::collections::VecDeque;
+
 use etebase::PrefetchOption;
 use mindstream_storage_core::asset_links::AssetLinks;
 
@@ -129,6 +131,12 @@ impl ItemKind {
     }
 }
 
+/// How many items, and how much content, a pull writes in one commit at most.
+/// The commit itself cannot be cut short for an edit that waits, and the more
+/// it holds the longer it takes.
+const COMMIT_ITEMS: usize = 20;
+const COMMIT_BYTES: usize = 4 * 1024 * 1024;
+
 /// A space whose pull brought items it could not apply yet, because the
 /// rows they name were at home in another space, or rows whose folder is
 /// not in the space yet ([`Unfiled`]). Its cursor is not saved until
@@ -214,19 +222,11 @@ pub(super) fn settle_held(
                 .map(|(id, owned)| ShareTop { id, owned: *owned }),
             seal: None,
         };
-        let mut applier = Applier {
-            db,
-            space: &pull,
-            delta: &mut *delta,
-            folders: Vec::new(),
-            refused: Vec::new(),
-            reads_again: false,
-            links: AssetLinks::default(),
-        };
+        let mut applier = Applier::new(db, &pull, delta);
         for kind in ItemKind::IN_ORDER {
-            for (_, item) in space.items.iter().filter(|(of, _)| *of == kind) {
-                applier.apply(kind, item)?;
-            }
+            let of_kind = space.items.iter().filter(|(of, _)| *of == kind);
+            let items: Vec<Item> = of_kind.map(|(_, item)| item.clone()).collect();
+            applier.apply(kind, &items)?;
             applier.after(kind)?;
         }
         if let (Some(scope), Some(root)) = (pull.scope, pull.root) {
@@ -366,15 +366,7 @@ async fn pull_space_once(
     #[cfg(test)]
     super::tests::pulling(spaces::id(space.scope))?;
     let unfiled_before = delta.unfiled.len();
-    let mut applier = Applier {
-        db,
-        space,
-        delta,
-        folders: Vec::new(),
-        refused: Vec::new(),
-        reads_again: false,
-        links: AssetLinks::default(),
-    };
+    let mut applier = Applier::new(db, space, delta);
 
     // Nothing pulled yet: what an earlier pull set aside is found again if
     // it is still there.
@@ -489,7 +481,63 @@ struct Applier<'a> {
     links: AssetLinks,
 }
 
-impl Applier<'_> {
+/// A pulled item read, with what its write needs that is worked out off the
+/// lock.
+struct Ready<'i> {
+    item: &'i Item,
+    kind: ItemKind,
+    read: Result<(ItemMeta, Body), quarantine::Unreadable>,
+    /// Of a note, see [`history_before`].
+    history: Option<crate::history::BeforePull>,
+    /// Of an attachment.
+    content_hash: String,
+}
+
+impl Ready<'_> {
+    fn look_up_history(&mut self, db: &Db) {
+        if let Ok((_, Body::Note(note))) = &self.read {
+            self.history = history_before(db, note);
+        }
+    }
+
+    /// How much content it writes.
+    fn bytes(&self) -> usize {
+        match &self.read {
+            Ok((_, Body::Note(note))) => note.body.len() + note.yrs_state.len(),
+            Ok((_, Body::Asset(asset))) => asset.bytes.len(),
+            Ok((_, Body::Signature(signature))) => signature.data.len(),
+            _ => 0,
+        }
+    }
+}
+
+/// What the items of one commit changed, taken over once it is through.
+#[derive(Default)]
+struct Outcome {
+    report: SyncReport,
+    folders: Vec<FolderPayload>,
+    refused: Vec<(ItemKind, Item)>,
+    unfiled: Vec<Unfiled>,
+    /// Note, key, item and revision.
+    room_keys: Vec<(String, Vec<u8>, String, String)>,
+    notes: Vec<String>,
+    assets: Vec<String>,
+    reads_again: bool,
+}
+
+impl<'a> Applier<'a> {
+    fn new(db: &'a Db, space: &'a SpacePull<'a>, delta: &'a mut SyncDelta) -> Self {
+        Applier {
+            db,
+            space,
+            delta,
+            folders: Vec::new(),
+            refused: Vec::new(),
+            reads_again: false,
+            links: AssetLinks::default(),
+        }
+    }
+
     /// Fetch these items of one kind with their content and apply them.
     ///
     /// The server answers with content for as many as fit its size limit,
@@ -522,7 +570,7 @@ impl Applier<'_> {
                 },
             };
             self.set_aside_unreadable(fetched.unreadable())?;
-            let mut again = Vec::new();
+            let (mut again, mut items) = (Vec::new(), Vec::new());
             for (place, item) in fetched.data().iter().enumerate() {
                 // Changed again since the listing, into something else or
                 // into nothing: the next pull brings it.
@@ -533,11 +581,12 @@ impl Applier<'_> {
                 #[cfg(test)]
                 tests::content_pulled(usize::from(arrived != Arrived::Later));
                 match arrived {
-                    Arrived::Whole => self.apply(kind, item)?,
-                    Arrived::TooLarge => self.apply(kind, &whole(im, item).await?)?,
+                    Arrived::Whole => items.push(item.clone()),
+                    Arrived::TooLarge => items.push(whole(im, item).await?),
                     Arrived::Later => again.push(item.uid().to_string()),
                 }
             }
+            self.apply(kind, &items)?;
             if !again.is_empty() {
                 waiting.push(again);
             }
@@ -605,7 +654,7 @@ impl Applier<'_> {
                     }
                     Listed::Deleted(item) => {
                         self.fetch_and_apply(im, kind, &mut uids).await?;
-                        self.apply(kind, &item)?;
+                        self.apply(kind, &[item])?;
                     }
                 }
             }
@@ -755,37 +804,12 @@ impl Applier<'_> {
         match quarantine::kind_of(item) {
             Ok((kind, _)) => Ok(Some(kind)),
             Err(why) => {
-                self.set_aside(item, None, why)?;
+                let (space, report) = (self.space, &mut self.delta.report);
+                self.db
+                    .with_conn(|c| set_aside(c, space, item, None, why, report))?;
                 Ok(None)
             }
         }
-    }
-
-    fn set_aside(
-        &mut self,
-        item: &impl quarantine::Remote,
-        kind: Option<ItemKind>,
-        why: quarantine::Unreadable,
-    ) -> AppResult<()> {
-        log::warn!(
-            "[sync] {}: item {} (revision {}) does not read ({}); set aside",
-            spaces::id(self.space.scope),
-            item.uid(),
-            item.etag(),
-            why.code()
-        );
-        self.delta.report.set_aside += 1;
-        self.db.with_conn(|c| {
-            quarantine::set_aside(
-                c,
-                self.space.scope,
-                item.uid(),
-                item.etag(),
-                why,
-                kind,
-                item.is_deleted(),
-            )
-        })
     }
 
     /// Items whose own key does not open. Nothing of them can be read.
@@ -813,134 +837,289 @@ impl Applier<'_> {
         Ok(())
     }
 
-    fn apply(&mut self, kind: ItemKind, item: &Item) -> AppResult<()> {
-        let scope = self.space.scope;
-        // Signatures and favourites are the account's own. A shared folder
-        // has none.
-        if matches!(kind, ItemKind::Signature | ItemKind::Favourite) && scope.is_some() {
-            return Ok(());
+    /// Apply these items in order, many in one commit: a first sync brings
+    /// thousands, and each commit waits on the disk.
+    ///
+    /// When one item fails, or the commit does, nothing of that commit stays,
+    /// and its items are applied one by one: a commit that fails for one item
+    /// costs no other.
+    fn apply(&mut self, kind: ItemKind, items: &[Item]) -> AppResult<()> {
+        let mut items = items.iter();
+        loop {
+            // Read with the lock let go.
+            let mut ready = VecDeque::new();
+            let mut bytes = 0;
+            while ready.len() < COMMIT_ITEMS && bytes < COMMIT_BYTES {
+                let Some(item) = items.next() else {
+                    break;
+                };
+                let read = self.read(kind, item);
+                bytes += read.bytes();
+                ready.push_back(read);
+            }
+            if ready.is_empty() {
+                return Ok(());
+            }
+            while !ready.is_empty() {
+                let left: Vec<&Item> = ready.iter().map(|ready| ready.item).collect();
+                let Err(e) = self.commit(&mut ready) else {
+                    // Whoever waited may have written one of the others.
+                    for later in &mut ready {
+                        later.look_up_history(self.db);
+                    }
+                    continue;
+                };
+                if left.len() == 1 {
+                    return Err(e);
+                }
+                log::warn!(
+                    "[sync] {}: {} items not applied together, trying each: {e}",
+                    spaces::id(self.space.scope),
+                    left.len()
+                );
+                for item in left {
+                    let read = self.read(kind, item);
+                    self.commit(&mut VecDeque::from([read]))?;
+                }
+                break;
+            }
         }
-        let (kind, meta, body) = match quarantine::read(item) {
-            Ok(read) => read,
-            Err((read_kind, why)) => return self.set_aside(item, read_kind.or(Some(kind)), why),
+    }
+
+    fn read<'i>(&self, kind: ItemKind, item: &'i Item) -> Ready<'i> {
+        let (kind, read) = match quarantine::read(item) {
+            Ok((kind, meta, body)) => (kind, Ok((meta, body))),
+            Err((read_kind, why)) => (read_kind.unwrap_or(kind), Err(why)),
         };
-        let preserve = self.space.preserve_local_edits;
-        let uid = item.uid();
-        let etag = item.etag();
-        let db = self.db;
-        let report = &mut self.delta.report;
-        // An attachment of a note that waits has to wait with it. Passed
-        // over now, nothing would bring it again once the note is applied.
+        let content_hash = match &read {
+            Ok((_, Body::Asset(asset))) => crate::assets::content_hash(&asset.bytes),
+            _ => String::new(),
+        };
+        let mut ready = Ready {
+            item,
+            kind,
+            read,
+            history: None,
+            content_hash,
+        };
+        ready.look_up_history(self.db);
+        ready
+    }
+
+    /// Write these items in one commit, or as many of them as come before
+    /// somebody waits for the lock: an edit made here waits for one item and
+    /// the commit. One alone is written without a transaction around it, so
+    /// that a note can be tried again without its history
+    /// (`claim_note_then`).
+    fn commit(&mut self, items: &mut VecDeque<Ready>) -> AppResult<()> {
+        let mut out = Outcome {
+            report: self.delta.report.clone(),
+            ..Outcome::default()
+        };
+        let (db, space, links) = (self.db, self.space, &mut self.links);
         let note_waits = self.refused.iter().any(|(of, _)| *of == ItemKind::Note);
-        let refused = &mut self.refused;
-        let mut refuse = || refused.push((kind, item.clone()));
-        if let Body::Deleted = body {
-            let fate = Fate::of(&meta);
-            match kind {
-                ItemKind::Folder => {
-                    db.with_conn(|c| apply_remote_delete(c, "collections", uid, scope, &fate))?
-                }
-                ItemKind::Note => {
-                    db.with_conn(|c| apply_remote_delete(c, "notes", uid, scope, &fate))?
-                }
-                ItemKind::Asset => {
-                    db.with_conn(|c| apply_remote_delete(c, "assets", uid, scope, &fate))?
-                }
-                ItemKind::Signature => db.with_conn(|c| delete_signature(c, uid))?,
-                ItemKind::Favourite => db.with_conn(|c| delete_favourite(c, uid))?,
+        let done = db.with_conn(|c| {
+            if items.len() == 1 {
+                #[cfg(test)]
+                tests::wrote(1);
+                return match items.pop_front() {
+                    Some(item) => write(c, space, item, note_waits, links, &mut out),
+                    None => Ok(()),
+                };
             }
+            let tx = c.unchecked_transaction()?;
+            #[cfg(test)]
+            let all = items.len();
+            while let Some(item) = items.pop_front() {
+                write(&tx, space, item, note_waits, links, &mut out)?;
+                // A full disk can end the whole transaction under a write
+                // whose failure was passed over. The next would stand alone.
+                if tx.is_autocommit() {
+                    return Err(AppError::InvalidArg("the transaction ended early".into()));
+                }
+                if db.wanted() {
+                    break;
+                }
+            }
+            #[cfg(test)]
+            tests::wrote(all - items.len());
+            Ok(tx.commit()?)
+        });
+        if done.is_err() {
+            // What it read may have been rolled back.
+            self.links = AssetLinks::default();
+            return done;
         }
-        match body {
-            // Counted once every space is pulled, see `count_deleted`.
-            Body::Deleted => {}
-            Body::Missing => match kind {
-                ItemKind::Folder => report.folders_pulled += 1,
-                ItemKind::Note => report.notes_pulled += 1,
-                ItemKind::Asset | ItemKind::Signature | ItemKind::Favourite => {}
-            },
-            Body::Folder(payload) => {
-                match claim_folder_in(db, payload, uid, etag, scope, self.space.root, preserve)? {
-                    Pulled::Done(payload) => {
-                        if let Some(payload) = &payload {
-                            let unfiled = Unfiled::of(
-                                db,
-                                "collections",
-                                &payload.id,
-                                &payload.parent_folder_id,
-                            )?;
-                            self.delta.unfiled.extend(unfiled);
-                        }
-                        self.folders.extend(payload);
-                        report.folders_pulled += 1;
-                    }
-                    Pulled::Refused => refuse(),
-                }
-            }
-            Body::Note(payload) => {
-                match claim_pulled_note(db, &payload, uid, etag, scope, preserve)? {
-                    Pulled::Done(written) => {
-                        let unfiled =
-                            Unfiled::of(db, "notes", &payload.id, &payload.parent_folder_id)?;
-                        self.delta.unfiled.extend(unfiled);
-                        if let Some(Written { id, changed }) = written {
-                            self.delta
-                                .room_keys
-                                .note(&id, &payload.crypto_key, uid, etag);
-                            if changed {
-                                self.delta.notes_pulled_ids.push(id);
-                            }
-                        }
-                        report.notes_pulled += 1;
-                    }
-                    Pulled::Refused => refuse(),
-                }
-            }
-            Body::Asset(payload) => {
-                let content_hash = crate::assets::content_hash(&payload.bytes);
-                let links = &mut self.links;
-                match db.with_conn(|c| {
-                    write_asset(c, &payload, &content_hash, uid, etag, scope, links)
-                })? {
-                    ApplyAssetOutcome::Applied(id) => {
-                        report.assets_pulled += 1;
-                        self.delta.assets_pulled_ids.push(id);
-                    }
-                    ApplyAssetOutcome::Orphaned if note_waits => refuse(),
-                    // Its note is not in this space, or could not be read. The
-                    // note was applied before it if it was coming at all, so
-                    // waiting would not help.
-                    ApplyAssetOutcome::Orphaned => {
-                        log::warn!("[sync] asset item {uid} has no note here; skipped")
-                    }
-                    ApplyAssetOutcome::Skipped => {}
-                }
-            }
-            Body::Signature(payload) => {
-                if db.with_conn_mut(|c| apply_signature_payload(c, &payload, uid, etag))? {
-                    report.signatures_pulled += 1;
-                }
-            }
-            Body::Favourite(payload) => {
-                if db.with_conn_mut(|c| apply_favourite_payload(c, &payload, uid, etag))? {
-                    report.favourites_pulled += 1;
-                }
-            }
+        self.delta.report = out.report;
+        self.delta.unfiled.extend(out.unfiled);
+        self.delta.notes_pulled_ids.extend(out.notes);
+        self.delta.assets_pulled_ids.extend(out.assets);
+        for (id, key, uid, etag) in out.room_keys {
+            self.delta.room_keys.note(&id, &key, &uid, &etag);
         }
-        // The cursor goes back before the entry goes, so a pull that fails
-        // after this still starts over.
-        if !self.reads_again
-            && db.with_conn(|c| {
-                Ok(c.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM quarantine WHERE space_id = ?1 AND uid = ?2)",
-                    params![spaces::id(scope), uid],
-                    |r| r.get(0),
-                )?)
-            })?
-        {
-            save_cursor(db, scope, None)?;
-            self.reads_again = true;
-        }
-        db.with_conn(|c| quarantine::clear(c, scope, uid))?;
+        self.folders.extend(out.folders);
+        self.refused.extend(out.refused);
+        self.reads_again |= out.reads_again;
         Ok(())
     }
+}
+
+/// Write one pulled item. `note_waits` says that a note of the space was
+/// refused before.
+fn write(
+    c: &Connection,
+    space: &SpacePull<'_>,
+    ready: Ready<'_>,
+    note_waits: bool,
+    links: &mut AssetLinks,
+    out: &mut Outcome,
+) -> AppResult<()> {
+    let Ready {
+        item,
+        kind,
+        read,
+        history,
+        content_hash,
+    } = ready;
+    let scope = space.scope;
+    // Signatures and favourites are the account's own. A shared folder
+    // has none.
+    if matches!(kind, ItemKind::Signature | ItemKind::Favourite) && scope.is_some() {
+        return Ok(());
+    }
+    let (meta, body) = match read {
+        Ok(read) => read,
+        Err(why) => return set_aside(c, space, item, Some(kind), why, &mut out.report),
+    };
+    let preserve = space.preserve_local_edits;
+    let uid = item.uid();
+    let etag = item.etag();
+    let report = &mut out.report;
+    // An attachment of a note that waits has to wait with it. Passed
+    // over now, nothing would bring it again once the note is applied.
+    let note_waits = note_waits || out.refused.iter().any(|(of, _)| *of == ItemKind::Note);
+    let refused = &mut out.refused;
+    let mut refuse = || refused.push((kind, item.clone()));
+    match body {
+        // Counted once every space is pulled, see `count_deleted`.
+        Body::Deleted => {
+            let fate = Fate::of(&meta);
+            match kind {
+                ItemKind::Folder => apply_remote_delete(c, "collections", uid, scope, &fate)?,
+                ItemKind::Note => apply_remote_delete(c, "notes", uid, scope, &fate)?,
+                ItemKind::Asset => apply_remote_delete(c, "assets", uid, scope, &fate)?,
+                ItemKind::Signature => delete_signature(c, uid)?,
+                ItemKind::Favourite => delete_favourite(c, uid)?,
+            }
+        }
+        Body::Missing => match kind {
+            ItemKind::Folder => report.folders_pulled += 1,
+            ItemKind::Note => report.notes_pulled += 1,
+            ItemKind::Asset | ItemKind::Signature | ItemKind::Favourite => {}
+        },
+        Body::Folder(payload) => {
+            match claim_folder_in(c, payload, uid, etag, scope, space.root, preserve)? {
+                Pulled::Done(payload) => {
+                    if let Some(payload) = &payload {
+                        let unfiled =
+                            Unfiled::of(c, "collections", &payload.id, &payload.parent_folder_id)?;
+                        out.unfiled.extend(unfiled);
+                    }
+                    out.folders.extend(payload);
+                    report.folders_pulled += 1;
+                }
+                Pulled::Refused => refuse(),
+            }
+        }
+        Body::Note(payload) => {
+            match claim_note_then(c, &payload, uid, etag, scope, preserve, history)? {
+                Pulled::Done(written) => {
+                    let unfiled = Unfiled::of(c, "notes", &payload.id, &payload.parent_folder_id)?;
+                    out.unfiled.extend(unfiled);
+                    if let Some(Written { id, changed }) = written {
+                        out.room_keys.push((
+                            id.clone(),
+                            payload.crypto_key,
+                            uid.to_string(),
+                            etag.to_string(),
+                        ));
+                        if changed {
+                            out.notes.push(id);
+                        }
+                    }
+                    report.notes_pulled += 1;
+                }
+                Pulled::Refused => refuse(),
+            }
+        }
+        Body::Asset(payload) => {
+            match write_asset(c, &payload, &content_hash, uid, etag, scope, links)? {
+                ApplyAssetOutcome::Applied(id) => {
+                    report.assets_pulled += 1;
+                    out.assets.push(id);
+                }
+                ApplyAssetOutcome::Orphaned if note_waits => refuse(),
+                // Its note is not in this space, or could not be read. The
+                // note was applied before it if it was coming at all, so
+                // waiting would not help.
+                ApplyAssetOutcome::Orphaned => {
+                    log::warn!("[sync] asset item {uid} has no note here; skipped")
+                }
+                ApplyAssetOutcome::Skipped => {}
+            }
+        }
+        Body::Signature(payload) => {
+            if apply_signature_payload(c, &payload, uid, etag)? {
+                report.signatures_pulled += 1;
+            }
+        }
+        Body::Favourite(payload) => {
+            if apply_favourite_payload(c, &payload, uid, etag)? {
+                report.favourites_pulled += 1;
+            }
+        }
+    }
+    // It reads now. The cursor goes back before the entry goes, so a pull
+    // that fails after this still starts over.
+    let was_aside: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM quarantine WHERE space_id = ?1 AND uid = ?2)",
+        params![spaces::id(scope), uid],
+        |r| r.get(0),
+    )?;
+    if was_aside {
+        c.execute(
+            "UPDATE spaces SET stoken = NULL WHERE id = ?1",
+            params![spaces::id(scope)],
+        )?;
+        out.reads_again = true;
+        quarantine::clear(c, scope, uid)?;
+    }
+    Ok(())
+}
+
+fn set_aside(
+    c: &Connection,
+    space: &SpacePull<'_>,
+    item: &impl quarantine::Remote,
+    kind: Option<ItemKind>,
+    why: quarantine::Unreadable,
+    report: &mut SyncReport,
+) -> AppResult<()> {
+    log::warn!(
+        "[sync] {}: item {} (revision {}) does not read ({}); set aside",
+        spaces::id(space.scope),
+        item.uid(),
+        item.etag(),
+        why.code()
+    );
+    report.set_aside += 1;
+    quarantine::set_aside(
+        c,
+        space.scope,
+        item.uid(),
+        item.etag(),
+        why,
+        kind,
+        item.is_deleted(),
+    )
 }

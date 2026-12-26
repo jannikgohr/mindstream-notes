@@ -1042,7 +1042,9 @@ fn moved_note_and_unseen_revision() -> (Db, Vec<u8>, NotePayload) {
 #[test]
 fn a_moved_note_takes_in_the_edit_it_never_pulled() {
     let (db, _, theirs) = moved_note_and_unseen_revision();
-    assert!(absorb_unseen_note(&db, &theirs, "uid_x").unwrap());
+    assert!(db
+        .with_conn(|c| absorb_unseen_note(c, &theirs, "uid_x"))
+        .unwrap());
 
     let (_, state) = body_state(&db, "note_x");
     assert!(yrs_doc::live_strings(&state).contains("Their line"));
@@ -1080,7 +1082,9 @@ fn a_moved_note_takes_in_nothing_of_a_revision_it_could_not_take_whole() {
     })
     .unwrap();
 
-    assert!(absorb_unseen_note(&db, &theirs, "uid_x").is_err());
+    assert!(db
+        .with_conn(|c| absorb_unseen_note(c, &theirs, "uid_x"))
+        .is_err());
     assert_eq!(body_state(&db, "note_x").1, base);
     assert_eq!(rev(&db), before);
 }
@@ -1093,10 +1097,14 @@ fn only_a_note_that_moved_takes_in_an_unseen_revision() {
     theirs.yrs_state = yrs_doc::append_editor_block_for_tests(&base, 7, "Their line", None);
 
     // Deleted here: there is no row to take it.
-    assert!(!absorb_unseen_note(&db, &theirs, "uid_x").unwrap());
+    assert!(!db
+        .with_conn(|c| absorb_unseen_note(c, &theirs, "uid_x"))
+        .unwrap());
     // Still the same item: an ordinary pull deals with it.
     insert_synced_note(&db, &base);
-    assert!(!absorb_unseen_note(&db, &theirs, "uid_x").unwrap());
+    assert!(!db
+        .with_conn(|c| absorb_unseen_note(c, &theirs, "uid_x"))
+        .unwrap());
     assert_eq!(body_state(&db, "note_x").1, base);
 }
 

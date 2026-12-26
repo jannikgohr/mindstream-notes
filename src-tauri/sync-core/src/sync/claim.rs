@@ -486,38 +486,38 @@ pub(super) fn apply_remote_delete(
     if table == "assets" {
         return delete_asset(conn, etebase_uid, scope);
     }
-    let tx = conn.unchecked_transaction()?;
-    if !deleted_item(&tx, table, etebase_uid, scope, fate)? {
-        if let Some(order) = fate.order {
-            let to = fate.moved_to.as_ref();
-            tx.execute(
-                &format!(
-                    "INSERT OR REPLACE INTO moves_seen
+    in_transaction(conn, |tx| {
+        if !deleted_item(tx, table, etebase_uid, scope, fate)? {
+            if let Some(order) = fate.order {
+                let to = fate.moved_to.as_ref();
+                tx.execute(
+                    &format!(
+                        "INSERT OR REPLACE INTO moves_seen
                         (space_id, uid, to_space, to_uid, {KEY_COLUMNS}, row_id,
                          from_space, from_uid)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
-                ),
-                params![
-                    spaces::id(scope),
-                    etebase_uid,
-                    to.map(|to| &to.space),
-                    to.map(|to| &to.uid),
-                    order.moved_at,
-                    order.carry_gen,
-                    order.carry_depth,
-                    order.carried_at,
-                    fate.row,
-                    fate.came_from.as_ref().map(|from| &from.space),
-                    fate.came_from.as_ref().map(|from| &from.uid)
-                ],
-            )?;
+                    ),
+                    params![
+                        spaces::id(scope),
+                        etebase_uid,
+                        to.map(|to| &to.space),
+                        to.map(|to| &to.uid),
+                        order.moved_at,
+                        order.carry_gen,
+                        order.carry_depth,
+                        order.carried_at,
+                        fate.row,
+                        fate.came_from.as_ref().map(|from| &from.space),
+                        fate.came_from.as_ref().map(|from| &from.uid)
+                    ],
+                )?;
+            }
         }
-    }
-    if table == "notes" {
-        record_note_fate(&tx, scope, fate)?;
-    }
-    tx.commit()?;
-    Ok(())
+        if table == "notes" {
+            record_note_fate(tx, scope, fate)?;
+        }
+        Ok(())
+    })
 }
 
 /// What a note's deleted item says for the record of deleted notes
