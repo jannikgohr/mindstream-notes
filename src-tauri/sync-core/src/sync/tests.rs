@@ -17,6 +17,7 @@ mod favourites;
 mod fixtures;
 mod foreign_parent;
 mod plugin_data;
+mod pull_batches;
 mod push;
 mod quarantine;
 mod restored_folder;
@@ -71,6 +72,20 @@ pub(super) fn content_pulled(items: usize) {
 /// How many items came with their content since the last call.
 pub(super) fn take_content_pulled() -> usize {
     CONTENT_PULLED.with(|n| n.replace(0))
+}
+
+thread_local! {
+    /// How many items each commit of this thread's pulls wrote.
+    static COMMITS: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub(super) fn wrote(items: usize) {
+    COMMITS.with(|commits| commits.borrow_mut().push(items));
+}
+
+/// How many items each commit since the last call wrote.
+pub(super) fn take_commits() -> Vec<usize> {
+    COMMITS.with(|commits| std::mem::take(&mut *commits.borrow_mut()))
 }
 
 thread_local! {

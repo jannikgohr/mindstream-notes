@@ -4,17 +4,35 @@
 //! the duration of a single closure. Sync takes it the same way, step by step,
 //! and never across a request to the server.
 
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
 
 use rusqlite::Connection;
 
 use crate::error::AppResult;
 
-pub struct Db(Mutex<Connection>);
+pub struct Db {
+    conn: Mutex<Connection>,
+    /// Held while waiting for the connection, so that whoever lets it go
+    /// cannot take it again past a caller that waits.
+    next: Mutex<()>,
+}
 
 impl Db {
     pub fn new(conn: Connection) -> Self {
-        Self(Mutex::new(conn))
+        Self {
+            conn: Mutex::new(conn),
+            next: Mutex::new(()),
+        }
+    }
+
+    /// Whether another caller waits for the connection. Work that holds it
+    /// for many small steps lets it go then, and gets it back after them.
+    pub fn wanted(&self) -> bool {
+        #[cfg(any(test, feature = "test-support"))]
+        if cut_in::waits() {
+            return true;
+        }
+        matches!(self.next.try_lock(), Err(TryLockError::WouldBlock))
     }
 
     /// Run a closure against the connection (read).
@@ -37,13 +55,13 @@ impl Db {
     }
 
     pub fn into_inner(self) -> Connection {
-        self.0
+        self.conn
             .into_inner()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub fn is_poisoned(&self) -> bool {
-        self.0.is_poisoned()
+        self.conn.is_poisoned()
     }
 
     /// Take the lock, recovering from poisoning rather than propagating it.
@@ -61,14 +79,15 @@ impl Db {
     pub fn lock(&self) -> MutexGuard<'_, Connection> {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(cut_in) = cut_in::due() {
-            cut_in(&mut self.0.lock().expect("unpoisoned in tests"));
+            cut_in(&mut self.conn.lock().expect("unpoisoned in tests"));
         }
-        self.0.lock().unwrap_or_else(|poisoned| {
+        let _turn = self.next.lock().unwrap_or_else(PoisonError::into_inner);
+        self.conn.lock().unwrap_or_else(|poisoned| {
             log::warn!(
                 "[db] connection mutex was poisoned by an earlier panic; \
                  recovering (open transactions rolled back on unwind)"
             );
-            self.0.clear_poison();
+            self.conn.clear_poison();
             poisoned.into_inner()
         })
     }
@@ -79,12 +98,27 @@ impl Db {
 #[cfg(any(test, feature = "test-support"))]
 pub mod cut_in {
     use super::Connection;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     type CutIn = Box<dyn FnOnce(&mut Connection)>;
 
     thread_local! {
         static NEXT: RefCell<Option<(usize, CutIn)>> = RefCell::new(None);
+        static WAITS: Cell<Option<usize>> = const { Cell::new(None) };
+    }
+
+    /// Have the call of [`super::Db::wanted`] on this thread after the next
+    /// `pass` find a caller waiting.
+    pub fn wait_after(pass: usize) {
+        WAITS.with(|waits| waits.set(Some(pass)));
+    }
+
+    pub(super) fn waits() -> bool {
+        WAITS.with(|waits| {
+            let left = waits.take();
+            waits.set(left.and_then(|left| left.checked_sub(1)));
+            left == Some(0)
+        })
     }
 
     /// Run `write` just before the lock this thread takes after the next `pass`.
@@ -179,6 +213,17 @@ mod tests {
 
         // Poison was cleared, so this isn't merely papering over each call.
         assert!(!db.is_poisoned());
+    }
+
+    #[test]
+    fn a_caller_in_line_for_the_connection_is_seen() {
+        let db = open_memory_for_tests();
+        let holds = db.lock();
+        assert!(!db.wanted(), "whoever has it is out of the line");
+        let waits = db.next.lock().unwrap();
+        assert!(db.wanted());
+        drop((waits, holds));
+        assert!(!db.wanted());
     }
 
     #[test]

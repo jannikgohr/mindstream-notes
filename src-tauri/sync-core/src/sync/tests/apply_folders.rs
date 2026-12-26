@@ -598,15 +598,11 @@ fn a_shared_top_folder_is_marked_as_it_lands() {
         .unwrap()
     };
     for owned in [false, true] {
-        claim_folder_in(
-            &db,
-            remote_folder("top", Some("mine"), "Top"),
-            "u-top",
-            "e",
-            Some("scope"),
-            Some(ShareTop { id: "top", owned }),
-            true,
-        )
+        db.with_conn(|c| {
+            let top = remote_folder("top", Some("mine"), "Top");
+            let root = Some(ShareTop { id: "top", owned });
+            claim_folder_in(c, top, "u-top", "e", Some("scope"), root, true)
+        })
         .unwrap();
         db.with_conn_mut(follow_parent_space).unwrap();
         let parent = owned.then(|| "mine".to_string());
