@@ -868,6 +868,65 @@ const MIGRATIONS: &[Migration] = &[
         );
     "#,
     },
+    Migration {
+        to: 12,
+        sql: r#"
+        -- Indexing a long note takes much longer than saving it, so a change
+        -- only marks the note here, by its rowid. The next search indexes it
+        -- (`search::settle`), or the next note marked: no more than one is
+        -- ever left for a search, whoever writes.
+        CREATE TABLE note_search_stale (note INTEGER PRIMARY KEY) STRICT;
+        CREATE VIEW note_search_text(note, title, body, tags) AS
+        SELECT rowid, nfc(title),
+               nfc(CASE WHEN note_kind IN ('pdf', 'ink') THEN COALESCE(pdf_text, '') ELSE body END),
+               nfc(COALESCE((SELECT group_concat(tag, ' ') FROM note_tags WHERE note_id = notes.id), ''))
+          FROM notes;
+        -- No REPLACE: in a trigger, SQLite puts the conflict rule of the
+        -- statement that fired it in place of the trigger's own.
+        CREATE TRIGGER note_search_settle AFTER INSERT ON note_search_stale BEGIN
+            DELETE FROM note_search
+             WHERE rowid IN (SELECT note FROM note_search_stale WHERE note <> new.note);
+            INSERT INTO note_search(rowid, title, body, tags)
+            SELECT t.note, t.title, t.body, t.tags
+              FROM note_search_stale s CROSS JOIN note_search_text t ON t.note = s.note
+             WHERE s.note <> new.note;
+            DELETE FROM note_search_stale WHERE note <> new.note;
+        END;
+
+        DROP TRIGGER note_search_insert;
+        DROP TRIGGER note_search_update;
+        DROP TRIGGER note_search_delete;
+        DROP TRIGGER note_search_tag_insert;
+        DROP TRIGGER note_search_tag_delete;
+        DROP TRIGGER note_search_tag_update;
+        CREATE TRIGGER note_search_insert AFTER INSERT ON notes BEGIN
+            INSERT INTO note_search_stale SELECT new.rowid
+             WHERE NOT EXISTS (SELECT 1 FROM note_search_stale WHERE note = new.rowid);
+        END;
+        CREATE TRIGGER note_search_update AFTER UPDATE OF title, body, pdf_text, note_kind ON notes
+        WHEN new.title IS NOT old.title OR new.body IS NOT old.body
+          OR new.pdf_text IS NOT old.pdf_text OR new.note_kind IS NOT old.note_kind BEGIN
+            INSERT INTO note_search_stale SELECT new.rowid
+             WHERE NOT EXISTS (SELECT 1 FROM note_search_stale WHERE note = new.rowid);
+        END;
+        CREATE TRIGGER note_search_delete AFTER DELETE ON notes BEGIN
+            DELETE FROM note_search WHERE rowid = old.rowid;
+            DELETE FROM note_search_stale WHERE note = old.rowid;
+        END;
+        CREATE TRIGGER note_search_tag_insert AFTER INSERT ON note_tags BEGIN
+            INSERT INTO note_search_stale SELECT rowid FROM notes WHERE id = new.note_id
+               AND NOT EXISTS (SELECT 1 FROM note_search_stale WHERE note = notes.rowid);
+        END;
+        CREATE TRIGGER note_search_tag_delete AFTER DELETE ON note_tags BEGIN
+            INSERT INTO note_search_stale SELECT rowid FROM notes WHERE id = old.note_id
+               AND NOT EXISTS (SELECT 1 FROM note_search_stale WHERE note = notes.rowid);
+        END;
+        CREATE TRIGGER note_search_tag_update AFTER UPDATE ON note_tags BEGIN
+            INSERT INTO note_search_stale SELECT rowid FROM notes WHERE id IN (old.note_id, new.note_id)
+               AND NOT EXISTS (SELECT 1 FROM note_search_stale WHERE note = notes.rowid);
+        END;
+    "#,
+    },
 ];
 
 /// What a database file is to this app.

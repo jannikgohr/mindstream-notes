@@ -106,9 +106,6 @@ fn import_connection(path: &std::path::Path) -> AppResult<rusqlite::Connection> 
     conn.pragma_update(None, "foreign_keys", "ON")?;
     mindstream_storage_core::note_schema::install(&conn)?;
     mindstream_storage_core::search::install(&conn)?;
-    // A save on the app's connection may hold the write lock for a moment
-    // when the import starts.
-    conn.busy_timeout(std::time::Duration::from_secs(10))?;
     Ok(conn)
 }
 
@@ -131,13 +128,18 @@ pub fn run_import(
     let detected = detect::detect(&root)?;
     let kind = options.kind.unwrap_or(detected.kind);
     let mut source = open_source(kind, root)?;
-    let path = db.with_conn(|conn| {
-        Ok(conn
-            .path()
-            .filter(|path| !path.is_empty())
-            .map(PathBuf::from))
+    let own = db.with_conn(|conn| {
+        let Some(path) = conn.path().filter(|path| !path.is_empty()) else {
+            return Ok(None);
+        };
+        let own = import_connection(path.as_ref())?;
+        // A search cannot index a changed note while the import has the write
+        // lock, so none may change between these two.
+        mindstream_storage_core::search::settle(conn)?;
+        own.execute_batch("BEGIN IMMEDIATE")?;
+        Ok(Some(own))
     })?;
-    let Some(path) = path else {
+    let Some(mut conn) = own else {
         // An in-memory database, as in tests, has no file for a second
         // connection to open.
         return db.with_conn_mut(|conn| {
@@ -150,7 +152,6 @@ pub fn run_import(
             )?)
         });
     };
-    let mut conn = import_connection(&path)?;
     Ok(run_import_in_one_transaction(
         &mut conn,
         source.as_mut(),

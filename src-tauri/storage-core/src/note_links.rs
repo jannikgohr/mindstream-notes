@@ -118,8 +118,12 @@ pub fn around(
         ""
     } else {
         args.push(&mentions);
+        // The sidebar asks after each autosave, so a note still to be indexed
+        // is read here instead of being indexed first.
         " UNION SELECT notes.id FROM notes JOIN note_search
-                ON notes.rowid = note_search.rowid WHERE note_search MATCH ?2"
+                ON notes.rowid = note_search.rowid WHERE note_search MATCH ?2
+          UNION SELECT notes.id FROM note_search_stale s CROSS JOIN notes
+                ON notes.rowid = s.note"
     };
     // CROSS JOIN keeps SQLite from scanning the view first.
     let sql = if indexed {
@@ -207,6 +211,16 @@ mod tests {
             .is_empty());
         let found = around(&conn, &[], &["note_in".into()]).unwrap();
         assert_eq!(found[0].targets, ["note_in"]);
+
+        // A link saved a moment ago, which the search index lacks.
+        for (body, linking) in [(link("note_out"), vec!["note_far"]), (link("a"), vec![])] {
+            conn.execute("UPDATE notes SET body = ?1 WHERE id = 'note_far'", [body])
+                .unwrap();
+            assert_eq!(
+                ids(around(&conn, &[], &["note_out".into()]).unwrap()),
+                [linking, vec!["note_focus"]].concat()
+            );
+        }
     }
 
     #[test]

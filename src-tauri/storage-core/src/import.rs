@@ -301,9 +301,10 @@ pub fn run_import(
 /// [`run_import`] as one transaction: the whole import lands, or none of it.
 ///
 /// It takes the connection itself, which nothing else may use until it
-/// returns. The browser's storage worker answers one request at a time, so it
-/// passes its own. The app opens a second connection for the import, so its
-/// main one keeps reading while the import holds the write lock.
+/// returns. A transaction the caller has begun on it becomes the import's.
+/// The browser's storage worker answers one request at a time, so it passes
+/// its own. The app opens a second connection for the import, so its main one
+/// keeps reading while the import holds the write lock.
 /// Batches still flush as [`run_import`] flushes them, so memory stays at one
 /// batch. What they write before the commit is the transaction's, and SQLite
 /// spills it to the database file under the rollback journal once its page
@@ -335,7 +336,9 @@ pub fn run_import_in_one_transaction_with(
     mut on_progress: impl FnMut(ImportProgress),
     before_commit: impl FnOnce(&Connection, &ImportReport) -> AppResult<()>,
 ) -> AppResult<ImportReport> {
-    conn.execute_batch("BEGIN IMMEDIATE")?;
+    if conn.is_autocommit() {
+        conn.execute_batch("BEGIN IMMEDIATE")?;
+    }
     let result = {
         let store = OneConnection(std::cell::RefCell::new(&mut *conn));
         run_import(&store, source, options, cancelled, |progress| {

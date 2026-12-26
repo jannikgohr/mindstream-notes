@@ -168,6 +168,7 @@ mod tests {
             conn.execute("INSERT INTO note_tags VALUES (?1, 'tag')", [&id])
                 .unwrap();
         }
+        crate::search::settle(&conn).unwrap();
         let ran = statements_of(&mut conn, |conn| empty(conn).unwrap());
         let left: i64 = conn
             .query_row(

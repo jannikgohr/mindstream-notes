@@ -288,6 +288,7 @@ fn ink_search_rejects_stale_extraction_and_updates_fts_without_dirtying() {
         )?;
         assert!(text.is_none());
         pdf_text::store_ink_text(c, &ink, "searchable mango", &signature)?;
+        mindstream_storage_core::search::settle(c)?;
         let count: i64 = c.query_row(
             "SELECT COUNT(*) FROM note_search WHERE note_search MATCH 'mango'",
             [],
@@ -308,6 +309,7 @@ fn ink_search_rejects_stale_extraction_and_updates_fts_without_dirtying() {
     db.with_conn_mut(|c| notes::save_yrs_state(c, &ink, &changed))
         .unwrap();
     db.with_conn(|c| {
+        mindstream_storage_core::search::settle(c)?;
         let count: i64 = c.query_row(
             "SELECT COUNT(*) FROM note_search WHERE note_search MATCH 'mango'",
             [],

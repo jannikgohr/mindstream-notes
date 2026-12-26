@@ -14,16 +14,16 @@ await scenario(
   { devices: { a1: 'owner', a2: 'owner' } },
   async ({ d: { a1, a2 }, problems }) => {
     const row = (d: Device) =>
-      d.query<{ body: string; rowid: number; unsent: number }>(
-        'SELECT body, rowid, rev > pushed_rev AS unsent FROM notes WHERE id = ?',
+      d.query<{ body: string; unsent: number }>(
+        'SELECT body, rev > pushed_rev AS unsent FROM notes WHERE id = ?',
         id
       )[0];
-    const found = (d: Device, word: string) =>
-      d
-        .query<{
-          rowid: number;
-        }>('SELECT rowid FROM note_search WHERE note_search MATCH ?', word)
-        .some((hit) => hit.rowid === row(d).rowid);
+    // The command answers with how many hits it sent to the channel.
+    const found = async (d: Device, word: string) =>
+      (await d.invoke<number>('search_notes', {
+        query: word,
+        onHits: '__CHANNEL__:0'
+      })) === 1;
     const saved = (d: Device, word: string) =>
       d.client.waitUntil(async () => row(d).body.includes(word), {
         timeout: 20_000,
@@ -53,7 +53,8 @@ await scenario(
       for (const word of WORDS) {
         if (!body.includes(word))
           problems.push(`${d.name}: body lacks ${word}`);
-        if (!found(d, word)) problems.push(`${d.name}: search misses ${word}`);
+        if (!(await found(d, word)))
+          problems.push(`${d.name}: search misses ${word}`);
       }
     }
     if (bodies[0] !== bodies[1])

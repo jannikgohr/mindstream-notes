@@ -40,6 +40,7 @@ pub fn verify(conn: &mut Connection) -> AppResult<ProofReport> {
     // A savepoint restores the pre-check data even when an assertion fails.
     let tx = conn.savepoint()?;
     tx.execute("INSERT INTO notes(id, title, body, created, modified) VALUES ('sqlite_proof_transaction', 'Proof', 'trigram persistence', 1, 1)", [])?;
+    crate::search::settle(&tx)?;
     let hits: i64 = tx.query_row(
         "SELECT COUNT(*) FROM note_search WHERE note_search MATCH 'igram'",
         [],
@@ -60,8 +61,9 @@ pub fn verify(conn: &mut Connection) -> AppResult<ProofReport> {
         "UPDATE notes SET body = 'updated transaction' WHERE id = 'sqlite_proof_transaction'",
         [],
     )?;
+    crate::search::settle(&tx)?;
     let updated: i64 = tx.query_row("SELECT COUNT(*) FROM note_search WHERE note_search MATCH 'updated' AND rowid = (SELECT rowid FROM notes WHERE id = 'sqlite_proof_transaction')", [], |r| r.get(0))?;
-    require(updated == 1, "FTS5 update trigger failed")?;
+    require(updated == 1, "FTS5 update failed")?;
     // Dropping an uncommitted savepoint rolls it back.
     drop(tx);
     let surviving: i64 = conn.query_row(

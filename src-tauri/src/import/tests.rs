@@ -12,6 +12,7 @@ use super::{
 };
 use crate::db::{open_memory_for_tests, Db};
 use crate::error::AppError;
+use mindstream_storage_core::search;
 
 /// A throwaway directory that cleans itself up, so a failing assertion doesn't
 /// leave litter in the temp dir.
@@ -706,6 +707,13 @@ fn an_import_on_disk_leaves_the_app_connection_free_while_it_runs() {
     }
     let dir = TempVault::new();
     let db = file_db(&dir);
+    db.with_conn(|c| {
+        Ok(c.execute(
+            "INSERT INTO notes (id, title, created, modified) VALUES ('mine', 'Quokka', 1, 1)",
+            [],
+        )?)
+    })
+    .unwrap();
     let before = note_count(&db);
     let mut checked = false;
 
@@ -717,6 +725,10 @@ fn an_import_on_disk_leaves_the_app_connection_free_while_it_runs() {
         // 500 notes are written, but not committed: the app's connection
         // reads the vault as it was, and a write fails at once.
         assert_eq!(note_count(&db), before);
+        let found = db
+            .with_conn(|c| Ok(search::search(c, "quokka", &Default::default())?))
+            .unwrap();
+        assert_eq!(found.len(), 1);
         let write = db
             .with_conn(|c| Ok(c.execute("UPDATE notes SET title = title WHERE id = 'none'", [])?));
         assert!(write.unwrap_err().to_string().contains("locked"));
