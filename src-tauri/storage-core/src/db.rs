@@ -151,7 +151,7 @@ pub fn open_memory_for_tests() -> Db {
 
 /// The SQL of every statement `run` ran, SQLite's own on its shadow tables
 /// included, for a test to count.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn statements_of<T>(
     conn: &mut Connection,
     run: impl FnOnce(&mut Connection) -> T,

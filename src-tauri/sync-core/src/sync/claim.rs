@@ -32,6 +32,7 @@
 //! row. See [`resolve_pending`].
 
 use super::*;
+use mindstream_storage_core::assets::Mentions;
 use mindstream_storage_core::deleted_notes;
 use mindstream_storage_core::moves::{read_key, MoveKey, KEY_COLUMNS};
 use mindstream_storage_core::restored;
@@ -484,7 +485,7 @@ pub(super) fn apply_remote_delete(
     fate: &Fate,
 ) -> AppResult<()> {
     if table == "assets" {
-        return delete_asset(conn, etebase_uid, scope);
+        return delete_asset(conn, etebase_uid, scope, &mut AssetDeletes::default());
     }
     in_transaction(conn, |tx| {
         if !deleted_item(tx, table, etebase_uid, scope, fate)? {
@@ -925,7 +926,41 @@ fn follow_seen(conn: &Connection, space: &str, uid: &str) -> AppResult<()> {
     Ok(())
 }
 
-fn delete_asset(conn: &Connection, etebase_uid: &str, scope: Option<&str>) -> AppResult<()> {
+/// The items of attachments one commit of a pull deletes. The notes are read
+/// once for all of them. Good for that commit only, in which no note changes.
+#[derive(Default)]
+pub(super) struct AssetDeletes {
+    pub(super) uids: Vec<String>,
+    mentions: Option<Mentions>,
+}
+
+impl AssetDeletes {
+    /// A note at home in the space `space` that shows the attachment `id`.
+    fn shown_by(&mut self, conn: &Connection, space: &str, id: &str) -> AppResult<Option<String>> {
+        let mentions = match self.mentions.take().filter(|m| m.covers(id)) {
+            Some(mentions) => mentions,
+            None => {
+                let mut ids = HashSet::from([id.to_string()]);
+                for uid in &self.uids {
+                    ids.extend(sync_items::row_of(conn, "asset", space, uid)?);
+                }
+                Mentions::read(conn, space, ids, true)?
+            }
+        };
+        self.mentions
+            .insert(mentions)
+            .first_showing(conn, id, |_| false)
+    }
+}
+
+/// Apply the delete of an attachment's item, one of `deletes` when the pull
+/// brought more.
+pub(super) fn delete_asset(
+    conn: &Connection,
+    etebase_uid: &str,
+    scope: Option<&str>,
+    deletes: &mut AssetDeletes,
+) -> AppResult<()> {
     let space = spaces::id(scope);
     let Some(id) = sync_items::row_of(conn, "asset", space, etebase_uid)? else {
         return Ok(());
@@ -935,7 +970,7 @@ fn delete_asset(conn: &Connection, etebase_uid: &str, scope: Option<&str>) -> Ap
         params![space, id],
         |r| r.get(0),
     )?;
-    let drawn_by = crate::assets::live_note_referencing_asset(conn, &id, scope)?;
+    let drawn_by = deletes.shown_by(conn, space, &id)?;
     if let Some(note_id) = &drawn_by {
         // An asset that is uploaded again goes up under a note that still
         // shows it. The note that created it may be the one just deleted,

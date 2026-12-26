@@ -1042,12 +1042,18 @@ impl<'a> Applier<'a> {
         };
         let (db, space, links) = (self.db, self.space, &mut self.links);
         let note_waits = self.refused.iter().any(|(of, _)| *of == ItemKind::Note);
+        let mut deletes = AssetDeletes::default();
+        for ready in items.iter().filter(|ready| ready.kind == ItemKind::Asset) {
+            if let Ok((_, Body::Deleted)) = ready.read {
+                deletes.uids.push(ready.item.uid().to_string());
+            }
+        }
         let done = db.with_conn(|c| {
             if items.len() == 1 {
                 #[cfg(test)]
                 tests::wrote(1);
                 return match items.pop_front() {
-                    Some(item) => write(c, space, item, note_waits, links, &mut out),
+                    Some(item) => write(c, space, item, note_waits, links, &mut deletes, &mut out),
                     None => Ok(()),
                 };
             }
@@ -1055,7 +1061,7 @@ impl<'a> Applier<'a> {
             #[cfg(test)]
             let all = items.len();
             while let Some(item) = items.pop_front() {
-                write(&tx, space, item, note_waits, links, &mut out)?;
+                write(&tx, space, item, note_waits, links, &mut deletes, &mut out)?;
                 // A full disk can end the whole transaction under a write
                 // whose failure was passed over. The next would stand alone.
                 if tx.is_autocommit() {
@@ -1096,6 +1102,7 @@ fn write(
     ready: Ready<'_>,
     note_waits: bool,
     links: &mut AssetLinks,
+    deletes: &mut AssetDeletes,
     out: &mut Outcome,
 ) -> AppResult<()> {
     let Ready {
@@ -1131,7 +1138,7 @@ fn write(
             match kind {
                 ItemKind::Folder => apply_remote_delete(c, "collections", uid, scope, &fate)?,
                 ItemKind::Note => apply_remote_delete(c, "notes", uid, scope, &fate)?,
-                ItemKind::Asset => apply_remote_delete(c, "assets", uid, scope, &fate)?,
+                ItemKind::Asset => delete_asset(c, uid, scope, deletes)?,
                 ItemKind::Signature => delete_signature(c, uid)?,
                 ItemKind::Favourite => delete_favourite(c, uid)?,
             }
