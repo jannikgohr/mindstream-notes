@@ -157,10 +157,16 @@ before the baseline. Nothing reads the old file: 0.5.0 and 0.5.1 imported a
 `user_version` than the app knows
 is refused with a message to update the app, and stays where it is.
 
-The search index's triggers call an SQL function, `nfc`, which
-`migrations::run` registers on the connection. A connection that writes a
-note's title, text or tags without it, such as a script that opens the file
-directly, must register `nfc` first or the write fails.
+The search index (`note_search`) can be one note behind. Indexing a 200 KB
+note takes about ten times as long as saving it, so the triggers only mark a
+changed note in `note_search_stale`. The next search indexes it
+(`search::settle`), or the triggers do when another note changes. Code that
+reads `note_search` itself has to settle first.
+
+The triggers call an SQL function, `nfc`, which `migrations::run` registers on
+the connection. A connection that writes a note's title, text or tags, or
+searches, such as a script that opens the file directly, must register `nfc`
+first or it fails.
 
 A migration that touches every note can take a while: number 7 rewrites index
 entries at about 2 ms each, 45 s for 20,000 notes. The browser stops its worker

@@ -39,11 +39,12 @@ part.
 ## Search indexing
 
 The search index (`note_search`, FTS5 with the trigram tokenizer) is most of
-an import's work. Each batch drops the `note_search_insert` trigger, writes
-its notes, indexes them with their tags in one `INSERT … SELECT`, and
-recreates the trigger from its own SQL in `sqlite_schema`. All of that is
-inside the batch's transaction, so a rollback or a crash puts the trigger
-back too. `index_search_after` in `writer.rs` does it.
+an import's work. Each batch drops the `note_search_settle` trigger, which
+indexes a note when the next one is marked, writes its notes, indexes them with
+their tags in one `INSERT … SELECT`, and recreates the trigger from its own SQL
+in `sqlite_schema`. All of that is inside the batch's transaction, so a
+rollback or a crash puts the trigger back too. `index_search_after` in
+`writer.rs` does it.
 
 Through the triggers the same import took almost four times as long:
 
@@ -51,9 +52,8 @@ Through the triggers the same import took almost four times as long:
   savepoint. Inside a transaction every statement that fires a trigger
   opens one, so each note and each tag flushed a tiny segment. Flushing and
   merging those segments took over half the run.
-- A tag added after its note makes the tag trigger update the FTS row, and
-  FTS5 updates a row by deleting and re-adding all of its tokens, body
-  included.
+- Until migration 12, a tag added after its note updated the FTS row, and FTS5
+  updates a row by deleting and re-adding all of its tokens, body included.
 
 A larger FTS5 `hashsize` made the bulk insert slower (21 s at the default
 1 MiB, 30 s at 16 MiB, 57 s at 64 MiB), and it would persist in the table's

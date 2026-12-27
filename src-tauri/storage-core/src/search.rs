@@ -7,7 +7,11 @@
 //! The same accented letter can be one character or a letter and a combining
 //! mark: macOS file names use the second form, most keyboards the first. The
 //! index holds its text in the first form (NFC), put there by [`install`]'s
-//! SQL function in the `note_search` triggers, and terms are brought to it.
+//! SQL function in the view it is filled from, and terms are brought to it.
+//!
+//! The last note changed waits in `note_search_stale` until [`settle`] or a
+//! change to another note indexes it. Whatever reads `note_search` settles
+//! first, or adds the notes marked there to what it finds.
 //!
 //! FTS5 ranks the hits from its trigram index with bm25, title weighted ten
 //! times the body, so no note body is read to rank them. Bodies are read one
@@ -31,7 +35,7 @@ use std::sync::OnceLock;
 use regex::{Captures, Regex};
 use rusqlite::functions::FunctionFlags;
 use rusqlite::types::ToSqlOutput;
-use rusqlite::{named_params, Connection, OptionalExtension};
+use rusqlite::{named_params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use unicode_normalization::char::canonical_combining_class;
 use unicode_normalization::{is_nfc, is_nfc_quick, IsNormalized, UnicodeNormalization};
@@ -79,8 +83,8 @@ pub const MAX_HITS: usize = 200;
 const FIRST_BATCH: usize = 20;
 const BATCH: usize = 60;
 
-/// Give `conn` the function `nfc`, which the `note_search` triggers call: a
-/// connection without it can't write a note's text or tags.
+/// Give `conn` the function `nfc`, which `note_search_text` calls: a
+/// connection without it can't write a note's text or tags, or search them.
 /// `migrations::run` installs it.
 pub fn install(conn: &Connection) -> AppResult<()> {
     conn.create_scalar_function(
@@ -96,6 +100,32 @@ pub fn install(conn: &Connection) -> AppResult<()> {
             })
         },
     )?;
+    Ok(())
+}
+
+/// Index the notes marked stale. Cheap when none is.
+pub fn settle(conn: &Connection) -> AppResult<()> {
+    let settled = !conn
+        .prepare_cached("SELECT 1 FROM note_search_stale")?
+        .exists([])?;
+    if settled {
+        return Ok(());
+    }
+    let tx = conn
+        .is_autocommit()
+        .then(|| Transaction::new_unchecked(conn, TransactionBehavior::Immediate))
+        .transpose()?;
+    // One statement for all of them: FTS5 writes a segment for each.
+    conn.execute_batch(
+        "DELETE FROM note_search WHERE rowid IN (SELECT note FROM note_search_stale);
+         INSERT INTO note_search(rowid, title, body, tags)
+         SELECT t.note, t.title, t.body, t.tags
+           FROM note_search_stale s CROSS JOIN note_search_text t ON t.note = s.note;
+         DELETE FROM note_search_stale;",
+    )?;
+    if let Some(tx) = tx {
+        tx.commit()?;
+    }
     Ok(())
 }
 
@@ -154,6 +184,7 @@ pub struct RunningSearch {
 
 impl RunningSearch {
     pub fn start(conn: &Connection, query: &str, filters: &SearchFilters) -> AppResult<Self> {
+        settle(conn)?;
         let query = nfc(query);
         let terms: Vec<String> = query.split_whitespace().map(fold_case).collect();
         let rowids = if terms.is_empty() {
@@ -178,6 +209,8 @@ impl RunningSearch {
         pause: &dyn Fn() -> bool,
         on_batch: &mut dyn FnMut(Vec<SearchHit>),
     ) -> AppResult<bool> {
+        // In the browser, a sync writes notes between two runs.
+        settle(conn)?;
         let mut text = conn.prepare_cached(NOTE_TEXT)?;
         let mut load = conn.prepare_cached(LOAD_NOTE)?;
         let mut load_tags =
@@ -793,6 +826,38 @@ mod tests {
     }
 
     #[test]
+    fn a_note_changed_between_two_runs_of_a_search_is_read_as_it_is() {
+        let conn = vault();
+        let at = "2026-01-01T00:00:00Z";
+        for id in ["gains", "loses"] {
+            note(&conn, id, id, "", at);
+            let body = if id == "loses" { "xy" } else { "" };
+            conn.execute("UPDATE notes SET body = ?1 WHERE id = ?2", [body, id])
+                .unwrap();
+        }
+        for (change, left) in [
+            (
+                "UPDATE notes SET body = 'xy' WHERE id = 'gains'",
+                vec!["gains", "loses"],
+            ),
+            (
+                "UPDATE notes SET body = '' WHERE id = 'loses'",
+                vec!["gains"],
+            ),
+        ] {
+            let mut running = RunningSearch::start(&conn, "xy", &SearchFilters::default()).unwrap();
+            conn.execute(change, []).unwrap();
+            let mut hits = Vec::new();
+            running
+                .run(&conn, &|| false, &mut |batch| hits.extend(batch))
+                .unwrap();
+            let mut found = ids(hits);
+            found.sort();
+            assert_eq!(found, left, "{change}");
+        }
+    }
+
+    #[test]
     fn a_query_too_short_for_the_index_puts_title_hits_first() {
         let conn = vault();
         note(&conn, "title", "Go", "a board game", "2026-01-01T00:00:00Z");
@@ -894,14 +959,131 @@ mod tests {
         }
         conn.execute("DELETE FROM notes WHERE id = 'first'", [])
             .unwrap();
+        assert_eq!(stale(&conn), ["third"]);
         let path = std::env::temp_dir().join(format!("{}.db", uuid::Uuid::new_v4()));
         conn.execute("VACUUM INTO ?1", [path.to_str().unwrap()])
             .unwrap();
         let copy = Connection::open(&path).unwrap();
+        install(&copy).unwrap();
         let found = search(&copy, "third", &SearchFilters::default());
         copy.close().unwrap();
         std::fs::remove_file(&path).unwrap();
         assert_eq!(ids(found.unwrap()), ["third"]);
+    }
+
+    fn stale(conn: &Connection) -> Vec<String> {
+        conn.prepare("SELECT id FROM notes JOIN note_search_stale ON note = notes.rowid")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    fn index_writes(ran: &[String]) -> usize {
+        ran.iter()
+            .filter(|sql| sql.starts_with("REPLACE INTO 'main'.'note_search_data'"))
+            .count()
+    }
+
+    #[test]
+    fn saves_of_one_note_are_indexed_once_by_the_next_search() {
+        let mut conn = vault();
+        let at = "2026-01-01T00:00:00Z";
+        note(&conn, "open", "Open", "first words", at);
+        settle(&conn).unwrap();
+        let saves = crate::db::statements_of(&mut conn, |conn| {
+            for sql in [
+                "UPDATE notes SET body = 'second words' WHERE id = 'open'",
+                "UPDATE notes SET body = 'third words' WHERE id = 'open'",
+                "UPDATE notes SET title = 'Renamed' WHERE id = 'open'",
+                "INSERT INTO note_tags VALUES ('open', 'draft')",
+            ] {
+                conn.execute(sql, []).unwrap();
+            }
+        });
+        assert_eq!(index_writes(&saves), 0);
+
+        let found = |query| ids(search(&conn, query, &SearchFilters::default()).unwrap());
+        for query in ["third", "renamed", "draft"] {
+            assert_eq!(found(query), ["open"], "{query}");
+        }
+        for query in ["first", "second", "open"] {
+            assert!(found(query).is_empty(), "{query}");
+        }
+        assert!(stale(&conn).is_empty());
+        let again = crate::db::statements_of(&mut conn, |conn| {
+            search(conn, "third", &SearchFilters::default()).unwrap()
+        });
+        assert_eq!(index_writes(&again), 0);
+    }
+
+    /// Whatever writes the notes, a search has one of them to index at most,
+    /// and then holds what they say.
+    #[test]
+    fn the_index_is_never_more_than_one_note_behind() {
+        let conn = vault();
+        let at = "2026-01-01T00:00:00Z";
+        for id in ["a", "b", "c", "d"] {
+            note(&conn, id, id, &format!("body of {id}"), at);
+            assert_eq!(stale(&conn), [id]);
+        }
+        for (sql, left) in [
+            (
+                "UPDATE notes SET body = 'new text' WHERE id = 'a'",
+                vec!["a"],
+            ),
+            // Nothing the index holds.
+            (
+                "UPDATE notes SET modified = 5, body = body WHERE id = 'b'",
+                vec!["a"],
+            ),
+            // The statement's conflict rule is the triggers' too.
+            (
+                "INSERT OR IGNORE INTO note_tags VALUES ('b', 'one'), ('a', 'one')",
+                vec!["a"],
+            ),
+            (
+                "INSERT OR IGNORE INTO note_tags VALUES ('b', 'two')",
+                vec!["b"],
+            ),
+            (
+                "UPDATE note_tags SET note_id = 'c' WHERE tag = 'two'",
+                vec!["c"],
+            ),
+            ("DELETE FROM note_tags WHERE note_id = 'b'", vec!["b"]),
+            ("UPDATE notes SET title = title || '!'", vec!["d"]),
+            ("DELETE FROM notes WHERE id = 'd'", vec![]),
+            // The rowid of the deleted note.
+            (
+                "INSERT INTO notes(id, title, created, modified) VALUES ('e', 'E', 1, 1)",
+                vec!["e"],
+            ),
+            (
+                "UPDATE notes SET note_kind = 'pdf', pdf_text = 'page' WHERE id = 'a'",
+                vec!["a"],
+            ),
+            ("DELETE FROM notes WHERE id IN ('a', 'b')", vec![]),
+        ] {
+            conn.execute(sql, []).unwrap();
+            assert_eq!(stale(&conn), left, "{sql}");
+            let tx = conn.unchecked_transaction().unwrap();
+            settle(&tx).unwrap();
+            let differ: i64 = tx
+                .query_row(
+                    "SELECT (SELECT COUNT(*) FROM
+                               (SELECT * FROM note_search_text
+                                EXCEPT SELECT rowid, title, body, tags FROM note_search))
+                          + abs((SELECT COUNT(*) FROM notes) - (SELECT COUNT(*) FROM note_search))",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(differ, 0, "{sql}");
+            tx.execute_batch("INSERT INTO note_search(note_search) VALUES ('integrity-check')")
+                .unwrap();
+            // Rolled back, so that the next statement finds the mark.
+        }
     }
 
     fn ids(hits: Vec<SearchHit>) -> Vec<String> {

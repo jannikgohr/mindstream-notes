@@ -252,6 +252,7 @@ fn search_indexes_each_note_as_it_was_written() {
         [],
     )
     .unwrap();
+    crate::search::settle(&conn).unwrap();
     let later: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM note_search WHERE note_search MATCH 'after the import'",
@@ -922,7 +923,7 @@ fn a_failed_write_rolls_back_the_whole_import() {
     assert_eq!(counts(&conn), before);
     let trigger: i64 = conn
         .query_row(
-            "SELECT COUNT(*) FROM sqlite_schema WHERE name = 'note_search_insert'",
+            "SELECT COUNT(*) FROM sqlite_schema WHERE name = 'note_search_settle'",
             [],
             |row| row.get(0),
         )

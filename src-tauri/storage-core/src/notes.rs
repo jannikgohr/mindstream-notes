@@ -1098,15 +1098,16 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
             )?
             .unwrap_or_default();
         let tags_state = tags_crdt::apply_full_list(&old_tags_state, &old_tags, tags);
-        tx.execute(
-            "DELETE FROM note_tags WHERE note_id = ?1",
-            params![input.id],
-        )?;
-        let mut stmt = tx.prepare("INSERT INTO note_tags(note_id, tag) VALUES (?1, ?2)")?;
-        for tag in tags {
-            stmt.execute(params![input.id, tag])?;
+        let mut remove = tx.prepare("DELETE FROM note_tags WHERE note_id = ?1 AND tag = ?2")?;
+        for tag in old_tags.iter().filter(|tag| !tags.contains(tag)) {
+            remove.execute(params![input.id, tag])?;
         }
-        drop(stmt);
+        drop(remove);
+        let mut add = tx.prepare("INSERT INTO note_tags(note_id, tag) VALUES (?1, ?2)")?;
+        for tag in tags.iter().filter(|tag| !old_tags.contains(tag)) {
+            add.execute(params![input.id, tag])?;
+        }
+        drop(add);
         tx.execute(
             "UPDATE notes SET tags_state = ?1, modified = ?2 WHERE id = ?3",
             params![tags_state, now, input.id],
@@ -1558,6 +1559,42 @@ mod update_tests {
         );
 
         assert_eq!(saved.body, "Draft\n\nMy line");
+    }
+
+    /// A tag written again reindexes the note's whole text for nothing.
+    #[test]
+    fn a_tag_change_writes_only_the_tags_that_differ() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&mut conn).unwrap();
+        let id = draft(&mut conn);
+        let mut set = |tags: &[&str]| {
+            let ran = crate::db::statements_of(&mut conn, |conn| {
+                let note = update(
+                    conn,
+                    UpdateNote {
+                        id: id.clone(),
+                        title: None,
+                        body: None,
+                        parent_collection_id: None,
+                        position: None,
+                        tags: Some(tags.iter().map(|tag| tag.to_string()).collect()),
+                        yrs_state: None,
+                        base_revision: None,
+                    },
+                )
+                .unwrap();
+                assert_eq!(note.summary.tags, tags);
+            });
+            let count = |start: &str| ran.iter().filter(|sql| sql.starts_with(start)).count();
+            (
+                count("INSERT INTO note_tags"),
+                count("DELETE FROM note_tags"),
+            )
+        };
+        assert_eq!(set(&["a", "b", "c"]), (3, 0));
+        assert_eq!(set(&["a", "b", "c", "d"]), (1, 0));
+        assert_eq!(set(&["a", "c", "e"]), (1, 2));
+        assert_eq!(set(&["a", "c", "e"]), (0, 0));
     }
 }
 

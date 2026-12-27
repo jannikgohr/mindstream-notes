@@ -151,17 +151,17 @@ pub fn write_folders(
     })
 }
 
-/// Run `insert`, which adds notes and edits only those, with the search
-/// trigger set aside, then index them with their tags in one statement. FTS5
-/// flushes its pending index at every statement savepoint, and a tag added
-/// later reindexes the whole body. The trigger returns in the same transaction.
+/// Run `insert`, which adds or changes many notes, without the trigger that
+/// indexes each when the next is marked, then index them in one statement.
+/// FTS5 flushes its pending index at every statement savepoint. The trigger
+/// returns in the same transaction.
 pub(crate) fn index_search_after<T>(
     conn: &Connection,
     insert: impl FnOnce() -> AppResult<T>,
 ) -> AppResult<T> {
     let trigger: Option<String> = conn
         .query_row(
-            "SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = 'note_search_insert'",
+            "SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = 'note_search_settle'",
             [],
             |row| row.get(0),
         )
@@ -169,21 +169,9 @@ pub(crate) fn index_search_after<T>(
     let Some(trigger) = trigger else {
         return insert();
     };
-    let last_rowid: i64 =
-        conn.query_row("SELECT COALESCE(MAX(rowid), 0) FROM notes", [], |row| {
-            row.get(0)
-        })?;
-    conn.execute_batch("DROP TRIGGER note_search_insert")?;
+    conn.execute_batch("DROP TRIGGER note_search_settle")?;
     let inserted = insert().and_then(|value| {
-        // What the insert trigger and then each tag trigger would leave.
-        conn.execute(
-            "INSERT INTO note_search(rowid, title, body, tags)
-             SELECT rowid, nfc(title),
-                    nfc(CASE WHEN note_kind IN ('pdf', 'ink') THEN COALESCE(pdf_text, '') ELSE body END),
-                    nfc(COALESCE((SELECT group_concat(tag, ' ') FROM note_tags WHERE note_id = notes.id), ''))
-             FROM notes WHERE rowid > ?1 ORDER BY rowid",
-            [last_rowid],
-        )?;
+        crate::search::settle(conn)?;
         Ok(value)
     });
     // A failure such as a full disk can roll the whole transaction back, and

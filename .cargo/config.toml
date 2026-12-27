@@ -1,0 +1,4 @@
+[env]
+# SQLite syncs with `fsync` unless told that `fdatasync` works, as it does on
+# Linux and Android. macOS keeps `fsync`, and Windows has neither.
+LIBSQLITE3_FLAGS = "-DHAVE_FDATASYNC=1"
