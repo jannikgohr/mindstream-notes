@@ -26,6 +26,7 @@
   import { isTauri } from '$lib/api';
   import { browserVaultsEnabled } from '$lib/browser/vaults';
   import { restartApp } from '$lib/api/system';
+  import { flushPendingEditorSaves } from '$lib/editor/suspend-flush';
   import {
     createProfile,
     openProfileWindow,
@@ -147,6 +148,8 @@
         await openProfileWindow(profile.id, true);
         return;
       }
+      // The restart ends the process, so nothing can be saved after it.
+      await flushPendingEditorSaves();
       await switchProfile(profile.id);
       await loadProfiles();
       onClose();

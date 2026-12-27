@@ -192,6 +192,8 @@ pub async fn sync_now(app: AppHandle) -> CommandResult<SyncReport> {
     {
         return Err("Notes are being imported. Sync again once the import ends.".into());
     }
+    // What the user changed before asking for it goes along.
+    crate::db::earlier_changes_made().await;
     let scheduler_state = app.state::<scheduler::SyncScheduler>();
     let _guard = scheduler_state.acquire_in_flight().await;
     let job = app.state::<crate::vault_jobs::Jobs>().enter()?;

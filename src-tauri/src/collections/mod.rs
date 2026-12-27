@@ -1,5 +1,5 @@
 //! Tauri adapters for shared folder storage.
-use crate::db::Db;
+use crate::db::{save_in_turn, Db};
 use crate::error::{AppResult, CommandResult};
 pub use mindstream_storage_core::collections::*;
 use rusqlite::Connection;
@@ -29,29 +29,29 @@ pub fn list_collections(db: tauri::State<'_, Db>) -> CommandResult<Vec<Collectio
 }
 
 #[tauri::command]
-pub fn create_collection(
-    db: tauri::State<'_, Db>,
+pub async fn create_collection<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     input: CreateCollection,
 ) -> CommandResult<Collection> {
-    let _turn = crate::db::turn();
-    db.with_conn(|c| create(c, input)).map_err(Into::into)
+    save_in_turn(app, move |db| db.with_conn(|c| create(c, input))).await
 }
 
 #[tauri::command]
-pub fn update_collection(
-    db: tauri::State<'_, Db>,
+pub async fn update_collection<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     input: UpdateCollection,
 ) -> CommandResult<Collection> {
-    let _turn = crate::db::turn();
     // One transaction, so a move the re-home refuses (a demo note heading
     // into a shared folder) leaves the folder where it was.
-    db.with_conn_mut(|c| {
-        let tx = c.transaction()?;
-        let folder = update(&tx, input)?;
-        tx.commit()?;
-        Ok(folder)
+    save_in_turn(app, move |db| {
+        db.with_conn_mut(|c| {
+            let tx = c.transaction()?;
+            let folder = update(&tx, input)?;
+            tx.commit()?;
+            Ok(folder)
+        })
     })
-    .map_err(Into::into)
+    .await
 }
 
 #[tauri::command]

@@ -85,6 +85,11 @@ mod android {
 /// `@tauri-apps/plugin-process` instead and never calls this.
 #[cfg(target_os = "android")]
 #[tauri::command]
-pub fn restart_app() -> crate::error::CommandResult<()> {
-    Ok(android::restart()?)
+pub async fn restart_app(app: tauri::AppHandle) -> crate::error::CommandResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::vault_jobs::finish_saves(&app);
+        Ok(android::restart()?)
+    })
+    .await
+    .map_err(|e| crate::error::CommandError::task(format!("restart: {e}")))?
 }

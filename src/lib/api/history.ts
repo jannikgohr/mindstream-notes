@@ -17,6 +17,7 @@ import {
   optionalString
 } from './core';
 import { mockApi } from './mock-store';
+import { afterSaves } from '$lib/notes/pending-saves';
 import { isSupportedNoteKind, type NoteKind } from './notes';
 
 /** Why a version exists. Room for `imported` | `manual` later. */
@@ -110,12 +111,14 @@ export function captureCurrentNoteVersion(
 ): Promise<VersionSummary | null> {
   assertNonEmptyString(noteId, 'captureCurrentNoteVersion.noteId');
   assertVersionAction(action, 'captureCurrentNoteVersion.action');
-  return invokeOrFallback<VersionSummary | null>(
-    TauriCommandName.CaptureCurrentNoteVersion,
-    { noteId, action, origin, refVersionId },
-    () =>
-      mockApi.captureCurrentNoteVersion(noteId, action, refVersionId, origin),
-    parseOptionalVersionSummary
+  return afterSaves(noteId, () =>
+    invokeOrFallback<VersionSummary | null>(
+      TauriCommandName.CaptureCurrentNoteVersion,
+      { noteId, action, origin, refVersionId },
+      () =>
+        mockApi.captureCurrentNoteVersion(noteId, action, refVersionId, origin),
+      parseOptionalVersionSummary
+    )
   );
 }
 
