@@ -1745,6 +1745,11 @@ impl Item {
         self.item.is_deleted()
     }
 
+    /// About how many bytes the item takes in a request that uploads it.
+    pub fn upload_size(&self) -> usize {
+        self.item.upload_size()
+    }
+
     /// Check whether the item is missing content and should be downloaded
     ///
     /// If it is, the content should be downloaded with [`ItemManager::download_content`].

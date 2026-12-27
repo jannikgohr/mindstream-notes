@@ -6,7 +6,7 @@ use reqwest::{
 
 use crate::error::Result;
 
-use super::client_impl::Response;
+use super::{client_impl::Response, timeout_for, TIMEOUT};
 
 static APP_USER_AGENT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"),);
 
@@ -29,6 +29,8 @@ impl Client {
             .user_agent(format!("{} {}", client_name, APP_USER_AGENT))
             .default_headers(headers)
             .redirect(Policy::none())
+            .connect_timeout(TIMEOUT)
+            .timeout(TIMEOUT)
             .build()?;
 
         Ok(Self { req_client })
@@ -68,6 +70,7 @@ impl Client {
     fn post_inner(&self, url: &str, auth_token: Option<&str>, body: Vec<u8>) -> Result<Response> {
         let req = self
             .prep_client(self.req_client.post(url), auth_token)
+            .timeout(timeout_for(body.len()))
             .body(body);
         let resp = req.send()?;
         let status = resp.status().as_u16();
@@ -78,6 +81,7 @@ impl Client {
     fn put_inner(&self, url: &str, auth_token: Option<&str>, body: Vec<u8>) -> Result<Response> {
         let req = self
             .prep_client(self.req_client.put(url), auth_token)
+            .timeout(timeout_for(body.len()))
             .body(body);
         let resp = req.send()?;
         let status = resp.status().as_u16();
@@ -88,6 +92,7 @@ impl Client {
     fn patch_inner(&self, url: &str, auth_token: Option<&str>, body: Vec<u8>) -> Result<Response> {
         let req = self
             .prep_client(self.req_client.patch(url), auth_token)
+            .timeout(timeout_for(body.len()))
             .body(body);
         let resp = req.send()?;
         let status = resp.status().as_u16();

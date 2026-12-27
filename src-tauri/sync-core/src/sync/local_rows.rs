@@ -251,7 +251,8 @@ pub(super) struct UnpushedAsset {
     pub(super) id: String,
     pub(super) owning_note_id: String,
     pub(super) mime_type: String,
-    pub(super) bytes: Vec<u8>,
+    /// How many bytes it is, for [`load_asset_bytes`] to read.
+    pub(super) weight: usize,
     pub(super) size: i64,
     pub(super) created: i64,
     pub(super) modified: i64,
@@ -267,7 +268,7 @@ pub(super) fn load_unpushed_assets(db: &Db, scope: Option<&str>) -> AppResult<Ve
         // live anchor, and an orphan is about to be freed anyway: the sweep
         // retires its item when it goes.
         let mut stmt = c.prepare(&format!(
-            "SELECT id, owning_note_id, mime_type, bytes, size,
+            "SELECT id, owning_note_id, mime_type, length(bytes), size,
                     created, modified, {}, rev, unknown_fields
              FROM assets WHERE rev > pushed_rev
                AND owning_note_id IS NOT NULL
@@ -284,7 +285,7 @@ pub(super) fn load_unpushed_assets(db: &Db, scope: Option<&str>) -> AppResult<Ve
                 id: r.get(0)?,
                 owning_note_id: r.get(1)?,
                 mime_type: r.get(2)?,
-                bytes: r.get(3)?,
+                weight: r.get::<_, i64>(3)? as usize,
                 size: r.get(4)?,
                 created: r.get(5)?,
                 modified: r.get(6)?,
@@ -294,6 +295,24 @@ pub(super) fn load_unpushed_assets(db: &Db, scope: Option<&str>) -> AppResult<Ve
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    })
+}
+
+/// The content of the attachment `id` as [`load_unpushed_assets`] saw it at
+/// `rev`. `None` when it has changed or gone since.
+pub(super) fn load_asset_bytes(
+    db: &Db,
+    scope: Option<&str>,
+    id: &str,
+    rev: i64,
+) -> AppResult<Option<Vec<u8>>> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT bytes FROM assets WHERE space_id = ?1 AND id = ?2 AND rev = ?3",
+            params![spaces::id(scope), id, rev],
+            |r| r.get(0),
+        )
+        .optional()?)
     })
 }
 

@@ -19,6 +19,7 @@ mod foreign_parent;
 mod plugin_data;
 mod pull_batches;
 mod push;
+mod push_parts;
 mod quarantine;
 mod restored_folder;
 mod retention;
@@ -155,6 +156,8 @@ pub(super) enum Refusal {
     Server,
     /// A plan's limit on the size of one item.
     Plan,
+    /// Not refused at all: the connection is gone.
+    Cut,
 }
 
 thread_local! {
@@ -190,6 +193,7 @@ pub(super) fn sending(items: usize, bytes: impl FnOnce() -> usize) -> Option<Ete
             code: etebase::refusal::ITEM_TOO_LARGE.into(),
             detail: "This is larger than the plan allows.".into(),
         },
+        Refusal::Cut => EtebaseError::Connection("cut off".into()),
     })
 }
 

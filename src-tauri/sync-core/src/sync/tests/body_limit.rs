@@ -6,14 +6,14 @@ use super::quarantine::{signup, sync};
 use super::*;
 
 /// Every request the tests below let through weighs at most this. A note of
-/// [`NOTE`] weighs about 20 kB as it goes up, so three fit and six do not.
-const LIMIT: usize = 110_000;
+/// [`NOTE`] weighs about 14 kB as it goes up, so three fit and six do not.
+const LIMIT: usize = 60_000;
 
 /// Under 16 KiB, as [`SIGNATURE`] is, so that the weight hardly varies.
 /// Etebase cuts longer content where its bytes say, and pads a piece of
 /// exactly a whole number of KiB to twice its size.
 const NOTE: usize = 13_000;
-/// About 25 kB as it goes up: two weigh less than three notes, three more.
+/// About 17 kB as it goes up: two weigh less than three notes, three more.
 const SIGNATURE: usize = 15_500;
 
 /// `len` bytes that do not repeat, so nothing on the way can shrink them.
@@ -308,7 +308,7 @@ fn a_folder_batch_cut_for_size_goes_up_parents_first() {
             });
         });
     });
-    // A folder revision weighs about 1.8 kB: one fits a request, two do not.
+    // A folder revision weighs about 1.4 kB: one fits a request, two do not.
     limit_bodies(Some((2_500, Refusal::Proxy)));
     let delta = sync(&here, &account, &username).unwrap();
     let bodies = take_bodies();

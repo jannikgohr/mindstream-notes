@@ -859,8 +859,8 @@ impl<'a> Applier<'a> {
     ///
     /// Not in a read-only share: its repair rewinds the cursor so that the
     /// pull writes rows back at the revision they already have. Nor for a
-    /// note whose key for this revision is not kept here: a sync that
-    /// failed before keeping it, or a sign-out, leaves the pull to bring it.
+    /// note whose key for this revision is not kept here, as after a
+    /// sign-out: the pull brings it.
     fn holds(&self, kind: ItemKind, uid: &str, etag: &str) -> AppResult<bool> {
         if !self.space.preserve_local_edits {
             return Ok(false);

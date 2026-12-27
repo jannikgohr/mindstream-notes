@@ -212,6 +212,44 @@ enum Batch {
     Split,
 }
 
+/// The most items one request names, the deletes of its moves included. A
+/// server takes 10,000 and refuses more with a plain 400.
+pub(super) const PART_ITEMS: usize = 1_000;
+
+/// About what the items of one request weigh at most. A batch goes up in
+/// parts of this size, each acknowledged before the next is sent, so an
+/// upload that is cut off loses one part. An item that weighs more goes up
+/// alone.
+pub(super) const PART_BYTES: usize = 8 * 1024 * 1024;
+
+/// Cut a batch into parts of at most [`PART_ITEMS`] and `cap` bytes, in
+/// order. `loads` is what each entry adds: how many items, and their weight.
+pub(super) fn parts(
+    loads: impl Iterator<Item = (usize, usize)>,
+    cap: usize,
+) -> std::collections::VecDeque<Vec<usize>> {
+    let mut parts: std::collections::VecDeque<Vec<usize>> = Default::default();
+    let (mut items, mut bytes) = (0, 0);
+    for (i, (more, weight)) in loads.enumerate() {
+        match parts.back_mut() {
+            Some(part) if items + more <= PART_ITEMS && bytes + weight <= cap => {
+                part.push(i);
+                items += more;
+                bytes += weight;
+            }
+            _ => {
+                parts.push_back(vec![i]);
+                (items, bytes) = (more, weight);
+            }
+        }
+    }
+    parts
+}
+
+/// How much of the attachments' content a push reads at a time: as much as
+/// goes up in one part, once it is encrypted and padded.
+const ASSETS_READ: usize = PART_BYTES / 8 * 7;
+
 /// What this sync run learned of the largest request the server, and
 /// whatever is in front of it, takes. Never kept past the run: a proxy's
 /// limit can change, and nothing tells the app.
@@ -228,17 +266,15 @@ pub(super) struct Room {
 }
 
 impl Room {
-    /// The most the items of one request weigh, once a request was refused
-    /// for size: the heaviest that went up since, or half the refused one
-    /// until one did. Without a refusal, a batch goes up whole.
-    fn cap(&self) -> Option<usize> {
-        self.refused.map(|refused| {
-            if self.fits > 0 {
-                self.fits
-            } else {
-                refused / 2
-            }
-        })
+    /// The most the items of one request weigh: [`PART_BYTES`], and once a
+    /// request was refused for size, the heaviest that went up since, or
+    /// half the refused one until one did.
+    fn cap(&self) -> usize {
+        match self.refused {
+            None => PART_BYTES,
+            Some(_) if self.fits > 0 => self.fits.min(PART_BYTES),
+            Some(refused) => (refused / 2).min(PART_BYTES),
+        }
     }
 
     fn went_up(&mut self, weight: usize) {
@@ -275,11 +311,9 @@ fn too_large(err: &AppError) -> bool {
     })
 }
 
-/// What [`commit`] got up of a batch.
+/// How a batch ended. What went up of it is acknowledged already.
 #[derive(Default)]
 struct Committed {
-    /// The uids of the items that went up.
-    up: HashSet<String>,
     /// Some items met a revision this push did not build on: the push takes
     /// it in first and goes again.
     held: bool,
@@ -288,20 +322,12 @@ struct Committed {
     moves_wait: bool,
     /// An item too large to go up on its own, held back.
     too_large: Option<AppError>,
-    /// A request failed otherwise. What went up before it is in `up`, and
-    /// is acknowledged before this is returned.
+    /// A request failed otherwise, or what went up could not be acknowledged.
     failed: Option<AppError>,
 }
 
-impl Committed {
-    fn went_up(&self, item: &Item) -> bool {
-        self.up.contains(item.uid())
-    }
-}
-
-/// How a pass ends once what went up of it is acknowledged: a failed
-/// request fails the push, an item too large waits with its space's notice,
-/// and items that met a revision go again.
+/// How a pass ends: a failed request fails the push, an item too large waits
+/// with its space's notice, and items that met a revision go again.
 fn finish(committed: Committed, room: &mut Room) -> AppResult<Pass> {
     if let Some(err) = committed.failed {
         return Err(err);
@@ -317,7 +343,9 @@ fn finish(committed: Committed, room: &mut Room) -> AppResult<Pass> {
 }
 
 /// Send `items`, each with the delete its move finishes (`moves`, by
-/// index, with the collection it is in), in as few requests as go through.
+/// index, with the collection it is in), in parts of [`PART_ITEMS`] and
+/// [`PART_BYTES`] at most. `went_up` hears of each part, by index, before
+/// the next is sent, and acknowledges its rows.
 ///
 /// The server stores each request all or nothing. One it refuses as too
 /// large, its own limit's, a proxy's or a plan's on one item, is halved,
@@ -339,41 +367,22 @@ async fn commit(
     doing: &str,
     batch: Batch,
     room: &mut Room,
+    mut went_up: impl FnMut(&[usize]) -> AppResult<()>,
 ) -> Committed {
     let source = |i: usize| moves.get(i).copied().flatten();
-    let mut weights: Vec<Option<usize>> = vec![None; items.len()];
-    let mut weigh = |part: &[usize]| -> usize {
+    let weigh = |part: &[usize]| -> usize {
         part.iter()
             .map(|&i| {
-                *weights[i].get_or_insert_with(|| {
-                    let delete = source(i).map(|(_, item)| item);
-                    weight(im, [&items[i]].into_iter().chain(delete))
-                })
+                let delete = source(i).map_or(0, |(_, item)| item.upload_size());
+                items[i].upload_size() + delete
             })
             .sum()
     };
     let mut out = Committed::default();
-    let mut queue: std::collections::VecDeque<Vec<usize>> = match room.cap() {
-        None => [(0..items.len()).collect()].into(),
-        Some(cap) => {
-            let mut parts: std::collections::VecDeque<Vec<usize>> = Default::default();
-            let mut load = 0;
-            for i in 0..items.len() {
-                let w = weigh(&[i]);
-                match parts.back_mut() {
-                    Some(part) if load + w <= cap => {
-                        part.push(i);
-                        load += w;
-                    }
-                    _ => {
-                        parts.push_back(vec![i]);
-                        load = w;
-                    }
-                }
-            }
-            parts
-        }
-    };
+    let mut queue = parts(
+        (0..items.len()).map(|i| (1 + usize::from(source(i).is_some()), weigh(&[i]))),
+        room.cap(),
+    );
     let mut held: HashSet<usize> = HashSet::new();
     // Once a move met a change, every move of the batch waits: a folder must
     // not move in after its parent stayed behind.
@@ -397,8 +406,10 @@ async fn commit(
                     if room.refused.is_some() {
                         room.went_up(weigh(&part));
                     }
-                    out.up
-                        .extend(sent.iter().map(|item| item.uid().to_string()));
+                    if let Err(err) = went_up(&part) {
+                        out.failed = Some(err);
+                        break 'parts;
+                    }
                     continue 'parts;
                 }
                 Err(EtebaseError::Conflict(conflict)) if !sources.is_empty() => {
@@ -474,7 +485,9 @@ async fn request(
         }
         let deletes = sources.iter().flat_map(|(_, list)| list.iter().copied());
         let all: Vec<&Item> = items.iter().copied().chain(deletes).collect();
-        if let Some(refused) = tests::sending(all.len(), || weight(im, all.iter().copied())) {
+        if let Some(refused) = tests::sending(all.len(), || {
+            all.iter().map(|item| item.upload_size()).sum()
+        }) {
             return Err(refused);
         }
     }
@@ -483,17 +496,6 @@ async fn request(
     } else {
         im.move_items(items.iter().copied(), sources).await
     }
-}
-
-/// About what `items` weigh in a request: their content as it goes up,
-/// encrypted, and their metadata.
-fn weight<'a>(im: &ItemManager, items: impl Iterator<Item = &'a Item>) -> usize {
-    items
-        .map(|item| {
-            im.cache_save_with_content(item)
-                .map_or(0, |saved| saved.len())
-        })
-        .sum()
 }
 
 /// The uids of the rows that are on the server already.
@@ -943,30 +945,19 @@ fn deletion_for(
         .map_err(|e| AppError::InvalidArg(format!("mark moved {}: {e}", item.uid())))
 }
 
-/// What [`send`] got up.
-struct Sent {
-    /// By the index of the row each is.
-    up: Vec<(usize, Item)>,
-    /// Some rows met a revision this push did not build on, see [`commit`].
-    /// The push takes it in and sends them again.
-    held: bool,
-    /// See [`Committed`].
-    too_large: Option<AppError>,
-    failed: Option<AppError>,
-}
-
 /// Send `items`, with the deletes the moves among them finish, as
-/// [`commit`] does.
+/// [`commit`] does. `went_up` gets each part with the index of the row each
+/// item is.
 #[maybe_async::maybe_async]
 async fn send(
     db: &Db,
     im: &ItemManager,
     items: Vec<(usize, Item)>,
     origins: &HashMap<usize, Origin>,
-    conflicts: &mut usize,
     batch: Batch,
     room: &mut Room,
-) -> AppResult<Sent> {
+    mut went_up: impl FnMut(&[(usize, &Item)]) -> AppResult<()>,
+) -> AppResult<Committed> {
     let (indices, items): (Vec<usize>, Vec<Item>) = items.into_iter().unzip();
     let mut sources: Vec<Option<(String, &Item)>> = Vec::with_capacity(items.len());
     for index in &indices {
@@ -979,20 +970,12 @@ async fn send(
         .iter()
         .map(|source| source.as_ref().map(|(space, item)| (space.as_str(), *item)))
         .collect();
-    let committed = commit(im, &items, &moves, "transaction", batch, room).await;
-    if committed.moves_wait {
-        *conflicts += 1;
-    }
-    Ok(Sent {
-        up: indices
-            .into_iter()
-            .zip(items)
-            .filter(|(_, item)| committed.went_up(item))
-            .collect(),
-        held: committed.held,
-        too_large: committed.too_large,
-        failed: committed.failed,
+    let committed = commit(im, &items, &moves, "transaction", batch, room, |part| {
+        let part: Vec<(usize, &Item)> = part.iter().map(|&i| (indices[i], &items[i])).collect();
+        went_up(&part)
     })
+    .await;
+    Ok(committed)
 }
 
 /// A row went up as a new item: what its move left behind is done, and
@@ -1115,47 +1098,49 @@ async fn folders_pass(
         prepared.push((index, item));
     }
 
-    let conflicts = &mut delta.report.conflicts_resolved;
+    let pushed = &mut delta.report.folders_pushed;
     let room = &mut delta.room;
-    let Sent {
-        up: sent,
-        held,
-        too_large,
-        failed,
-    } = send(db, im, prepared, &origins, conflicts, Batch::Whole, room).await?;
-    let pushed = sent.len();
-    db.with_conn_mut(|c| {
-        let tx = c.transaction()?;
-        for (index, item) in &sent {
-            let row = &rows[*index];
-            acknowledge_push(
-                &tx,
-                PushReceipt {
-                    kind: PushedKind::Folder,
-                    id: &row.id,
-                    rev: row.rev,
-                    previous_uid: row.etebase_uid.as_deref(),
-                    scope,
-                    uid: item.uid(),
-                    etag: item.etag(),
-                    tags_state: &[],
-                },
-            )?;
-            if row.etebase_uid.is_none() {
-                let came_from = origins.get(index).map(|o| &o.came_from);
-                moved_up(&tx, "collections", &row.id, came_from)?;
+    let went_up = |part: &[(usize, &Item)]| {
+        db.with_conn_mut(|c| {
+            let tx = c.transaction()?;
+            for (index, item) in part {
+                let row = &rows[*index];
+                acknowledge_push(
+                    &tx,
+                    PushReceipt {
+                        kind: PushedKind::Folder,
+                        id: &row.id,
+                        rev: row.rev,
+                        previous_uid: row.etebase_uid.as_deref(),
+                        scope,
+                        uid: item.uid(),
+                        etag: item.etag(),
+                        tags_state: &[],
+                    },
+                )?;
+                if row.etebase_uid.is_none() {
+                    let came_from = origins.get(index).map(|o| &o.came_from);
+                    moved_up(&tx, "collections", &row.id, came_from)?;
+                }
             }
-        }
-        tx.commit()?;
+            tx.commit()?;
+            Ok(())
+        })?;
+        *pushed += part.len();
         Ok(())
-    })?;
-    delta.report.folders_pushed += pushed;
+    };
+    let committed = send(db, im, prepared, &origins, Batch::Whole, room, went_up).await?;
+    delta.report.conflicts_resolved += usize::from(committed.moves_wait);
     // A folder that cannot go up stops its space's push: no note may go up
     // before its folder.
-    if let Some(err) = failed.or(too_large) {
+    if let Some(err) = committed.failed.or(committed.too_large) {
         return Err(err);
     }
-    Ok(if held { Pass::Again } else { Pass::Done })
+    Ok(if committed.held {
+        Pass::Again
+    } else {
+        Pass::Done
+    })
 }
 
 #[maybe_async::maybe_async]
@@ -1350,58 +1335,63 @@ async fn notes_pass(
         keys.insert(index, key_for_payload);
     }
 
-    let conflicts = &mut delta.report.conflicts_resolved;
-    let room = &mut delta.room;
-    let Sent {
-        up: sent,
-        held,
-        too_large,
-        failed,
-    } = send(db, im, prepared, &origins, conflicts, Batch::Split, room).await?;
-    // Only now are these the keys the server has. A push that was refused
-    // made keys nobody will ever see.
-    for (index, item) in &sent {
-        if let Some(key) = keys.get(index) {
-            delta
-                .room_keys
-                .note(&rows[*index].id, key, item.uid(), item.etag());
-        }
-    }
-
-    let pushed = sent.len();
-    db.with_conn_mut(|c| {
-        let tx = c.transaction()?;
-        for (index, item) in &sent {
-            let row = &rows[*index];
-            acknowledge_push(
-                &tx,
-                PushReceipt {
-                    kind: PushedKind::Note,
-                    id: &row.id,
-                    rev: row.rev,
-                    previous_uid: row.etebase_uid.as_deref(),
-                    scope,
-                    uid: item.uid(),
-                    etag: item.etag(),
-                    tags_state: &row.tags_state,
-                },
-            )?;
-            if row.etebase_uid.is_none() {
-                let came_from = origins.get(index).map(|o| &o.came_from);
-                moved_up(&tx, "notes", &row.id, came_from)?;
+    let pushed = &mut delta.report.notes_pushed;
+    let learned = &mut delta.room_keys;
+    let went_up = |part: &[(usize, &Item)]| {
+        // Only now are these the keys the server has. A push that was
+        // refused made keys nobody will ever see. They are kept along with
+        // the acknowledgement: without its key, a note is pulled back
+        // (`pull::holds`), and so would be all of an upload that was cut off.
+        let mut kept = room_keys::Learned::default();
+        for (index, item) in part {
+            if let Some(key) = keys.get(index) {
+                kept.note(&rows[*index].id, key, item.uid(), item.etag());
             }
         }
-        tx.commit()?;
+        db.with_conn_mut(|c| {
+            let tx = c.transaction()?;
+            if let Some(seal) = seal {
+                kept.store(&tx, seal)?;
+            }
+            for (index, item) in part {
+                let row = &rows[*index];
+                acknowledge_push(
+                    &tx,
+                    PushReceipt {
+                        kind: PushedKind::Note,
+                        id: &row.id,
+                        rev: row.rev,
+                        previous_uid: row.etebase_uid.as_deref(),
+                        scope,
+                        uid: item.uid(),
+                        etag: item.etag(),
+                        tags_state: &row.tags_state,
+                    },
+                )?;
+                if row.etebase_uid.is_none() {
+                    let came_from = origins.get(index).map(|o| &o.came_from);
+                    moved_up(&tx, "notes", &row.id, came_from)?;
+                }
+            }
+            tx.commit()?;
+            Ok(())
+        })?;
+        learned.pushed(kept, seal.is_some());
+        *pushed += part.len();
         Ok(())
-    })?;
-    delta.report.notes_pushed += pushed;
-    if let Some(err) = failed {
-        return Err(err);
-    }
-    if let Some(err) = too_large {
-        delta.room.hold_too_large(err);
-    }
-    Ok(if held { Pass::Again } else { Pass::Done })
+    };
+    let committed = send(
+        db,
+        im,
+        prepared,
+        &origins,
+        Batch::Split,
+        &mut delta.room,
+        went_up,
+    )
+    .await?;
+    delta.report.conflicts_resolved += usize::from(committed.moves_wait);
+    finish(committed, &mut delta.room)
 }
 
 /// Upload the asset rows that changed to the assets Etebase collection.
@@ -1466,76 +1456,76 @@ async fn assets_pass(
         return Ok(Pass::Done);
     }
 
-    let mut prepared: Vec<(Item, String)> = Vec::with_capacity(rows.len());
-    for row in &rows {
-        let payload = AssetPayload {
-            id: row.id.clone(),
-            owning_note_id: row.owning_note_id.clone(),
-            mime_type: row.mime_type.clone(),
-            bytes: row.bytes.clone(),
-            size: row.size,
-            created: row.created,
-            modified: row.modified,
-            unknown: row.unknown.clone(),
-        };
-        let bytes = rmp_serde::to_vec_named(&payload)
-            .map_err(|e| AppError::InvalidArg(format!("encode asset: {e}")))?;
-        // Asset items don't have a human-facing name; use the id (matches
-        // the URL drawing records can carry) so the server-side metadata is
-        // at least debuggable.
-        let item = if let Some(uid) = &row.etebase_uid {
-            let mut existing = take_existing(&mut existing, "asset", uid)?;
-            let meta = ItemMeta::revision(ITEM_TYPE_ASSET, &row.id, None, Some(&existing));
-            put_revision(&mut existing, &meta, &bytes, "asset")?;
-            existing
-        } else {
-            let meta = ItemMeta::revision(ITEM_TYPE_ASSET, &row.id, None, None);
-            create_revision(im, named.get(&row.id), &meta, &bytes, "asset")?
-        };
-        prepared.push((item, row.id.clone()));
-    }
-
-    let items: Vec<Item> = prepared.into_iter().map(|(i, _)| i).collect();
-    // An attachment another device put up first under the same name is held
-    // too. The next pass leaves it to the pull (`first_uploads`).
-    let committed = commit(
-        im,
-        &items,
-        &[],
-        "transaction assets",
-        Batch::Split,
-        &mut delta.room,
-    )
-    .await;
-    let up = || {
-        items
-            .iter()
-            .zip(&rows)
-            .filter(|(item, _)| committed.went_up(item))
-    };
-    let pushed = up().count();
-    db.with_conn_mut(|c| {
-        let tx = c.transaction()?;
-        for (item, row) in up() {
-            acknowledge_push(
-                &tx,
-                PushReceipt {
-                    kind: PushedKind::Asset,
-                    id: &row.id,
-                    rev: row.rev,
-                    previous_uid: row.etebase_uid.as_deref(),
-                    scope,
-                    uid: item.uid(),
-                    etag: item.etag(),
-                    tags_state: &[],
-                },
-            )?;
+    // The bytes are read a part at a time. All of what a first upload sends
+    // would not fit in a phone's memory.
+    let loads = rows.iter().map(|row| (1, row.weight));
+    let mut pass = Pass::Done;
+    for part in parts(loads, ASSETS_READ) {
+        let mut items: Vec<(&UnpushedAsset, Item)> = Vec::with_capacity(part.len());
+        for row in part.iter().map(|&i| &rows[i]) {
+            // Changed or gone since the rows were read: the next sync's.
+            let Some(content) = load_asset_bytes(db, scope, &row.id, row.rev)? else {
+                continue;
+            };
+            let payload = AssetPayload {
+                id: row.id.clone(),
+                owning_note_id: row.owning_note_id.clone(),
+                mime_type: row.mime_type.clone(),
+                bytes: content,
+                size: row.size,
+                created: row.created,
+                modified: row.modified,
+                unknown: row.unknown.clone(),
+            };
+            let bytes = rmp_serde::to_vec_named(&payload)
+                .map_err(|e| AppError::InvalidArg(format!("encode asset: {e}")))?;
+            // Asset items don't have a human-facing name; use the id (matches
+            // the URL drawing records can carry) so the server-side metadata is
+            // at least debuggable.
+            let item = if let Some(uid) = &row.etebase_uid {
+                let mut existing = take_existing(&mut existing, "asset", uid)?;
+                let meta = ItemMeta::revision(ITEM_TYPE_ASSET, &row.id, None, Some(&existing));
+                put_revision(&mut existing, &meta, &bytes, "asset")?;
+                existing
+            } else {
+                let meta = ItemMeta::revision(ITEM_TYPE_ASSET, &row.id, None, None);
+                create_revision(im, named.get(&row.id), &meta, &bytes, "asset")?
+            };
+            items.push((row, item));
         }
-        tx.commit()?;
-        Ok(())
-    })?;
-    delta.report.assets_pushed += pushed;
-    finish(committed, &mut delta.room)
+        let (rows, items): (Vec<&UnpushedAsset>, Vec<Item>) = items.into_iter().unzip();
+        // An attachment another device put up first under the same name is held
+        // too. The next pass leaves it to the pull (`first_uploads`).
+        let pushed = &mut delta.report.assets_pushed;
+        let committed = commit(
+            im,
+            &items,
+            &[],
+            "transaction assets",
+            Batch::Split,
+            &mut delta.room,
+            |part| {
+                let receipts = part.iter().map(|&i| PushReceipt {
+                    kind: PushedKind::Asset,
+                    id: &rows[i].id,
+                    rev: rows[i].rev,
+                    previous_uid: rows[i].etebase_uid.as_deref(),
+                    scope,
+                    uid: items[i].uid(),
+                    etag: items[i].etag(),
+                    tags_state: &[],
+                });
+                acknowledge_all(db, receipts)?;
+                *pushed += part.len();
+                Ok(())
+            },
+        )
+        .await;
+        if finish(committed, &mut delta.room)? == Pass::Again {
+            pass = Pass::Again;
+        }
+    }
+    Ok(pass)
 }
 
 /// Push changed signatures as per-signature items, then drain the queued
@@ -1603,6 +1593,7 @@ async fn signatures_pass(db: &Db, im: &ItemManager, delta: &mut SyncDelta) -> Ap
     }
 
     let items: Vec<Item> = prepared.into_iter().map(|(i, _)| i).collect();
+    let pushed = &mut delta.report.signatures_pushed;
     let committed = commit(
         im,
         &items,
@@ -1610,36 +1601,23 @@ async fn signatures_pass(db: &Db, im: &ItemManager, delta: &mut SyncDelta) -> Ap
         "transaction signatures",
         Batch::Split,
         &mut delta.room,
+        |part| {
+            let receipts = part.iter().map(|&i| PushReceipt {
+                kind: PushedKind::Signature,
+                id: &rows[i].id,
+                rev: rows[i].rev,
+                previous_uid: rows[i].etebase_uid.as_deref(),
+                scope: None,
+                uid: items[i].uid(),
+                etag: items[i].etag(),
+                tags_state: &[],
+            });
+            acknowledge_all(db, receipts)?;
+            *pushed += part.len();
+            Ok(())
+        },
     )
     .await;
-    let up = || {
-        items
-            .iter()
-            .zip(&rows)
-            .filter(|(item, _)| committed.went_up(item))
-    };
-    let pushed = up().count();
-    db.with_conn_mut(|c| {
-        let tx = c.transaction()?;
-        for (item, row) in up() {
-            acknowledge_push(
-                &tx,
-                PushReceipt {
-                    kind: PushedKind::Signature,
-                    id: &row.id,
-                    rev: row.rev,
-                    previous_uid: row.etebase_uid.as_deref(),
-                    scope: None,
-                    uid: item.uid(),
-                    etag: item.etag(),
-                    tags_state: &[],
-                },
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
-    })?;
-    delta.report.signatures_pushed += pushed;
     finish(committed, &mut delta.room)
 }
 
@@ -1711,6 +1689,7 @@ async fn favourites_pass(db: &Db, im: &ItemManager, delta: &mut SyncDelta) -> Ap
         items.push(item);
     }
 
+    let pushed = &mut delta.report.favourites_pushed;
     let committed = commit(
         im,
         &items,
@@ -1718,36 +1697,23 @@ async fn favourites_pass(db: &Db, im: &ItemManager, delta: &mut SyncDelta) -> Ap
         "transaction favourites",
         Batch::Split,
         &mut delta.room,
+        |part| {
+            let receipts = part.iter().map(|&i| PushReceipt {
+                kind: PushedKind::Favourite,
+                id: &rows[i].id,
+                rev: rows[i].rev,
+                previous_uid: rows[i].etebase_uid.as_deref(),
+                scope: None,
+                uid: items[i].uid(),
+                etag: items[i].etag(),
+                tags_state: &[],
+            });
+            acknowledge_all(db, receipts)?;
+            *pushed += part.len();
+            Ok(())
+        },
     )
     .await;
-    let up = || {
-        items
-            .iter()
-            .zip(&rows)
-            .filter(|(item, _)| committed.went_up(item))
-    };
-    let pushed = up().count();
-    db.with_conn_mut(|c| {
-        let tx = c.transaction()?;
-        for (item, row) in up() {
-            acknowledge_push(
-                &tx,
-                PushReceipt {
-                    kind: PushedKind::Favourite,
-                    id: &row.id,
-                    rev: row.rev,
-                    previous_uid: row.etebase_uid.as_deref(),
-                    scope: None,
-                    uid: item.uid(),
-                    etag: item.etag(),
-                    tags_state: &[],
-                },
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
-    })?;
-    delta.report.favourites_pushed += pushed;
     finish(committed, &mut delta.room)
 }
 
@@ -1880,7 +1846,8 @@ async fn drain_pass(
         }
     }
 
-    let mut uids: Vec<&str> = Vec::with_capacity(queued.len());
+    // Queued deletes of items the server does not have.
+    let mut missing: Vec<&str> = Vec::new();
     let mut items: Vec<Item> = Vec::with_capacity(queued.len());
     for (uid, seen, row_id, deleted_at) in &queued {
         if waiting.contains(&uid.as_str()) {
@@ -1896,7 +1863,6 @@ async fn drain_pass(
         if seen.is_none() && (kind == "note" || kind == "folder") {
             continue;
         }
-        uids.push(uid);
         match existing.remove(uid) {
             Some(mut item) => {
                 if !item.is_deleted() {
@@ -1917,23 +1883,33 @@ async fn drain_pass(
                 items.push(item);
             }
             // Nothing there to delete. The queue entry goes all the same.
-            None => log::warn!("[sync] delete of {uid}: the server does not have the item"),
+            None => {
+                log::warn!("[sync] delete of {uid}: the server does not have the item");
+                missing.push(uid);
+            }
         }
     }
 
+    let done = |uids: &[&str]| {
+        db.with_conn_mut(|c| {
+            let tx = c.transaction()?;
+            {
+                let mut stmt =
+                    tx.prepare("DELETE FROM sync_items WHERE space_id = ?1 AND uid = ?2")?;
+                for uid in uids {
+                    stmt.execute(params![spaces::id(scope), uid])?;
+                }
+            }
+            tx.commit()?;
+            Ok(())
+        })
+    };
+    done(&missing)?;
     let doing = format!("transaction delete {kind}s");
-    let committed = commit(im, &items, &[], &doing, Batch::Split, room).await;
-
-    // A queued delete whose item the server does not have goes too.
-    let sent =
-        |uid: &str| committed.up.contains(uid) || !items.iter().any(|item| item.uid() == uid);
-    db.with_conn(|c| {
-        let mut stmt = c.prepare("DELETE FROM sync_items WHERE space_id = ?1 AND uid = ?2")?;
-        for uid in uids.iter().filter(|uid| sent(uid)) {
-            stmt.execute(params![spaces::id(scope), uid])?;
-        }
-        Ok(())
-    })?;
+    let committed = commit(im, &items, &[], &doing, Batch::Split, room, |part| {
+        done(&part.iter().map(|&i| items[i].uid()).collect::<Vec<_>>())
+    })
+    .await;
     finish(committed, room)
 }
 
@@ -1968,6 +1944,18 @@ struct PushReceipt<'a> {
     uid: &'a str,
     etag: &'a str,
     tags_state: &'a [u8],
+}
+
+/// Acknowledge what went up as one part, in one commit.
+fn acknowledge_all<'a>(db: &Db, receipts: impl Iterator<Item = PushReceipt<'a>>) -> AppResult<()> {
+    db.with_conn_mut(|c| {
+        let tx = c.transaction()?;
+        for receipt in receipts {
+            acknowledge_push(&tx, receipt)?;
+        }
+        tx.commit()?;
+        Ok(())
+    })
 }
 
 fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()> {

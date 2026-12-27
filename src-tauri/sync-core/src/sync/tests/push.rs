@@ -129,33 +129,23 @@ fn push_preserves_keys_with_a_current_stale_missing_or_unreadable_cache() {
         }
 
         let mut delta = SyncDelta {
-            room_keys: std::mem::take(&mut learned),
+            room_keys: learned,
             ..SyncDelta::default()
         };
-        push_notes(
-            &db,
-            &im,
-            &mut delta,
-            None,
-            &Sources::default(),
-            Some(if mode == "unreadable" {
-                &wrong_seal
-            } else {
-                &seal
-            }),
-        )
-        .unwrap();
-        learned = std::mem::take(&mut delta.room_keys);
+        let seal = if mode == "unreadable" {
+            &wrong_seal
+        } else {
+            &seal
+        };
+        push_notes(&db, &im, &mut delta, None, &Sources::default(), Some(seal)).unwrap();
         assert_eq!(delta.report.notes_pushed, 1, "{mode}");
         let pushed = im.fetch(item.uid(), None).unwrap();
         let actual: NotePayload = rmp_serde::from_slice(&pushed.content().unwrap()).unwrap();
         assert_eq!(actual.crypto_key, payload.crypto_key, "{mode}");
         assert_eq!(actual.body, "new body", "{mode}");
-        assert_eq!(
-            learned.for_revision(mode, pushed.uid(), pushed.etag()),
-            Some(payload.crypto_key.as_slice()),
-            "{mode}"
-        );
+        let kept =
+            db.with_conn(|c| room_keys::load_revision(c, seal, mode, pushed.uid(), pushed.etag()));
+        assert_eq!(kept.unwrap(), Some(payload.crypto_key.clone()), "{mode}");
         if mode == "current" {
             // A writer changes the item between this push's fetch and its
             // transaction. The push takes that revision in and goes up
@@ -175,11 +165,8 @@ fn push_preserves_keys_with_a_current_stale_missing_or_unreadable_cache() {
             let collection = cm.fetch(collection.uid(), None).unwrap();
             let other = cm.item_manager(&collection).unwrap();
             before_next_commit(move || other.batch([&remote].into_iter(), None).unwrap());
-            let mut delta = SyncDelta {
-                room_keys: std::mem::take(&mut learned),
-                ..SyncDelta::default()
-            };
-            push_notes(&db, &im, &mut delta, None, &Sources::default(), Some(&seal)).unwrap();
+            let mut delta = SyncDelta::default();
+            push_notes(&db, &im, &mut delta, None, &Sources::default(), Some(seal)).unwrap();
             assert_eq!(delta.report.conflicts_resolved, 1);
             let merged = im.fetch(item.uid(), None).unwrap();
             let merged: NotePayload = rmp_serde::from_slice(&merged.content().unwrap()).unwrap();
