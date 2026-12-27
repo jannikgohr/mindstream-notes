@@ -278,6 +278,7 @@
     "history.restored": "Frühere Version wiederhergestellt.",
     "history.undo": "Rückgängig",
     "history.undoDismiss": "Schließen",
+    "history.checkpointFailed": "Der jetzige Stand der Notiz konnte nicht im Verlauf gespeichert werden. Es wurde nichts geändert.",
     "history.previewUnavailable": "Für diesen Notiztyp ist noch keine visuelle Vorschau verfügbar. Du kannst diese Version trotzdem wiederherstellen.",
     "history.action.created": "Notiz erstellt",
     "history.action.edited": "Bearbeitet",

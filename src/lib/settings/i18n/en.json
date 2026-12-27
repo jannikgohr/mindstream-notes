@@ -439,6 +439,7 @@
     "history.restored": "Restored to an earlier version.",
     "history.undo": "Undo",
     "history.undoDismiss": "Dismiss",
+    "history.checkpointFailed": "The note's current state couldn't be saved to its history, so nothing was changed.",
     "history.previewUnavailable": "Visual preview is not available for this note type yet. You can still restore this version.",
     "history.action.created": "Note created",
     "history.action.edited": "Edited",

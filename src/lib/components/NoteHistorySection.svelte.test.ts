@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { VersionSummary } from '$lib/api';
 
 const api = vi.hoisted(() => ({
@@ -27,6 +27,7 @@ vi.mock('$lib/components/confirm-dialog.svelte', async (importOriginal) => ({
 }));
 
 import NoteHistorySection from './NoteHistorySection.svelte';
+import { toasts } from './toast.svelte';
 import { registerNoteHistory } from '$lib/stores/note-history-bridge.svelte';
 
 const version: VersionSummary = {
@@ -86,6 +87,82 @@ describe('NoteHistorySection on mobile', () => {
       expect(restoreSnapshot).toHaveBeenCalledWith('shown')
     );
     unregister();
+  });
+
+  /** Open note `id`, restore its version `old`, then let a sync add to it. */
+  async function restoreThenSync(id: string) {
+    const note = { text: 'mine', kept: [] as string[] };
+    api.captureNoteVersion.mockImplementation(
+      async (_id: string, _kind: string, action: string, body: string) => {
+        if (action === 'edited') note.kept.push(body);
+        return null;
+      }
+    );
+    const unregister = registerNoteHistory(id, {
+      restoreSnapshot: (body) => void (note.text = body),
+      currentSnapshot: () => note.text,
+      snapshotNow: async () => {}
+    });
+    onTestFinished(unregister);
+    api.listNoteVersions.mockResolvedValue([version]);
+    api.loadNoteVersion.mockResolvedValue({ body: 'old' });
+    render(NoteHistorySection, { noteId: id, noteKind: 'markdown' });
+    await fireEvent.click(
+      await screen.findByRole('button', { name: /Edited/ })
+    );
+    await fireEvent.click(
+      await screen.findByRole('button', { name: 'Restore this version' })
+    );
+    const undo = await screen.findByRole('button', { name: 'Undo' });
+    note.text = 'old, and what a sync brought';
+    return { note, undo };
+  }
+
+  it('keeps what came after a restore when the restore is undone', async () => {
+    const { note, undo } = await restoreThenSync('n2');
+
+    await fireEvent.click(undo);
+
+    await vi.waitFor(() => expect(note.text).toBe('mine'));
+    expect(note.kept).toEqual(['mine', 'old, and what a sync brought']);
+  });
+
+  it('keeps what arrives while the version before the Undo is stored', async () => {
+    const { note, undo } = await restoreThenSync('n5');
+    api.captureNoteVersion.mockImplementation(
+      async (_id: string, _kind: string, action: string, body: string) => {
+        if (action !== 'edited') return null;
+        note.kept.push(body);
+        if (body === note.text && !note.text.endsWith('more')) {
+          note.text += ' and more';
+        }
+        return null;
+      }
+    );
+
+    await fireEvent.click(undo);
+
+    await vi.waitFor(() => expect(note.text).toBe('mine'));
+    await vi.waitFor(() =>
+      expect(note.kept).toEqual([
+        'mine',
+        'old, and what a sync brought',
+        'old, and what a sync brought and more'
+      ])
+    );
+  });
+
+  it('does not undo a restore when what came after it cannot be kept', async () => {
+    const { note, undo } = await restoreThenSync('n3');
+    api.captureNoteVersion.mockRejectedValue(new Error('disk full'));
+
+    await fireEvent.click(undo);
+
+    await vi.waitFor(() =>
+      expect(toasts.items.map((t) => t.variant)).toEqual(['error'])
+    );
+    expect(note.text).toBe('old, and what a sync brought');
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeTruthy();
   });
 
   it('says which versions arrived through sync', async () => {

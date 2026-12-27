@@ -1317,10 +1317,15 @@
   async function captureMarkdownRestoreCheckpoint() {
     const body = getMarkdown ? getMarkdown() : '';
     // Started first: it reads whether a peer or a sync made the pending edits.
-    const capture = captureHistoryMarkdown('edited', body);
+    const capture = storeHistoryMarkdown('edited', body);
     clearPendingHistoryCapture();
-    const checkpoint = await capture;
-    return { body, checkpointId: checkpoint?.id ?? null };
+    try {
+      return { body, checkpointId: (await capture)?.id ?? null };
+    } catch (err) {
+      // The edits are still in no version.
+      scheduleHistoryCapture('local');
+      throw err;
+    }
   }
 
   function restoreMarkdownSnapshot(markdown: string) {
@@ -1426,6 +1431,18 @@
     action: VersionAction,
     markdown: string
   ): Promise<VersionSummary | null> {
+    try {
+      return await storeHistoryMarkdown(action, markdown);
+    } catch (err) {
+      console.debug('[NoteEditor] history capture failed', err);
+      return null;
+    }
+  }
+
+  async function storeHistoryMarkdown(
+    action: VersionAction,
+    markdown: string
+  ): Promise<VersionSummary | null> {
     const origin: VersionOrigin =
       action === 'edited' && historyDirty && !historyLocalEdit
         ? 'remote'
@@ -1435,23 +1452,18 @@
     // Reset the threshold baseline to the snapshot we're taking (even on a
     // no-op dedup the content is now the baseline, so we don't re-fire).
     lastSnapshotChars = currentCharCount();
-    try {
-      const created = await captureNoteVersion(
-        noteId,
-        'markdown',
-        action,
-        markdown,
-        null,
-        origin
-      );
-      // Only nudge the sidebar when a version was actually written (a no-op
-      // dedup returns null and shouldn't trigger a re-list).
-      if (created) bumpNoteHistory(noteId);
-      return created;
-    } catch (err) {
-      console.debug('[NoteEditor] history capture failed', err);
-      return null;
-    }
+    const created = await captureNoteVersion(
+      noteId,
+      'markdown',
+      action,
+      markdown,
+      null,
+      origin
+    );
+    // Only nudge the sidebar when a version was actually written (a no-op
+    // dedup returns null and shouldn't trigger a re-list).
+    if (created) bumpNoteHistory(noteId);
+    return created;
   }
 
   $effect(() => saveScheduler.subscribeSuspend());

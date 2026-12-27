@@ -19,6 +19,7 @@
   import MarkdownDiff from '$lib/components/MarkdownDiff.svelte';
   import NoteHistoryModal from '$lib/components/NoteHistoryModal.svelte';
   import { confirm } from '$lib/components/confirm-dialog.svelte';
+  import { pushToast } from '$lib/components/toast.svelte';
   import { formatNoteDateTime } from '$lib/date-time';
   import { isMobile } from '$lib/platform';
   import { SectionHeader } from '$lib/components/ui/section-header';
@@ -29,7 +30,9 @@
     noteHistoryEpoch,
     noteRestoreUndo,
     registeredNotes,
-    setRestoreUndo
+    setRestoreUndo,
+    type NoteHistoryApi,
+    type RestoreUndo
   } from '$lib/stores/note-history-bridge.svelte';
   import { tooltip } from '$lib/actions/tooltip';
   import { listen, TauriEventName } from '$lib/api/events';
@@ -184,12 +187,59 @@
   }
 
   /**
+   * Keep the note as it is now as a version, before a restore or its Undo
+   * replaces it. `null` when that failed: the note must stay as it is then,
+   * and the user has been told.
+   */
+  async function captureCheckpoint(
+    bridge: NoteHistoryApi
+  ): Promise<RestoreUndo | null> {
+    try {
+      // The editor's snapshot is symmetrical with restoreSnapshot for every
+      // kind (markdown text, or the base64 Yjs envelope), so it doubles as the
+      // checkpoint body and the Undo payload. Markdown owns extra auto-history
+      // bookkeeping and captures this checkpoint itself; other editors keep the
+      // generic fallback.
+      if (bridge.captureRestoreCheckpoint)
+        return await bridge.captureRestoreCheckpoint();
+      const body = await bridge.currentSnapshot();
+      const version = await captureNoteVersion(
+        noteId,
+        noteKind,
+        'edited',
+        body
+      );
+      return { body, checkpointId: version?.id ?? null };
+    } catch (err) {
+      console.error('[history] checkpoint failed', err);
+      pushToast(tUi('history.checkpointFailed'), { variant: 'error' });
+      return null;
+    }
+  }
+
+  /**
+   * Put `body` in place of the note and return what it held until then, which
+   * the history has. `null` when that could not be kept, see
+   * `captureCheckpoint`.
+   */
+  async function replaceNote(bridge: NoteHistoryApi, body: string) {
+    const checkpoint = await captureCheckpoint(bridge);
+    if (!checkpoint) return null;
+    // A sync or a peer can add to the note while the checkpoint is stored.
+    const last = await bridge.currentSnapshot();
+    await bridge.restoreSnapshot(body);
+    if (last === checkpoint.body) return checkpoint;
+    const version = await captureNoteVersion(noteId, noteKind, 'edited', last);
+    return { body: last, checkpointId: version?.id ?? null };
+  }
+
+  /**
    * Apply a restore, identically for every note kind. `body` is the version
    * as it was shown: a sync may have added to it since.
    *   1. capture the live pre-restore state as a version (so it's never lost),
    *   2. replace the live doc with the target version via the editor bridge,
-   *   3. record a 'reverted' version pointing at the target,
-   *   4. offer a one-click Undo back to the pre-restore state.
+   *   3. offer a one-click Undo back to the pre-restore state,
+   *   4. record a 'reverted' version pointing at the target.
    * Returns whether it ran.
    */
   async function applyRestore(
@@ -212,30 +262,11 @@
     }
     restoring = true;
     try {
-      // The editor's snapshot is symmetrical with restoreSnapshot for every
-      // kind (markdown text, or the base64 Yjs envelope), so it doubles as the
-      // checkpoint body and the Undo payload. Markdown owns extra auto-history
-      // bookkeeping and captures this checkpoint itself; other editors keep the
-      // generic fallback.
-      const checkpoint = bridge.captureRestoreCheckpoint
-        ? await bridge.captureRestoreCheckpoint()
-        : await (async () => {
-            const body = await bridge.currentSnapshot();
-            const version = await captureNoteVersion(
-              noteId,
-              noteKind,
-              'edited',
-              body
-            );
-            return { body, checkpointId: version?.id ?? null };
-          })();
-      await bridge.restoreSnapshot(body);
+      const replaced = await replaceNote(bridge, body);
+      if (!replaced) return false;
+      setRestoreUndo(noteId, replaced);
       await captureNoteVersion(noteId, noteKind, 'reverted', body, target.id);
       await refresh();
-      setRestoreUndo(noteId, {
-        body: checkpoint.body,
-        checkpointId: checkpoint.checkpointId
-      });
       return true;
     } catch (err) {
       console.error('[history] restore failed', err);
@@ -258,7 +289,10 @@
     if (!target || !bridge || restoring) return;
     restoring = true;
     try {
-      await bridge.restoreSnapshot(target.body);
+      // The note may hold changes made or synced since the restore, so this
+      // keeps a version too.
+      if (!(await replaceNote(bridge, target.body))) return;
+      clearRestoreUndo(noteId);
       await captureNoteVersion(
         noteId,
         noteKind,
@@ -271,7 +305,6 @@
       console.error('[history] undo restore failed', err);
     } finally {
       restoring = false;
-      clearRestoreUndo(noteId);
     }
   }
 

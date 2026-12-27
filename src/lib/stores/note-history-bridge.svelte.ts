@@ -23,6 +23,7 @@ export interface NoteHistoryApi {
    * Capture the pre-restore state and return the body to use for Undo. Editors
    * with their own auto-history bookkeeping can implement this so the explicit
    * checkpoint and their pending idle/threshold capture state stay in sync.
+   * Rejects when the version could not be kept, which stops the restore.
    */
   captureRestoreCheckpoint?: () => RestoreUndo | Promise<RestoreUndo>;
   /**
