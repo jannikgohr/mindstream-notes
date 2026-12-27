@@ -11,13 +11,16 @@
  * character used to fall out of the link.
  */
 
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Schema, type Node as ProseNode } from '@milkdown/kit/prose/model';
 import { EditorState, TextSelection } from '@milkdown/kit/prose/state';
 import { EditorView } from '@milkdown/kit/prose/view';
 import { wikilinkDecorationPlugin } from './decoration';
 import { noteHref } from '../../wikilink-href';
 import type { WikilinkBridge } from '../../wikilink-bridge.svelte';
+import type { NoteSummary } from '$lib/api';
+import { subscribeOpenNoteRequest } from '$lib/stores/open-note-intent.svelte';
+import { tree } from '$lib/stores/tree.svelte';
 
 const schema = new Schema({
   nodes: {
@@ -361,5 +364,67 @@ describe('note-link navigation guard', () => {
     const event = new MouseEvent('click', { bubbles: true, cancelable: true });
     view.dom.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(false);
+  });
+});
+
+describe('a `[[Title]]` typed out', () => {
+  it('opens the note edited last, though the paragraph is not drawn again', () => {
+    const view = makeView(
+      schema.node('doc', null, [
+        schema.node('paragraph', null, [schema.text('[[Plan]]')])
+      ])
+    );
+    const row = (id: string, modified: string) =>
+      ({ id, title: 'Plan', modified, trashed: false }) as NoteSummary;
+    tree.collectionsById = {};
+    tree.notesById = {
+      a: row('a', '2026-01-01T00:00:00Z'),
+      b: row('b', '2026-02-01T00:00:00Z')
+    };
+    const opened = vi.fn();
+    const stop = subscribeOpenNoteRequest((id) => opened(id));
+    const click = () => {
+      const event = new MouseEvent('click', { ctrlKey: true });
+      const target = view.dom.querySelector('.wikilink')!;
+      Object.defineProperty(event, 'target', { value: target });
+      view.someProp('handleClick', (f) => f(view, 1, event));
+    };
+    click();
+    tree.patchNote('a', row('a', '2026-03-01T00:00:00Z'), true);
+    click();
+    stop();
+    expect(opened.mock.calls.flat()).toEqual(['b', 'a']);
+  });
+});
+
+describe('the icon of a link whose note is in the trash', () => {
+  it('keeps its tooltip when a deletion draws it anew in another paragraph', () => {
+    tree.ready = true;
+    tree.collectionsById = {};
+    tree.notesById = {
+      'note-1': { id: 'note-1', title: 'Gone', trashed: true } as NoteSummary
+    };
+    const line = (text: string) =>
+      schema.node('paragraph', null, [schema.text(text)]);
+    const last = makeDoc('See ', 'Gone', '').firstChild!;
+    const doc = schema.node('doc', null, [
+      line('See old'),
+      ...['two', 'three', 'four', 'five'].map(line),
+      last
+    ]);
+    const view = makeView(doc);
+    const icon = () => view.dom.querySelector('.note-link-target-icon')!;
+    const before = icon();
+    const cleared = vi.spyOn(HTMLElement.prototype, 'removeEventListener');
+    view.dispatch(
+      view.state.tr.delete(2, doc.content.size - last.nodeSize + 2)
+    );
+    const targets = [...cleared.mock.contexts];
+    cleared.mockRestore();
+    tree.ready = false;
+    expect(view.state.doc.childCount).toBe(1);
+    expect(icon()).not.toBe(before);
+    expect(targets).toContain(before);
+    expect(targets).not.toContain(icon());
   });
 });

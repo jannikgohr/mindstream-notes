@@ -9,11 +9,12 @@
  */
 
 import { Plugin, PluginKey, TextSelection } from '@milkdown/kit/prose/state';
+import type { Node as ProseNode } from '@milkdown/kit/prose/model';
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
-import { tree } from '$lib/stores/tree.svelte';
 import { parseNoteHref } from '../../wikilink-href';
+import { rebuildChangedBlocks } from '../changed-blocks';
 import type { WikilinkBridge } from '../../wikilink-bridge.svelte';
 import {
   noteLinkTarget,
@@ -59,23 +60,25 @@ export function refreshWikilinkDecorations(view: EditorView): void {
   view.dispatch(view.state.tr.setMeta(decorationPluginKey, { refresh: true }));
 }
 
+/** By element: one widget can draw its new icon before the old one goes. */
+const iconCleanup = new WeakMap<Node, () => void>();
+
 /** The icon before a link whose note is not there to open. */
 function targetWidget(pos: number, noteId: string): Decoration | null {
   const target = noteLinkTarget(noteId);
   if (target === 'note') return null;
-  let destroy = () => {};
   return Decoration.widget(
     pos,
     () => {
       const icon = noteLinkTargetIcon(noteId, target);
-      destroy = icon.destroy;
+      iconCleanup.set(icon.dom, icon.destroy);
       return icon.dom;
     },
     {
       side: 1,
       ignoreSelection: true,
       key: `note-link-target:${target}:${noteId}`,
-      destroy: () => destroy()
+      destroy: (dom) => iconCleanup.get(dom)?.()
     }
   );
 }
@@ -337,16 +340,13 @@ export function wikilinkDecorationPlugin(
     }
   }
 
-  function build(
-    doc: Parameters<typeof DecorationSet.create>[0]
-  ): DecorationSet {
+  function build(doc: ProseNode, from: number, to: number): Decoration[] {
     const decos: Decoration[] = [];
     // A link split over several text nodes (part of it bold, say) gets one
     // icon, before its first node.
     let link: { href: string; end: number } | null = null;
-    // descendants over textblocks; wikilinks span only text within one
-    // block (the regex forbids \n).
-    doc.descendants((node, pos) => {
+    // Wikilinks span only text within one block (the regex forbids \n).
+    doc.nodesBetween(from, to, (node, pos) => {
       if (!node.isText || !node.text) return;
       const text = node.text;
       const noteLinkMark = node.marks.find((mark) =>
@@ -381,17 +381,19 @@ export function wikilinkDecorationPlugin(
         const from = pos + m.index;
         const to = from + m[0].length;
         const title = m[1].trim();
-        const id = resolveNoteIdByTitle(title);
-        const attrs: Record<string, string> = {
-          class: 'wikilink wikilink-legacy',
-          'data-wikilink-title': title
-        };
-        if (id) attrs['data-note-id'] = id;
-        decos.push(Decoration.inline(from, to, attrs));
+        decos.push(
+          Decoration.inline(from, to, {
+            class: 'wikilink wikilink-legacy',
+            'data-wikilink-title': title
+          })
+        );
       }
     });
-    return DecorationSet.create(doc, decos);
+    return decos;
   }
+
+  const buildAll = (doc: ProseNode) =>
+    DecorationSet.create(doc, build(doc, 0, doc.content.size));
 
   return new Plugin({
     key: decorationPluginKey,
@@ -464,11 +466,12 @@ export function wikilinkDecorationPlugin(
     },
     state: {
       init(_, state) {
-        return build(state.doc);
+        return buildAll(state.doc);
       },
-      apply(tr, prev) {
-        if (!tr.docChanged && !tr.getMeta(decorationPluginKey)) return prev;
-        return build(tr.doc);
+      apply(tr, prev: DecorationSet) {
+        if (tr.getMeta(decorationPluginKey)) return buildAll(tr.doc);
+        if (!tr.docChanged) return prev;
+        return rebuildChangedBlocks(prev, tr.before, tr.doc, build);
       }
     },
     props: {
@@ -577,17 +580,11 @@ export function wikilinkDecorationPlugin(
         const noteId = linkEl.getAttribute('data-note-id');
         // A link that names its note never falls back to its title, which
         // could open some other note of that name.
-        if (noteId && linkEl.classList.contains('wikilink-note-link')) {
+        if (noteId) {
           event.preventDefault();
           bridge.cancel();
           if (!followMissingNoteLink(noteId))
             requestOpenNote(noteId, { preview: true });
-          return true;
-        }
-        if (noteId && tree.isLive(noteId)) {
-          event.preventDefault();
-          bridge.cancel();
-          requestOpenNote(noteId, { preview: true });
           return true;
         }
         const title = linkEl.getAttribute('data-wikilink-title');
