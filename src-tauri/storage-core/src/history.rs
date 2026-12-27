@@ -281,6 +281,8 @@ pub struct PreparedVersion {
     compressed: Vec<u8>,
     size: i64,
     origin: VersionOrigin,
+    /// Goes in place of the row with its id, see [`REMOTE_STEP_MS`].
+    replaces: bool,
 }
 
 /// Decide whether `markdown` creates a new version and, if so, pre-compute and
@@ -339,6 +341,7 @@ pub fn prepare_version(
         compressed: compress(markdown)?,
         size: markdown.len() as i64,
         origin,
+        replaces: false,
     }))
 }
 
@@ -386,8 +389,16 @@ fn insert_and_cap(conn: &Connection, prepared: PreparedVersion) -> AppResult<Ver
         None
     };
 
+    if prepared.replaces {
+        // Not INSERT OR REPLACE, which skips the delete trigger the asset
+        // sweep relies on.
+        conn.execute(
+            "DELETE FROM note_versions WHERE id = ?1",
+            params![prepared.id],
+        )?;
+    }
     conn.execute(
-        "INSERT OR REPLACE INTO note_versions
+        "INSERT INTO note_versions
             (id, note_id, created, note_kind, action, label, ref_version_id,
              ref_created, words_added, words_removed, tokens_added,
              tokens_removed, body, size, origin)
@@ -734,6 +745,7 @@ pub fn after_pull(
             prepared = PreparedVersion {
                 id,
                 created,
+                replaces: true,
                 ..step
             };
         }
@@ -811,6 +823,60 @@ mod tests {
         .unwrap();
         pull("here and there");
         assert_eq!(versions().len(), 5);
+    }
+
+    /// A picture that only the replaced version named is swept, and a full
+    /// history loses no version to a step.
+    #[test]
+    fn a_step_leaves_its_picture_to_the_sweep_and_keeps_a_full_history() {
+        let db = open_memory_for_tests();
+        db.with_conn(|c| {
+            c.execute(
+                "INSERT INTO notes (id, title, note_kind, body, created, modified)
+                 VALUES ('n', 'N', 'markdown', 'version 0', 1, 1)",
+                [],
+            )?;
+            for i in 0..MAX_VERSIONS_PER_NOTE - 1 {
+                capture(c, "n", "markdown", "edited", None, &format!("version {i}"))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let pull = |body: &str| {
+            let before = BeforePull::Clean {
+                latest: latest_snapshot(&db, "n").unwrap(),
+                seq: None,
+            };
+            db.with_conn(|c| {
+                c.execute("UPDATE notes SET body = ?1 WHERE id = 'n'", [body])?;
+                // The note's own trigger asks for a sweep too.
+                c.execute("DELETE FROM asset_sweep_notes", [])?;
+                after_pull(c, "n", before)
+            })
+            .unwrap()
+            .unwrap()
+        };
+        let ids = || {
+            db.with_conn(|c| Ok(list(c, "n")?.into_iter().map(|v| v.id).collect::<Vec<_>>()))
+                .unwrap()
+        };
+
+        let first = pull("![](mindstream-asset://a_1)");
+        let full = ids();
+        assert_eq!(full.len() as i64, MAX_VERSIONS_PER_NOTE);
+        let next = pull("the picture is gone");
+        assert_eq!(next.id, first.id);
+        assert_eq!(ids(), full);
+        let to_sweep: i64 = db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT count(*) FROM asset_sweep_notes WHERE note_id = 'n'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(to_sweep, 1);
     }
 
     /// A caller's transaction, such as a pull's, commits no version whose
