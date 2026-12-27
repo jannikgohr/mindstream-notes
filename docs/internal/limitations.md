@@ -90,6 +90,9 @@ restored. It is not synced, and it is cleared on app reload. It persists across
 panel remounts (so a tree/sync refresh a few seconds after the restore's save
 doesn't wipe it mid-view), but it is not durable state. Undo itself re-applies
 the pre-restore body as another normal restore, so it is collab- and sync-safe.
+That also removes what arrived after the restore, so Undo captures a version
+first, as a restore does. Neither goes on when that version cannot be stored
+(`captureCheckpoint` in `NoteHistorySection.svelte`).
 
 ### Binary checkpoint does a UI-thread encode on explicit restore — _known limitation_
 
