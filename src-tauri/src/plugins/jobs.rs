@@ -633,7 +633,7 @@ pub fn note_data_carried(
     db: tauri::State<'_, Db>,
     note_id: String,
 ) -> CommandResult<Vec<plugin_data::Carried>> {
-    Ok(db.with_conn(|c| Ok(plugin_data::carried(c, &note_id)?))?)
+    Ok(db.read(|c| Ok(plugin_data::carried(c, &note_id)?))?)
 }
 
 /// The note `openOrCreateNote` with `match` opens: the plugin's oldest note

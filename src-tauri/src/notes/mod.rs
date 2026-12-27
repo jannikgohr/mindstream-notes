@@ -71,7 +71,7 @@ pub fn deleted_notes_among(
     db: tauri::State<'_, Db>,
     ids: Vec<String>,
 ) -> CommandResult<Vec<String>> {
-    db.with_conn(|c| mindstream_storage_core::deleted_notes::among(c, &ids).map_err(Into::into))
+    db.read(|c| mindstream_storage_core::deleted_notes::among(c, &ids).map_err(Into::into))
         .map_err(Into::into)
 }
 
@@ -86,7 +86,7 @@ pub fn list_notes(
 
 #[tauri::command]
 pub fn load_note(db: tauri::State<'_, Db>, id: String) -> CommandResult<Note> {
-    db.with_conn(|c| load(c, &id)).map_err(Into::into)
+    db.read(|c| load(c, &id)).map_err(Into::into)
 }
 
 #[tauri::command]
@@ -95,6 +95,7 @@ pub fn create_note(
     input: CreateNote,
     source_note_id: Option<String>,
 ) -> CommandResult<Note> {
+    let _turn = crate::db::turn();
     db.with_conn(|c| match source_note_id {
         Some(source) => {
             mindstream_storage_core::notes::create_from(c, input, &source).map_err(Into::into)
@@ -106,6 +107,7 @@ pub fn create_note(
 
 #[tauri::command]
 pub fn save_note(db: tauri::State<'_, Db>, input: UpdateNote) -> CommandResult<SavedNote> {
+    let _turn = crate::db::turn();
     db.with_conn_mut(|c| save(c, input)).map_err(Into::into)
 }
 
@@ -118,22 +120,28 @@ pub fn save_note_bytes(
 ) -> CommandResult<SavedNote> {
     let (mut input, state) = crate::assets::binary::decode::<UpdateNote>(request.body())?;
     input.yrs_state = Some(state);
+    let _turn = crate::db::turn();
     db.with_conn_mut(|c| save(c, input)).map_err(Into::into)
 }
 
 #[tauri::command]
 pub fn trash_note(db: tauri::State<'_, Db>, id: String) -> CommandResult<()> {
+    let _turn = crate::db::turn();
     db.with_conn(|c| trash(c, &id)).map_err(Into::into)
 }
 
 #[tauri::command]
 pub fn restore_note(db: tauri::State<'_, Db>, id: String) -> CommandResult<()> {
+    let _turn = crate::db::turn();
     db.with_conn(|c| restore(c, &id)).map_err(Into::into)
 }
 
 #[tauri::command]
-pub fn purge_note(db: tauri::State<'_, Db>, id: String) -> CommandResult<()> {
-    db.with_conn(|c| purge(c, &id)).map_err(Into::into)
+pub async fn purge_note<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    id: String,
+) -> CommandResult<()> {
+    crate::db::in_turn(app, move |db| db.with_conn(|c| purge(c, &id))).await
 }
 
 #[tauri::command]

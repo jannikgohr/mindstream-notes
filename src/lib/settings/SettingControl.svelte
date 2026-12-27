@@ -1,3 +1,10 @@
+<script module lang="ts">
+  import { SvelteSet } from 'svelte/reactivity';
+
+  /** Actions still at work. Outlives the dialog, which can close meanwhile. */
+  const runningActions = new SvelteSet<string>();
+</script>
+
 <script lang="ts">
   /**
    * Renders one row of the settings dialog: label + optional description
@@ -173,15 +180,19 @@
     saveSecret();
   });
 
-  function fireAction(event: MouseEvent) {
+  async function fireAction(event: MouseEvent) {
     if (setting.type !== 'button' || !setting.actionId) return;
-    const fn = SETTING_ACTIONS[setting.actionId];
-    if (fn) {
-      // WebKit does not always focus buttons on pointer clicks. Establish the
-      // action's trigger before a dialog snapshots where focus should return.
-      if (event.currentTarget instanceof HTMLElement)
-        event.currentTarget.focus();
-      void fn();
+    const id = setting.actionId;
+    const fn = SETTING_ACTIONS[id];
+    if (!fn || runningActions.has(id)) return;
+    // WebKit does not always focus buttons on pointer clicks. Establish the
+    // action's trigger before a dialog snapshots where focus should return.
+    if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus();
+    runningActions.add(id);
+    try {
+      await fn();
+    } finally {
+      runningActions.delete(id);
     }
   }
 
@@ -604,7 +615,19 @@
       />
     {:else if setting.type === 'button'}
       {@const s = setting as ButtonSetting}
-      <Button variant={s.variant ?? 'default'} size="sm" onclick={fireAction}>
+      {@const running = runningActions.has(s.actionId ?? '')}
+      <!-- Not `disabled`: the action's dialogs return the focus to it. -->
+      <Button
+        variant={s.variant ?? 'default'}
+        size="sm"
+        aria-busy={running}
+        aria-disabled={running}
+        class="aria-disabled:cursor-wait aria-disabled:opacity-60"
+        onclick={fireAction}
+      >
+        {#if running}
+          <Loader2 class="animate-spin" aria-hidden="true" />
+        {/if}
         {label}
       </Button>
     {/if}

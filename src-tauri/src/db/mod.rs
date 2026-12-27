@@ -1,17 +1,23 @@
 //! The vault's SQLite connection, opened from a file. The lock around it is
 //! [`mindstream_storage_core::db::Db`], which the sync engine takes too.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use mindstream_storage_core::migrations::{lineage, Lineage};
 use rusqlite::{config::DbConfig, Connection, OpenFlags};
+use tauri::{AppHandle, Manager, Runtime};
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, CommandError, CommandResult};
+use crate::vault_jobs::Jobs;
 
 pub mod migrations;
 
 // Fields drop in declaration order: close SQLite before releasing ownership.
 pub struct Db {
+    /// `None` when it could not be opened, and for a database in memory.
+    reader: Option<Mutex<Connection>>,
+    path: Option<PathBuf>,
     conn: mindstream_storage_core::db::Db,
     _ownership: Option<crate::storage_locks::VaultLock>,
     /// This open created the database.
@@ -79,6 +85,58 @@ fn open_current(path: &Path) -> AppResult<Connection> {
     Ok(Connection::open(path)?)
 }
 
+/// A read-only connection to the open database at `path`. It sees what was
+/// committed last and waits for neither the app's connection nor a write
+/// that is under way, which is what WAL is for.
+fn reader(path: &Path) -> AppResult<Connection> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    conn.pragma_update(None, "cache_size", -2000_i64)?;
+    Ok(conn)
+}
+
+/// Held by work that changes the vault, for as long as it does.
+static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Waits until every change that arrived before this one is made. For the
+/// quick changes that stay on the main thread.
+pub fn turn() -> tokio::sync::MutexGuard<'static, ()> {
+    TURN.blocking_lock()
+}
+
+/// Runs work on the vault that can take a while, off the main thread, so that
+/// the window stays usable. Closing the vault waits for it.
+pub async fn off_main<R: Runtime, T: Send + 'static>(
+    app: AppHandle<R>,
+    work: impl FnOnce(&Db) -> AppResult<T> + Send + 'static,
+) -> CommandResult<T> {
+    let job = app.state::<Jobs>().enter()?;
+    run(app, job, work).await
+}
+
+/// [`off_main`] for work that changes the vault: such changes are made in the
+/// order they arrived.
+pub async fn in_turn<R: Runtime, T: Send + 'static>(
+    app: AppHandle<R>,
+    work: impl FnOnce(&Db) -> AppResult<T> + Send + 'static,
+) -> CommandResult<T> {
+    let job = app.state::<Jobs>().enter()?;
+    let turn = TURN.lock().await;
+    run(app, (job, turn), work).await
+}
+
+async fn run<R: Runtime, T: Send + 'static>(
+    app: AppHandle<R>,
+    held: impl Send + 'static,
+    work: impl FnOnce(&Db) -> AppResult<T> + Send + 'static,
+) -> CommandResult<T> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _held = held;
+        work(&app.state::<Db>()).map_err(Into::into)
+    })
+    .await
+    .map_err(|e| CommandError::task(format!("vault task: {e}")))?
+}
+
 pub(crate) fn sidecar(file: &Path, suffix: &str) -> std::path::PathBuf {
     let mut name = file.as_os_str().to_os_string();
     name.push(suffix);
@@ -102,7 +160,18 @@ impl Db {
         // `sync::changes`.
         crate::sync::forget_account_cursor(&conn)?;
         mindstream_storage_core::trash_retention::forget_reading(&conn)?;
+        let path = conn
+            .path()
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from);
+        let reader = path.as_deref().and_then(|path| {
+            reader(path)
+                .inspect_err(|err| log::warn!("[db] no separate connection for reads: {err}"))
+                .ok()
+        });
         Ok(Self {
+            reader: reader.map(Mutex::new),
+            path,
             conn: mindstream_storage_core::db::Db::new(conn),
             _ownership: None,
             created,
@@ -121,6 +190,25 @@ impl Db {
 
     pub fn into_inner(self) -> Connection {
         self.conn.into_inner()
+    }
+
+    /// A read-only connection of its own for a long read, so that the app goes
+    /// on using the vault meanwhile.
+    pub fn open_reader(&self) -> AppResult<Connection> {
+        let path = self.path.as_deref();
+        reader(path.ok_or_else(|| AppError::InvalidArg("the database has no file".into()))?)
+    }
+
+    /// A short read the user waits for, such as opening a note. It does not
+    /// wait for a long write that holds the connection.
+    pub fn read<R>(&self, f: impl FnOnce(&Connection) -> AppResult<R>) -> AppResult<R> {
+        let Some(reader) = &self.reader else {
+            return self.with_conn(f);
+        };
+        let conn = reader.lock().unwrap_or_else(|err| err.into_inner());
+        // One transaction, so that several statements see the same state.
+        let tx = conn.unchecked_transaction()?;
+        f(&tx)
     }
 
     /// Run a closure against the connection (read).
@@ -155,6 +243,8 @@ pub use mindstream_storage_core::db::cut_in;
 #[cfg(test)]
 pub fn open_memory_for_tests() -> Db {
     Db {
+        reader: None,
+        path: None,
         conn: mindstream_storage_core::db::open_memory_for_tests(),
         _ownership: None,
         created: true,
@@ -273,6 +363,40 @@ mod tests {
             .into_iter()
             .filter(|name| name.starts_with("mindstream-obsolete-") && name.ends_with(".db"))
             .collect()
+    }
+
+    /// A long write holds the app's connection. Reads that go around it still
+    /// answer, with what was committed last.
+    #[test]
+    fn reads_do_not_wait_for_a_long_write() {
+        let (dir, path) = temp_db();
+        let db = Db::open(&path).unwrap();
+        let folders = |conn: &Connection| {
+            Ok(conn.query_row("SELECT COUNT(*) FROM collections", [], |r| {
+                r.get::<_, i64>(0)
+            })?)
+        };
+        let add = |conn: &Connection, id: &str| {
+            conn.execute(
+                "INSERT INTO collections (id, name, created, modified) VALUES (?1, ?1, 1, 1)",
+                [id],
+            )
+        };
+        let before = db.read(folders).unwrap();
+        db.with_conn_mut(|conn| {
+            add(conn, "first")?;
+            let tx = conn.transaction()?;
+            add(&tx, "second")?;
+            assert_eq!(db.read(folders)?, before + 1);
+            assert_eq!(folders(&db.open_reader()?)?, before + 1);
+            Ok(tx.commit()?)
+        })
+        .unwrap();
+        assert_eq!(db.read(folders).unwrap(), before + 2);
+        assert!(db.read(|conn| Ok(add(conn, "third")?)).is_err());
+        drop(db);
+        assert_eq!(files(&dir), ["mindstream.db"], "the WAL was folded in");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// A database from before the baseline: no application id.

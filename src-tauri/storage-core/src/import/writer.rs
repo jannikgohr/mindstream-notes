@@ -151,37 +151,6 @@ pub fn write_folders(
     })
 }
 
-/// Run `insert`, which adds or changes many notes, without the trigger that
-/// indexes each when the next is marked, then index them in one statement.
-/// FTS5 flushes its pending index at every statement savepoint. The trigger
-/// returns in the same transaction.
-pub(crate) fn index_search_after<T>(
-    conn: &Connection,
-    insert: impl FnOnce() -> AppResult<T>,
-) -> AppResult<T> {
-    let trigger: Option<String> = conn
-        .query_row(
-            "SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = 'note_search_settle'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(trigger) = trigger else {
-        return insert();
-    };
-    conn.execute_batch("DROP TRIGGER note_search_settle")?;
-    let inserted = insert().and_then(|value| {
-        crate::search::settle(conn)?;
-        Ok(value)
-    });
-    // A failure such as a full disk can roll the whole transaction back, and
-    // the trigger with it. The insert's error is then the one to report.
-    let restored = conn.execute_batch(&trigger);
-    let value = inserted?;
-    restored?;
-    Ok(value)
-}
-
 /// Write one batch of notes, their tags, and their attachments.
 pub fn write_batch(
     store: &impl ImportStore,
@@ -195,7 +164,7 @@ pub fn write_batch(
     }
     store.with_conn_mut(|conn| {
         let tx = Batch::begin(conn)?;
-        let outcome = index_search_after(&tx, || {
+        let outcome = crate::search::index_after(&tx, || {
             write_notes(&tx, batch, destination, scope, positions)
         })?;
         tx.commit()?;
@@ -365,7 +334,7 @@ pub fn write_placeholders(
     store.with_conn_mut(|conn| {
         let tx = Batch::begin(conn)?;
         let now = crate::time::now_ms();
-        index_search_after(&tx, || {
+        crate::search::index_after(&tx, || {
             let mut stmt = tx.prepare_cached(
                 "INSERT INTO notes(id, parent_collection_id, title, body, position,
                                    created, modified, note_kind, space_id)

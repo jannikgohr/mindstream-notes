@@ -118,6 +118,9 @@ pub async fn remove_collection_member(
     Ok(())
 }
 
-pub fn get_collection_share_state(db: &Db, collection_id: &str) -> AppResult<CollectionShareState> {
-    db.with_conn(|conn| local_share_state(conn, collection_id))
+pub fn get_collection_share_state(
+    conn: &Connection,
+    collection_id: &str,
+) -> AppResult<CollectionShareState> {
+    local_share_state(conn, collection_id)
 }

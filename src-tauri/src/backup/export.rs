@@ -58,18 +58,15 @@ pub(super) async fn backup_now_inner(app: AppHandle) -> AppResult<Option<BackupR
 
     let job = app.state::<crate::vault_jobs::Jobs>().enter()?;
     let session = auth::read_session_info(&app)?;
-    // The DB lock is sync; run the export on a blocking thread so the
-    // async dialog future stays cooperative. Reach for the Db state
-    // inside the closure since `tauri::State` isn't `Send`.
+    // The backup reads over a connection of its own: while it held the app's
+    // one, the window froze at the next command.
     let app_for_blocking = app.clone();
     let report = tauri::async_runtime::spawn_blocking(move || -> AppResult<BackupReport> {
         let _job = job;
-        let db = app_for_blocking.state::<Db>();
+        let conn = app_for_blocking.state::<Db>().open_reader()?;
         #[cfg(not(target_os = "android"))]
         {
-            db.with_conn_mut(|conn| {
-                run_backup(&app_for_blocking, conn, &destination, session.as_ref())
-            })
+            run_backup(&app_for_blocking, &conn, &destination, session.as_ref())
         }
         #[cfg(target_os = "android")]
         {
@@ -83,9 +80,7 @@ pub(super) async fn backup_now_inner(app: AppHandle) -> AppResult<Option<BackupR
             fs::create_dir_all(&directory)?;
             let _cleanup = DirectoryCleanup(directory.clone());
             let destination = directory.join("backup.zip");
-            let mut report = db.with_conn_mut(|conn| {
-                run_backup(&app_for_blocking, conn, &destination, session.as_ref())
-            })?;
+            let mut report = run_backup(&app_for_blocking, &conn, &destination, session.as_ref())?;
             let mut options = tauri_plugin_fs::OpenOptions::new();
             options.write(true).create(true).truncate(true);
             let mut output = app_for_blocking.fs().open(file_path.clone(), options)?;
@@ -101,7 +96,7 @@ pub(super) async fn backup_now_inner(app: AppHandle) -> AppResult<Option<BackupR
 
 pub(super) fn run_backup(
     app: &AppHandle,
-    conn: &mut Connection,
+    conn: &Connection,
     destination: &Path,
     session: Option<&auth::SessionInfo>,
 ) -> AppResult<BackupReport> {
@@ -117,7 +112,7 @@ pub(super) fn run_backup(
 pub(super) fn run_backup_at(
     root: &Path,
     vault: &Path,
-    conn: &mut Connection,
+    conn: &Connection,
     destination: &Path,
     session: Option<&auth::SessionInfo>,
 ) -> AppResult<BackupReport> {
@@ -144,6 +139,10 @@ pub(super) fn run_backup_at(
     let resources_dir = staging_dir.join(format!("resources-{}", uuid::Uuid::new_v4()));
     let _resources_cleanup = DirectoryCleanup(resources_dir.clone());
 
+    // The files first: they are copied in a moment, the database can take a
+    // minute, and the two belong to one point in time as nearly as possible.
+    let resources = portable::capture(root, vault, conn, &resources_dir)?;
+
     let staging_db_str = staging_db
         .to_str()
         .ok_or_else(|| AppError::InvalidArg("staging path is not valid UTF-8".into()))?;
@@ -162,7 +161,6 @@ pub(super) fn run_backup_at(
     let identity = session_identity(&snapshot, session)?;
     drop(snapshot);
 
-    let resources = portable::capture(root, vault, conn, &resources_dir)?;
     portable::sanitize_database(&staging_db, Some(&resources_dir))?;
 
     let manifest = Manifest::for_snapshot(

@@ -13,24 +13,24 @@ use sha2::{Digest, Sha256};
 /// write the sentinel. JS reads the returned flag and prompts the
 /// user to relaunch; the boot hook does the swap.
 #[tauri::command]
-pub fn import_restore(
+pub async fn import_restore(
     app: AppHandle,
     token: String,
     same_account: bool,
     include_device: Option<bool>,
 ) -> CommandResult<RestoreStaged> {
-    let _job = app.state::<crate::vault_jobs::Jobs>().enter()?;
     let app_data = crate::paths::app_data_dir(&app)?;
     let dir = portable::token_directory(&imports_staging_root(&app)?, &token)?;
-    Ok(app.state::<Db>().with_conn(|live| {
+    crate::db::off_main(app, move |db| {
         stage_restore_at(
             &app_data,
             &dir,
-            live,
+            &db.open_reader()?,
             same_account,
             include_device.unwrap_or(false),
         )
-    })?)
+    })
+    .await
 }
 
 pub(super) fn stage_restore_at(

@@ -3,7 +3,7 @@
 //! Merge never restores sync identity — every imported row lands
 //! detached, so the next sync re-homes it under this account.
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, types::ToSqlOutput, Connection, OptionalExtension};
 use serde::Serialize;
 
 use crate::asset_hash::content_hash;
@@ -101,159 +101,43 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
     }
 
     // ---- Notes ----
-    let mut stmt = backup.prepare(
-        "SELECT id, parent_collection_id, title, body, position, created, modified,
-                trashed_at, yrs_state, note_kind, tags_state, unknown_fields,
-                plugin_data_state, payload_schema
-         FROM notes",
-    )?;
-    let note_rows = stmt
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, Option<String>>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, i64>(4)?,
-                r.get::<_, i64>(5)?,
-                r.get::<_, i64>(6)?,
-                r.get::<_, Option<i64>>(7)?,
-                r.get::<_, Option<Vec<u8>>>(8)?,
-                r.get::<_, String>(9)?,
-                r.get::<_, Option<Vec<u8>>>(10)?,
-                r.get::<_, Option<Vec<u8>>>(11)?,
-                r.get::<_, Option<Vec<u8>>>(12)?,
-                r.get::<_, Option<i64>>(13)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    drop(stmt);
-
-    let mut notes_added = 0u32;
-    let mut notes_orphaned = 0u32;
-    for (
-        id,
-        parent,
-        title,
-        body,
-        position,
-        created,
-        modified,
-        trashed_at,
-        yrs_state,
-        note_kind,
-        tags_state,
-        unknown,
-        plugin_data_state,
-        payload_schema,
-    ) in &note_rows
+    // Which are missing comes first, from their ids alone, so that only those
+    // are read, one at a time: a vault's bodies, states and attachments do not
+    // fit in memory together.
+    let mut missing = Vec::new();
     {
-        let exists: Option<i64> = tx
-            .query_row("SELECT 1 FROM notes WHERE id = ?1", params![id], |r| {
-                r.get(0)
-            })
-            .optional()?;
-        if exists.is_some() {
-            continue;
-        }
-        // Resolve parent against the merged collections; drop to root
-        // if it doesn't exist (matches the user's chosen orphan policy).
-        let resolved_parent: Option<String> = if let Some(parent_id) = parent {
-            let parent_present: Option<i64> = tx
-                .query_row(
-                    "SELECT 1 FROM collections WHERE id = ?1",
-                    params![parent_id],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if parent_present.is_some() {
-                Some(parent_id.clone())
-            } else {
-                notes_orphaned += 1;
-                None
+        let mut ids = backup.prepare("SELECT id FROM notes ORDER BY rowid")?;
+        let mut here = tx.prepare("SELECT 1 FROM notes WHERE id = ?1")?;
+        for id in ids.query_map([], |r| r.get::<_, String>(0))? {
+            let id = id?;
+            if !here.exists([&id])? {
+                missing.push(id);
             }
-        } else {
-            None
-        };
-
-        crate::sharing::ensure_parent_writable(&tx, resolved_parent.as_deref())?;
-        tx.execute(
-            "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                                created, modified, note_kind, trashed_at,
-                                yrs_state, tags_state, unknown_fields,
-                                plugin_data_state, payload_schema)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
-            params![
-                id,
-                resolved_parent,
-                title,
-                body,
-                position,
-                created,
-                modified,
-                note_kind,
-                trashed_at,
-                yrs_state,
-                tags_state,
-                unknown,
-                plugin_data_state,
-                payload_schema,
-            ],
-        )?;
-        notes_added += 1;
-
-        // Bring this note's tags along.
-        let mut tag_stmt = backup.prepare("SELECT tag FROM note_tags WHERE note_id = ?1")?;
-        let tag_rows = tag_stmt.query_map(params![id], |r| r.get::<_, String>(0))?;
-        for tag in tag_rows {
-            let tag = tag?;
-            // INSERT OR IGNORE because the PK is (note_id, tag).
-            tx.execute(
-                "INSERT OR IGNORE INTO note_tags(note_id, tag) VALUES (?1, ?2)",
-                params![id, tag],
-            )?;
         }
-        // A new row, so the favourite goes up under the current account.
-        let favourite: Option<(i64, Option<Vec<u8>>)> = backup
-            .query_row(
-                "SELECT created, unknown_fields FROM favourites WHERE id = ?1",
-                params![id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        if let Some((created, unknown)) = favourite {
-            tx.execute(
-                "INSERT OR IGNORE INTO favourites(id, created, unknown_fields) VALUES (?1, ?2, ?3)",
-                params![id, created, unknown],
-            )?;
-        }
+    }
+    let notes_added = missing.len() as u32;
+    let mut notes_orphaned = 0u32;
+    if !missing.is_empty() {
+        crate::search::index_after(&tx, || {
+            for id in &missing {
+                notes_orphaned += u32::from(copy_note(&tx, backup, id)?);
+            }
+            Ok(())
+        })?;
     }
 
     // ---- Assets ----
-    let mut stmt = backup.prepare(
-        "SELECT a.id, COALESCE(a.owning_note_id,
-                    (SELECT r.note_id FROM asset_refs r WHERE r.asset_id = a.id ORDER BY r.note_id LIMIT 1)),
-                a.mime_type, a.bytes, a.size, a.created, a.modified, a.unknown_fields
-         FROM assets a",
-    )?;
-    let asset_rows = stmt
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, Option<String>>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, Vec<u8>>(3)?,
-                r.get::<_, i64>(4)?,
-                r.get::<_, i64>(5)?,
-                r.get::<_, i64>(6)?,
-                r.get::<_, Option<Vec<u8>>>(7)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    drop(stmt);
+    let assets: Vec<(i64, String, Option<String>)> = backup
+        .prepare(
+            "SELECT a.rowid, a.id, COALESCE(a.owning_note_id,
+                        (SELECT r.note_id FROM asset_refs r WHERE r.asset_id = a.id ORDER BY r.note_id LIMIT 1))
+             FROM assets a ORDER BY a.rowid",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
 
     let mut assets_added = 0u32;
-    for (id, owning_note_id, mime, bytes, size, created, modified, unknown) in &asset_rows {
+    for (rowid, id, owning_note_id) in &assets {
         let Some(owning_note_id) = owning_note_id else {
             // A purged creator can leave an unreferenced blob pending the
             // next sweep. It must not prevent the rest of a backup merging.
@@ -263,48 +147,26 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
         // already existed locally with different content, or the user
         // chose merge mode and the note collided). Don't import an
         // orphan blob.
-        let owner_present: Option<i64> = tx
-            .query_row(
-                "SELECT 1 FROM notes WHERE id = ?1",
-                params![owning_note_id],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if owner_present.is_none() {
+        let owner_present = tx
+            .prepare_cached("SELECT 1 FROM notes WHERE id = ?1")?
+            .exists([owning_note_id])?;
+        if !owner_present {
             continue;
         }
         // The attachment goes where its owner is, which is where the notes
         // that show it find it.
-        let exists: Option<i64> = tx
-            .query_row(
+        let exists = tx
+            .prepare_cached(
                 "SELECT 1 FROM assets a JOIN notes n ON n.space_id = a.space_id
                   WHERE n.id = ?2 AND a.id = ?1",
-                params![id, owning_note_id],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if exists.is_some() {
+            )?
+            .exists(params![id, owning_note_id])?;
+        if exists {
             restore_asset_refs(&tx, backup, id)?;
             continue;
         }
         crate::sharing::ensure_note_writable(&tx, owning_note_id)?;
-        tx.execute(
-            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size,
-                                created, modified, content_hash, space_id, unknown_fields)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
-                     (SELECT space_id FROM notes WHERE id = ?2), ?9)",
-            params![
-                id,
-                owning_note_id,
-                mime,
-                bytes,
-                size,
-                created,
-                modified,
-                content_hash(bytes),
-                unknown,
-            ],
-        )?;
+        copy_asset(&tx, backup, *rowid, owning_note_id)?;
         // Lifetime is driven by asset_refs, not by owning_note_id — without a
         // row here the next sweep would free everything the merge just
         // restored.
@@ -357,14 +219,205 @@ pub fn merge_into(live: &mut Connection, backup: &Connection) -> AppResult<Merge
     })
 }
 
-fn restore_asset_refs(live: &Connection, backup: &Connection, asset_id: &str) -> AppResult<()> {
-    let mut refs = backup.prepare("SELECT note_id FROM asset_refs WHERE asset_id = ?1")?;
-    for referrer in refs.query_map(params![asset_id], |r| r.get::<_, String>(0))? {
+/// Copy the note `id`, with its tags and its favourite, out of the backup.
+/// Returns whether its folder is not here, which leaves it at the root.
+fn copy_note(live: &Connection, backup: &Connection, id: &str) -> AppResult<bool> {
+    let mut select = backup.prepare_cached(
+        "SELECT id, parent_collection_id, title, body, position, created, modified,
+                note_kind, trashed_at, yrs_state, tags_state, unknown_fields,
+                plugin_data_state, payload_schema
+         FROM notes WHERE id = ?1",
+    )?;
+    let mut rows = select.query([id])?;
+    let Some(note) = rows.next()? else {
+        return Ok(false);
+    };
+    let parent: Option<String> = note.get(1)?;
+    let folder = match &parent {
+        Some(parent)
+            if live
+                .prepare_cached("SELECT 1 FROM collections WHERE id = ?1")?
+                .exists([parent])? =>
+        {
+            Some(parent)
+        }
+        _ => None,
+    };
+    crate::sharing::ensure_parent_writable(live, folder.map(String::as_str))?;
+    let column = |index| note.get_ref(index).map(ToSqlOutput::Borrowed);
+    live.prepare_cached(
+        "INSERT INTO notes(id, parent_collection_id, title, body, position,
+                           created, modified, note_kind, trashed_at,
+                           yrs_state, tags_state, unknown_fields,
+                           plugin_data_state, payload_schema)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+    )?
+    .execute(params![
+        id,
+        folder,
+        column(2)?,
+        column(3)?,
+        column(4)?,
+        column(5)?,
+        column(6)?,
+        column(7)?,
+        column(8)?,
+        column(9)?,
+        column(10)?,
+        column(11)?,
+        column(12)?,
+        column(13)?,
+    ])?;
+
+    let mut tags = backup.prepare_cached("SELECT tag FROM note_tags WHERE note_id = ?1")?;
+    for tag in tags.query_map([id], |r| r.get::<_, String>(0))? {
+        // INSERT OR IGNORE because the PK is (note_id, tag).
+        live.prepare_cached("INSERT OR IGNORE INTO note_tags(note_id, tag) VALUES (?1, ?2)")?
+            .execute(params![id, tag?])?;
+    }
+    // A new row, so the favourite goes up under the current account.
+    let favourite: Option<(i64, Option<Vec<u8>>)> = backup
+        .prepare_cached("SELECT created, unknown_fields FROM favourites WHERE id = ?1")?
+        .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
+    if let Some((created, unknown)) = favourite {
         live.execute(
-            "INSERT OR IGNORE INTO asset_refs(asset_id, note_id)
-             SELECT ?1, id FROM notes WHERE id = ?2",
-            params![asset_id, referrer?],
+            "INSERT OR IGNORE INTO favourites(id, created, unknown_fields) VALUES (?1, ?2, ?3)",
+            params![id, created, unknown],
         )?;
     }
+    Ok(parent.is_some() && folder.is_none())
+}
+
+/// Copy the attachment in the backup's row `rowid` into the space of `owner`.
+fn copy_asset(live: &Connection, backup: &Connection, rowid: i64, owner: &str) -> AppResult<()> {
+    let mut select = backup.prepare_cached(
+        "SELECT id, mime_type, bytes, size, created, modified, unknown_fields
+         FROM assets WHERE rowid = ?1",
+    )?;
+    let mut rows = select.query([rowid])?;
+    let Some(asset) = rows.next()? else {
+        return Ok(());
+    };
+    let column = |index| asset.get_ref(index).map(ToSqlOutput::Borrowed);
+    let bytes = asset.get_ref(2)?.as_blob().map_err(rusqlite::Error::from)?;
+    live.prepare_cached(
+        "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size,
+                            created, modified, content_hash, space_id, unknown_fields)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+                 (SELECT space_id FROM notes WHERE id = ?2), ?9)",
+    )?
+    .execute(params![
+        column(0)?,
+        owner,
+        column(1)?,
+        bytes,
+        column(3)?,
+        column(4)?,
+        column(5)?,
+        content_hash(bytes),
+        column(6)?,
+    ])?;
     Ok(())
+}
+
+fn restore_asset_refs(live: &Connection, backup: &Connection, asset_id: &str) -> AppResult<()> {
+    let mut refs = backup.prepare_cached("SELECT note_id FROM asset_refs WHERE asset_id = ?1")?;
+    for referrer in refs.query_map(params![asset_id], |r| r.get::<_, String>(0))? {
+        live.prepare_cached(
+            "INSERT OR IGNORE INTO asset_refs(asset_id, note_id)
+             SELECT ?1, id FROM notes WHERE id = ?2",
+        )?
+        .execute(params![asset_id, referrer?])?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::{open_memory_for_tests, statements_of};
+
+    fn vault(notes: &[&str]) -> Connection {
+        let conn = open_memory_for_tests().into_inner();
+        for id in notes {
+            conn.execute(
+                "INSERT INTO notes (id, title, body, position, created, modified)
+                 VALUES (?1, 'Title ' || ?1, 'words of ' || ?1, 0, 1, 1)",
+                [id],
+            )
+            .unwrap();
+            for tag in ["one", "two"] {
+                conn.execute("INSERT INTO note_tags VALUES (?1, ?2)", [id, tag])
+                    .unwrap();
+            }
+            conn.execute(
+                "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, created,
+                                     modified, content_hash, space_id)
+                 VALUES ('of-' || ?1, ?1, 'image/png', x'01', 1, 1, 1, 'h' || ?1, 'vault')",
+                [id],
+            )
+            .unwrap();
+        }
+        conn
+    }
+
+    /// The backup's bodies and attachments are read only for what is missing,
+    /// one row at a time, and the search index gets the new notes together.
+    #[test]
+    fn a_merge_reads_only_what_is_missing_and_indexes_it_once() {
+        let mut backup = vault(&["b", "c", "a", "d"]);
+        let mut live = vault(&["a", "b"]);
+        let wrote = statements_of(&mut live, |live| {
+            let report = merge_into(live, &backup).unwrap();
+            assert_eq!((report.notes_added, report.assets_added), (2, 2));
+        });
+        let read = statements_of(&mut backup, |backup| {
+            merge_into(&mut vault(&["a", "b"]), backup).unwrap();
+        });
+        let count =
+            |ran: &[String], part: &str| ran.iter().filter(|sql| sql.contains(part)).count();
+        assert_eq!(count(&read, "yrs_state"), 2, "{read:#?}");
+        assert_eq!(count(&read, "bytes"), 2, "{read:#?}");
+        assert_eq!(
+            count(&wrote, "DELETE FROM note_search_stale;"),
+            1,
+            "{wrote:#?}"
+        );
+
+        let order: Vec<String> = live
+            .prepare("SELECT id FROM notes ORDER BY rowid")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(order, ["a", "b", "c", "d"]);
+        for query in ["words", "one", "title"] {
+            let hits: i64 = live
+                .query_row(
+                    "SELECT COUNT(*) FROM note_search WHERE note_search MATCH ?1",
+                    [query],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(hits, 4, "{query}");
+        }
+        live.execute_batch("INSERT INTO note_search(note_search) VALUES ('integrity-check')")
+            .unwrap();
+        // The trigger is back, and indexes a changed note at the next change.
+        live.execute_batch(
+            "UPDATE notes SET body = 'other' WHERE id = 'c';
+             UPDATE notes SET body = 'next' WHERE id = 'd'",
+        )
+        .unwrap();
+        let hits: i64 = live
+            .query_row(
+                "SELECT COUNT(*) FROM note_search WHERE note_search MATCH 'other'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(hits, 1);
+    }
 }

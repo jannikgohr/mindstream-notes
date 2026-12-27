@@ -81,9 +81,12 @@ pub(super) async fn import_begin_inner(app: AppHandle) -> AppResult<Option<Impor
             source
         };
         let db = app_for_blocking.state::<Db>();
-        db.with_conn(|live_conn| {
-            stage_import(&app_for_blocking, &source, live_conn, session.as_ref())
-        })
+        stage_import(
+            &app_for_blocking,
+            &source,
+            &db.open_reader()?,
+            session.as_ref(),
+        )
     })
     .await
     .map_err(|e| AppError::InvalidArg(format!("import task: {e}")))??;
@@ -205,11 +208,13 @@ pub(super) fn extract_zip_into(
 /// Drop the staging dir for the given token. Called when the user
 /// cancels the import-choice dialog; safe to call on a stale token.
 #[tauri::command]
-pub fn import_cleanup(app: AppHandle, token: String) -> CommandResult<()> {
-    let _job = app.state::<crate::vault_jobs::Jobs>().enter()?;
+pub async fn import_cleanup(app: AppHandle, token: String) -> CommandResult<()> {
     let dir = portable::token_directory(&imports_staging_root(&app)?, &token)?;
-    if dir.exists() {
-        fs::remove_dir_all(&dir)?;
-    }
-    Ok(())
+    crate::db::off_main(app, move |_| {
+        if dir.exists() {
+            fs::remove_dir_all(&dir)?;
+        }
+        Ok(())
+    })
+    .await
 }

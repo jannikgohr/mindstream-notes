@@ -30,7 +30,7 @@ impl Fixture {
         crate::plugins::packages::install(&fixture.root, &fixture.directory.join("incoming"))
             .unwrap();
         crate::plugins::settings::prepare(&fixture.root, &fixture.vault).unwrap();
-        let mut conn = fixture.database(&fixture.vault);
+        let conn = fixture.database(&fixture.vault);
         crate::notes::create(
             &conn,
             crate::notes::CreateNote {
@@ -96,8 +96,7 @@ impl Fixture {
         )
         .unwrap();
         drop(lock);
-        export::run_backup_at(&fixture.root, &fixture.vault, &mut conn, &fixture.zip, None)
-            .unwrap();
+        export::run_backup_at(&fixture.root, &fixture.vault, &conn, &fixture.zip, None).unwrap();
         fixture
     }
     fn package(&self, path: &Path, script: &str) {
@@ -452,24 +451,93 @@ fn backup_cannot_overwrite_live_storage_and_repeated_exports_replace_a_complete_
     let fixture = Fixture::new();
     let live = fixture.vault.join("mindstream.db");
     let before = restore_file_hash(&live).unwrap();
-    let mut conn = Connection::open(&live).unwrap();
-    assert!(export::run_backup_at(&fixture.root, &fixture.vault, &mut conn, &live, None).is_err());
+    let conn = Connection::open(&live).unwrap();
+    assert!(export::run_backup_at(&fixture.root, &fixture.vault, &conn, &live, None).is_err());
     assert_eq!(restore_file_hash(&live).unwrap(), before);
     export::run_backup_at(
         &fixture.root,
         &fixture.vault,
-        &mut conn,
+        &conn,
         &fixture.vault.join("backups/default.zip"),
         None,
     )
     .unwrap();
-    export::run_backup_at(&fixture.root, &fixture.vault, &mut conn, &fixture.zip, None).unwrap();
+    export::run_backup_at(&fixture.root, &fixture.vault, &conn, &fixture.zip, None).unwrap();
     let (_, target, connection) = fixture.target();
     assert!(
         stage_import_at(&target, &fixture.zip, &connection, None)
             .unwrap()
             .portable
     );
+}
+
+/// The app goes on writing while a backup runs. The backup holds what was
+/// committed when it began and nothing of a write that was under way.
+#[test]
+fn a_backup_made_during_a_write_restores_a_whole_vault() {
+    let fixture = Fixture::new();
+    let db = Db::open(&fixture.vault.join("mindstream.db")).unwrap();
+    let note = |conn: &Connection, title: &str, folder: Option<&str>| {
+        crate::notes::create(
+            conn,
+            crate::notes::CreateNote {
+                title: Some(title.into()),
+                body: Some(format!("Body of {title}")),
+                parent_collection_id: folder.map(Into::into),
+                note_kind: None,
+                tags: vec!["during".into()],
+                plugin_data: None,
+            },
+        )
+    };
+    db.with_conn_mut(|conn| {
+        note(conn, "Committed", None)?;
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT INTO collections (id, name, created, modified) VALUES ('half', 'Half', 1, 1)",
+            [],
+        )?;
+        note(&tx, "Inside", Some("half"))?;
+        export::run_backup_at(
+            &fixture.root,
+            &fixture.vault,
+            &db.open_reader()?,
+            &fixture.zip,
+            None,
+        )?;
+        note(&tx, "Later", Some("half"))?;
+        Ok(tx.commit()?)
+    })
+    .unwrap();
+
+    let (root, vault, conn) = fixture.target();
+    fixture.stage(&vault, &conn, false);
+    drop(conn);
+    fixture.apply(&root, &vault);
+    let restored = Db::open(&vault.join("mindstream.db")).unwrap();
+    restored
+        .with_conn(|conn| {
+            let titles: Vec<String> = conn
+                .prepare("SELECT title FROM notes ORDER BY title")?
+                .query_map([], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            assert_eq!(titles, ["Committed", "Portable note"]);
+            let count = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0));
+            assert_eq!(
+                count("SELECT COUNT(*) FROM collections WHERE id = 'half'")?,
+                0
+            );
+            assert_eq!(count("SELECT COUNT(*) FROM pragma_foreign_key_check")?, 0);
+            mindstream_storage_core::search::settle(conn)?;
+            assert_eq!(
+                count("SELECT COUNT(*) FROM note_search WHERE note_search MATCH 'committed'")?,
+                1
+            );
+            let whole: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+            assert_eq!(whole, "ok");
+            Ok(())
+        })
+        .unwrap();
 }
 
 #[test]

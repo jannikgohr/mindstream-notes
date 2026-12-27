@@ -458,7 +458,7 @@ async fn run(db: &Db, remote: &Remote, request: RemoteRequest) -> AppResult<JsVa
             )
         }
         R::GetCollectionShareState { collection_id } => {
-            json(&sharing::get_collection_share_state(db, &collection_id)?)
+            json(&db.with_conn(|conn| sharing::get_collection_share_state(conn, &collection_id))?)
         }
         R::OpenShareLink { link } => {
             let signed = remote.signed();

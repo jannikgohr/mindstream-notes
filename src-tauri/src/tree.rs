@@ -2,10 +2,11 @@
 use crate::{
     collections,
     db::Db,
-    error::{AppResult, CommandResult},
+    error::{AppResult, CommandError, CommandResult},
     notes,
 };
 use serde::Serialize;
+use tauri::{AppHandle, Manager, Runtime};
 
 #[derive(Serialize)]
 pub struct TreeSnapshot {
@@ -32,8 +33,14 @@ pub fn snapshot_json(db: &Db) -> AppResult<String> {
 const LARGE_TREE_JSON_BYTES: usize = 512 * 1024;
 
 #[tauri::command]
-pub fn load_tree(db: tauri::State<'_, Db>) -> CommandResult<tauri::ipc::Response> {
-    let json = snapshot_json(&db)?;
+pub async fn load_tree<R: Runtime>(app: AppHandle<R>) -> CommandResult<tauri::ipc::Response> {
+    tauri::async_runtime::spawn_blocking(move || response(&app.state::<Db>()))
+        .await
+        .map_err(|e| CommandError::task(format!("tree task: {e}")))?
+}
+
+fn response(db: &Db) -> CommandResult<tauri::ipc::Response> {
+    let json = snapshot_json(db)?;
     if json.len() >= LARGE_TREE_JSON_BYTES {
         db.shrink_memory();
         #[cfg(desktop)]

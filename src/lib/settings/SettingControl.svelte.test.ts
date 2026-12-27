@@ -34,6 +34,7 @@ vi.mock('./i18n.svelte', () => ({
 
 import SettingControl from './SettingControl.svelte';
 import { pushToast } from '$lib/components/toast.svelte';
+import { SETTING_ACTIONS } from './registry.svelte';
 import { resetSettingValue, setSettingValue } from './store.svelte';
 import type { Setting } from './types';
 
@@ -80,6 +81,35 @@ it.each([true, false])(
     expect(help).toHaveBeenCalledOnce();
   }
 );
+
+it('keeps a button busy while its action runs, also in a reopened dialog', async () => {
+  let finish = () => {};
+  const action = vi.fn(() => new Promise<void>((done) => (finish = done)));
+  SETTING_ACTIONS['backup-now'] = action;
+  const setting = {
+    id: 'data.backupNow',
+    scope: 'V',
+    type: 'button',
+    actionId: 'backup-now'
+  } as Setting;
+
+  const { getByRole } = render(SettingControl, { setting });
+  await fireEvent.click(getByRole('button'));
+  cleanup();
+  const button = render(SettingControl, { setting }).getByRole('button');
+  expect(button.getAttribute('aria-busy')).toBe('true');
+  expect(button.getAttribute('aria-disabled')).toBe('true');
+  await fireEvent.click(button);
+  expect(action).toHaveBeenCalledOnce();
+
+  finish();
+  await action.mock.results[0].value;
+  await tick();
+  expect(button.getAttribute('aria-busy')).toBe('false');
+  await fireEvent.click(button);
+  expect(action).toHaveBeenCalledTimes(2);
+  finish();
+});
 
 describe('SettingControl secret', () => {
   const apiKey = {
