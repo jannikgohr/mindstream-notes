@@ -254,9 +254,10 @@ impl MarkdownVaultSource {
         }
     }
 
-    /// Turn `![[a pic.png]]` into `![a pic.png](a%20pic.png)`, and
-    /// `[[a plan.pdf|the plan]]` into `[the plan](a%20plan.pdf)`, so the rest
-    /// of the pipeline sees ordinary markdown.
+    /// Turn `![[a pic.png]]` into `![a pic.png](/a%20pic.png)`, and
+    /// `[[a plan.pdf|the plan]]` into `[the plan](/a%20plan.pdf)`, so the rest
+    /// of the pipeline sees ordinary markdown. The path starts at the vault's
+    /// root, so it names this file from any folder.
     ///
     /// Only what resolves to a real *file* is converted. A link to another
     /// note is left for the wikilink pass, and so is an embed of one
@@ -281,6 +282,9 @@ impl MarkdownVaultSource {
             out.push_str(&rest[..at]);
             rest = &rest[at..];
             let Some(length) = links::wikilink_length(rest) else {
+                if !rest.contains("]]") {
+                    break;
+                }
                 out.push_str("[[");
                 rest = &rest[2..];
                 continue;
@@ -288,13 +292,14 @@ impl MarkdownVaultSource {
             let (link, after) = rest.split_at(length);
             let (target, alias) = links::split_wikilink_alias(&link[2..length - 2]);
             // `[[Plan]]` is a note even next to a file called `Plan`.
-            let path = (is_embed || target.contains('.'))
+            let path = ((is_embed || target.contains('.')) && !links::is_external(target))
                 .then(|| self.resolve_file_link(base_dir, target))
                 .flatten();
             match path {
                 Some(path) => out.push_str(&format!(
-                    "[{}]({})",
-                    links::escape_link_text(alias.filter(|_| !is_embed).unwrap_or(target)),
+                    "[{}](/{})",
+                    links::escape_link_text(alias.filter(|_| !is_embed).unwrap_or(target))
+                        .replace('`', "\\`"),
                     links::encode_path(&path)
                 )),
                 None => out.push_str(link),
@@ -308,10 +313,12 @@ impl MarkdownVaultSource {
     fn resolve_file_link(&self, base_dir: &str, target: &str) -> Option<String> {
         // Obsidian takes the name as it is written, and `![[a.pdf#page=2]]`
         // shows a page of the file.
+        let path = target.split('#').next().unwrap_or_default();
         [
             target.to_string(),
             links::percent_decode(target),
-            target.split('#').next().unwrap_or_default().to_string(),
+            path.to_string(),
+            links::percent_decode(path),
         ]
         .iter()
         .find_map(|path| self.resolve_vault_file(base_dir, path))
@@ -322,9 +329,13 @@ impl MarkdownVaultSource {
         if path.is_empty() || mime::is_markdown(path) {
             return None;
         }
-        [links::rebase(base_dir, path), links::rebase("", path)]
-            .into_iter()
-            .flatten()
+        let dirs = if path.starts_with('/') {
+            ["", base_dir]
+        } else {
+            [base_dir, ""]
+        };
+        dirs.into_iter()
+            .filter_map(|dir| links::rebase(dir, path))
             .find(|candidate| self.files.is_file(candidate))
             .or_else(|| self.attachment_by_name(path))
     }
@@ -350,7 +361,8 @@ impl MarkdownVaultSource {
         let base_dir = parent_dir(note_relative).unwrap_or("");
         let mut seen: Vec<AttachmentRef> = Vec::new();
         for link in links::inline_links(body) {
-            if links::has_scheme(link.target) || seen.iter().any(|a| a.placeholder == link.target) {
+            if links::is_external(link.target) || seen.iter().any(|a| a.placeholder == link.target)
+            {
                 continue;
             }
             let resolved = links::target_spellings(link.target)

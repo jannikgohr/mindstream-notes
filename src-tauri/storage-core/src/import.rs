@@ -29,7 +29,6 @@
 //! is the alias index in [`links::LinkIndex`] — several entries per note,
 //! held for the whole run.
 
-use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rusqlite::Connection;
@@ -441,15 +440,16 @@ fn prepare_item(
         .map(|idx| item.locator[..idx].to_string())
         .unwrap_or_default();
     let mut stats = links::RewriteStats::default();
-    note.body = links::rewrite_links(
-        &note.body,
-        link_index,
-        &links::RewriteContext {
-            options: rewrite_options,
-            base_dir,
-        },
-        &mut stats,
-    );
+    let context = links::RewriteContext {
+        options: rewrite_options,
+        base_dir,
+        files: loaded
+            .attachments
+            .iter()
+            .map(|reference| reference.placeholder.clone())
+            .collect(),
+    };
+    note.body = links::rewrite_links(&note.body, link_index, &context, &mut stats);
     let mut counts = PreparedCounts {
         links_resolved: stats.resolved,
         links_unresolved: stats.unresolved,
@@ -458,13 +458,8 @@ fn prepare_item(
 
     let mut attachments = Vec::new();
     if options.import_attachments {
-        let found: HashSet<&str> = loaded
-            .attachments
-            .iter()
-            .map(|reference| reference.placeholder.as_str())
-            .collect();
-        let mut missing = links::missing_files(&note.body, &found);
-        missing.extend(stats.missing_files);
+        let mut missing = stats.missing_files;
+        missing.extend(links::missing_files(&note.body, &context.files));
         missing.sort();
         missing.dedup();
         counts.attachments_missing = missing.len();

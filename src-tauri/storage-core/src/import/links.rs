@@ -82,11 +82,16 @@ impl LinkIndex {
     /// `Foo Bar`, and only the flattened form brings the two together. Trying
     /// it second means an exact match always wins.
     pub fn resolve(&self, key: &str) -> Option<&str> {
-        if let Some((_, id)) = self.by_alias.get(&normalize_key(key)) {
-            return Some(id.as_str());
-        }
+        self.resolve_exactly(key).or_else(|| {
+            self.by_alias
+                .get(&normalize_title(key))
+                .map(|(_, id)| id.as_str())
+        })
+    }
+
+    fn resolve_exactly(&self, key: &str) -> Option<&str> {
         self.by_alias
-            .get(&normalize_title(key))
+            .get(&normalize_key(key))
             .map(|(_, id)| id.as_str())
     }
 
@@ -191,6 +196,9 @@ pub struct RewriteOptions {
 pub struct RewriteContext {
     pub options: RewriteOptions,
     pub base_dir: String,
+    /// The targets the source has found a file for. They are no note links,
+    /// even where a title comes close: `foo.pdf` next to a note `Foo pdf`.
+    pub files: HashSet<String>,
 }
 
 /// Join a file-relative link target onto the note's directory and normalise
@@ -247,102 +255,83 @@ pub fn rewrite_links(
     rewrite_inline_links(&linked, index, context, stats)
 }
 
-/// A fenced or indented code block, or a code span.
-struct Code {
-    range: Range<usize>,
-    is_block: bool,
-}
-
-/// The code in `body`, in order. A link in it is a literal example.
-fn code_ranges(body: &str) -> Vec<Code> {
-    let bytes = body.as_bytes();
+/// The fenced and indented code blocks in `body`, in order.
+fn code_blocks(body: &str) -> Vec<Range<usize>> {
     let mut found = Vec::new();
-    let mut paragraph_end = 0usize;
     // Indented code can't interrupt a paragraph, and in a list its indent
     // counts from the item's text.
     let mut after_paragraph = false;
-    let mut item_indent = 0usize;
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if i == 0 || bytes[i - 1] == b'\n' {
-            let end = line_end(body, i);
-            let line = Line::parse(&body[i..end]);
-            let block_end = if line.text.is_empty() {
-                after_paragraph = false;
-                None
-            } else if !after_paragraph && line.indent >= item_indent + 4 {
-                Some(end)
-            } else {
-                match line.item_indent {
-                    Some(indent) => item_indent = indent,
-                    None if line.indent == 0 && !after_paragraph => item_indent = 0,
-                    None => {}
-                }
-                let fence_end = fenced_block_end(body, end, line.text);
-                after_paragraph = fence_end.is_none() && !is_heading(line.text);
-                fence_end
-            };
-            if let Some(end) = block_end {
-                found.push(Code {
-                    range: i..end,
-                    is_block: true,
-                });
-                i = end;
-                continue;
+    let mut item_indents: Vec<usize> = Vec::new();
+    let mut start = 0usize;
+    while start < body.len() {
+        let mut end = line_end(body, start);
+        let line = Line::parse(&body[start..end]);
+        if line.text.is_empty() {
+            after_paragraph = false;
+            start = end;
+            continue;
+        }
+        if !after_paragraph || line.item_indent.is_some() {
+            while item_indents.last().is_some_and(|item| *item > line.indent) {
+                item_indents.pop();
             }
         }
+        let item_indent = item_indents.last().copied().unwrap_or(0);
+        if !after_paragraph && line.indent >= item_indent + 4 {
+            found.push(start..end);
+            start = end;
+            continue;
+        }
+        item_indents.extend(line.item_indent);
+        let fence_end = fenced_block_end(body, end, line.text);
+        after_paragraph =
+            fence_end.is_none() && !line.is_indented_code && !ends_paragraph(line.text);
+        if fence_end.is_some() || line.is_indented_code {
+            end = fence_end.unwrap_or(end);
+            found.push(start..end);
+        }
+        start = end;
+    }
+    found
+}
+
+/// Is this line a heading, a heading's underline or a rule?
+fn ends_paragraph(text: &str) -> bool {
+    let is_heading = text.starts_with('#') && text.trim_start_matches('#').starts_with(' ');
+    is_heading
+        || ['=', '-', '*', '_']
+            .iter()
+            .any(|mark| text.chars().all(|ch| ch == *mark))
+}
+
+/// The end of the code span that the backticks at `at` open. When nothing in
+/// the paragraph closes them they are text, and the error is their own end.
+fn code_span_end(body: &str, at: usize) -> Result<usize, usize> {
+    let bytes = body.as_bytes();
+    let run = run_length(&bytes[at..], b'`');
+    let mut i = at + run;
+    while i < bytes.len() {
         match bytes[i] {
-            b'\\' => i += 2,
             b'`' => {
-                if paragraph_end <= i {
-                    paragraph_end = blank_line_after(body, i);
-                }
-                let run = run_length(&bytes[i..], b'`');
-                match closing_backticks(&bytes[..paragraph_end], i + run, run) {
-                    Some(end) => {
-                        found.push(Code {
-                            range: i..end,
-                            is_block: false,
-                        });
-                        i = end;
-                    }
-                    None => i += run,
+                let found = run_length(&bytes[i..], b'`');
+                i += found;
+                if found == run {
+                    return Ok(i);
                 }
             }
+            b'\n' if is_blank_line(body, i + 1) => break,
             _ => i += 1,
         }
     }
-    found
+    Err(at + run)
 }
 
 fn run_length(bytes: &[u8], byte: u8) -> usize {
     bytes.iter().take_while(|b| **b == byte).count()
 }
 
-/// The end of the next run of exactly `run` backticks from `from` on.
-fn closing_backticks(bytes: &[u8], from: usize, run: usize) -> Option<usize> {
-    let mut i = from;
-    while i < bytes.len() {
-        let found = run_length(&bytes[i..], b'`');
-        if found == run {
-            return Some(i + run);
-        }
-        i += found.max(1);
-    }
-    None
-}
-
-/// Where the paragraph around `from` ends: the start of the next blank line.
-fn blank_line_after(body: &str, from: usize) -> usize {
-    let mut line_start = line_end(body, from);
-    while line_start < body.len() {
-        let end = line_end(body, line_start);
-        if body[line_start..end].trim().is_empty() {
-            return line_start;
-        }
-        line_start = end;
-    }
-    body.len()
+fn is_blank_line(body: &str, start: usize) -> bool {
+    body[start..line_end(body, start)].trim().is_empty()
 }
 
 /// The start of the line after the one `at` is on.
@@ -359,6 +348,8 @@ struct Line<'a> {
     indent: usize,
     /// The column a list item's text starts at, on the line that opens it.
     item_indent: Option<usize>,
+    /// The item opens with indented code: `-     code`.
+    is_indented_code: bool,
     text: &'a str,
 }
 
@@ -374,12 +365,14 @@ impl<'a> Line<'a> {
             return Self {
                 indent,
                 item_indent: None,
+                is_indented_code: false,
                 text: text.trim_end(),
             };
         }
         Self {
             indent,
-            item_indent: Some(indent + marker + gap),
+            item_indent: Some(indent + marker + if gap > 4 { 1 } else { gap }),
+            is_indented_code: gap > 4,
             text: after.trim_end(),
         }
     }
@@ -412,10 +405,6 @@ fn list_marker_length(text: &str) -> usize {
     }
 }
 
-fn is_heading(text: &str) -> bool {
-    text.starts_with('#') && text.trim_start_matches('#').starts_with(' ')
-}
-
 /// The end of the fenced code block that `opening` opens, if it is a fence.
 /// The block's next line starts at `from`.
 fn fenced_block_end(body: &str, from: usize, opening: &str) -> Option<usize> {
@@ -445,38 +434,50 @@ fn fenced_block_end(body: &str, from: usize, opening: &str) -> Option<usize> {
 pub(crate) fn rewrite_outside_code(body: &str, mut rewrite: impl FnMut(&str) -> String) -> String {
     let mut out = String::with_capacity(body.len());
     let mut done = 0usize;
-    for code in code_ranges(body) {
-        if code.range.start < done {
-            continue;
-        }
-        rewrite_unescaped(&body[done..code.range.start], &mut rewrite, &mut out);
-        out.push_str(&body[code.range.clone()]);
-        done = code.range.end;
+    for block in code_blocks(body) {
+        rewrite_prose(&body[done..block.start], &mut rewrite, &mut out);
+        out.push_str(&body[block.clone()]);
+        done = block.end;
     }
-    rewrite_unescaped(&body[done..], &mut rewrite, &mut out);
+    rewrite_prose(&body[done..], &mut rewrite, &mut out);
     out
 }
 
-fn rewrite_unescaped(prose: &str, rewrite: &mut impl FnMut(&str) -> String, out: &mut String) {
+fn rewrite_prose(prose: &str, rewrite: &mut impl FnMut(&str) -> String, out: &mut String) {
+    let last_close = prose.rfind("]]").unwrap_or(0);
     let mut plain_start = 0usize;
     let mut i = 0usize;
-    while let Some(offset) = prose[i..].find(['\\', '[']) {
+    while let Some(offset) = prose[i..].find(['\\', '[', '`']) {
         i += offset;
         let rest = &prose[i..];
         if rest.starts_with('[') {
             // A table escapes the pipe of a wikilink: `[[Note\|alias]]`.
-            i += wikilink_length(rest).unwrap_or(1);
+            i += (i < last_close)
+                .then(|| wikilink_length(rest))
+                .flatten()
+                .unwrap_or(1);
             continue;
         }
-        let escaped = &rest[1..];
-        let bang = usize::from(escaped.starts_with('!'));
-        let length = 1 + match wikilink_length(&escaped[bang..]) {
-            Some(length) => bang + length,
-            None => escaped.chars().next().map_or(0, char::len_utf8),
+        let literal_end = if rest.starts_with('`') {
+            match code_span_end(prose, i) {
+                Ok(end) => end,
+                Err(end) => {
+                    i = end;
+                    continue;
+                }
+            }
+        } else {
+            let escaped = &rest[1..];
+            let bang = usize::from(escaped.starts_with('!'));
+            i + 1
+                + match wikilink_length(&escaped[bang..]) {
+                    Some(length) => bang + length,
+                    None => escaped.chars().next().map_or(0, char::len_utf8),
+                }
         };
         out.push_str(&rewrite(&prose[plain_start..i]));
-        out.push_str(&rest[..length]);
-        i += length;
+        out.push_str(&prose[i..literal_end]);
+        i = literal_end;
         plain_start = i;
     }
     out.push_str(&rewrite(&prose[plain_start..]));
@@ -484,8 +485,8 @@ fn rewrite_unescaped(prose: &str, rewrite: &mut impl FnMut(&str) -> String, out:
 
 /// The length of the `[[…]]` that `text` starts with, if it does.
 pub(crate) fn wikilink_length(text: &str) -> Option<usize> {
-    let line = text.lines().next()?;
-    Some(line.strip_prefix("[[")?.find("]]")? + 4)
+    let inner = text.strip_prefix("[[")?;
+    Some(inner.lines().next()?.find("]]")? + 4)
 }
 
 /// One `[text](target "title")` in a body's prose.
@@ -519,22 +520,17 @@ pub(crate) fn inline_links(body: &str) -> Vec<InlineLink<'_>> {
     }
 
     let mut links = Vec::new();
-    if !body.contains("](") {
+    let Some(last_close) = body.rfind(')').filter(|_| body.contains("](")) else {
         return links;
-    }
+    };
     let bytes = body.as_bytes();
-    let mut code = code_ranges(body).into_iter().peekable();
+    let mut blocks = code_blocks(body).into_iter().peekable();
     let mut openers: Vec<Opener> = Vec::new();
     let mut i = 0usize;
     while i < bytes.len() {
-        if let Some(code) = code.next_if(|code| code.range.start <= i) {
-            if code.is_block {
-                openers.clear();
-            }
-            // One that starts inside the last link's target is no code.
-            if code.range.start == i {
-                i = code.range.end;
-            }
+        if let Some(block) = blocks.next_if(|block| block.start <= i) {
+            openers.clear();
+            i = i.max(block.end);
             continue;
         }
         match bytes[i] {
@@ -548,6 +544,11 @@ pub(crate) fn inline_links(body: &str) -> Vec<InlineLink<'_>> {
                 continue;
             }
             b'\\' => i += 1,
+            b'`' => {
+                let prose_end = blocks.peek().map_or(body.len(), |block| block.start);
+                i = code_span_end(&body[..prose_end], i).unwrap_or_else(|end| end);
+                continue;
+            }
             b'[' => openers.push(Opener {
                 text_start: i + 1,
                 is_image: i > 0 && bytes[i - 1] == b'!',
@@ -555,24 +556,25 @@ pub(crate) fn inline_links(body: &str) -> Vec<InlineLink<'_>> {
             }),
             b']' => {
                 let opener = openers.pop();
-                if let (Some(opener), Some(b'(')) = (opener, bytes.get(i + 1)) {
-                    if let Some((target, end)) = parse_target(body, i + 2) {
-                        if !opener.escaped && !target.is_empty() {
-                            links.push(InlineLink {
-                                is_image: opener.is_image,
-                                text: &body[opener.text_start..i],
-                                target: strip_angle_brackets(&body[target.clone()]),
-                                text_start: opener.text_start,
-                                target_range: i + 2..target.end,
-                                end,
-                            });
-                        }
-                        i = end;
-                        continue;
+                let target = (bytes.get(i + 1) == Some(&b'(') && i < last_close)
+                    .then(|| parse_target(body, i + 2))
+                    .flatten();
+                if let (Some(opener), Some((target, end))) = (opener, target) {
+                    if !opener.escaped && !target.is_empty() {
+                        links.push(InlineLink {
+                            is_image: opener.is_image,
+                            text: &body[opener.text_start..i],
+                            target: strip_angle_brackets(&body[target.clone()]),
+                            text_start: opener.text_start,
+                            target_range: i + 2..target.end,
+                            end,
+                        });
                     }
+                    i = end;
+                    continue;
                 }
             }
-            b'\n' if body[i + 1..line_end(body, i + 1)].trim().is_empty() => openers.clear(),
+            b'\n' if is_blank_line(body, i + 1) => openers.clear(),
             _ => {}
         }
         i += 1;
@@ -627,7 +629,7 @@ fn enclosed_target(body: &str, start: usize) -> Option<(Range<usize>, usize)> {
         match bytes.get(i)? {
             b'\\' => i += 1,
             b'\n' | b'<' => return None,
-            b'>' => return Some((start..i + 1, link_end(body, i + 1, true)?)),
+            b'>' => return Some((start..i + 1, link_end(body, i + 1, || true)?)),
             _ => {}
         }
         i += 1;
@@ -648,9 +650,15 @@ fn bare_target(body: &str, start: usize, balanced: bool) -> Option<(Range<usize>
             // Code binds more tightly than a target that breaks CommonMark.
             b'`' if has_space => return None,
             byte if byte.is_ascii_whitespace() => {
-                // After a space, `(2)` is part of a name: `Plan v1 (2)`.
-                if let Some(end) = link_end(body, i, !has_space) {
-                    return Some((start..i, end));
+                // `(2)` is a title after a whole file name, `a b.pdf (2)`, and
+                // part of the name otherwise, `Plan v1 (2)`.
+                let target = &body[start..i];
+                let title_in_brackets =
+                    || !has_space || mime::is_attachment(target) || mime::is_markdown(target);
+                if depth == 0 {
+                    if let Some(end) = link_end(body, i, title_in_brackets) {
+                        return Some((start..i, end));
+                    }
                 }
                 if *byte == b'\n' {
                     return None;
@@ -665,13 +673,13 @@ fn bare_target(body: &str, start: usize, balanced: bool) -> Option<(Range<usize>
 
 /// The end of the link whose target ends at `at`: past an optional title and
 /// the `)`.
-fn link_end(body: &str, at: usize, parenthesised_title: bool) -> Option<usize> {
+fn link_end(body: &str, at: usize, title_in_brackets: impl Fn() -> bool) -> Option<usize> {
     let bytes = body.as_bytes();
     let title = skip_whitespace(body, at)?;
     let close = match bytes.get(title)? {
         b')' => title,
         _ if title == at => return None,
-        b'(' if !parenthesised_title => return None,
+        b'(' if !title_in_brackets() => return None,
         quote @ (b'"' | b'\'' | b'(') => {
             let quote = if *quote == b'(' { b')' } else { *quote };
             let mut i = title + 1;
@@ -708,6 +716,11 @@ fn strip_angle_brackets(target: &str) -> &str {
         .unwrap_or(target)
 }
 
+/// The path in a Markdown link's target: decoded, without a `#heading`.
+pub(crate) fn target_path(target: &str) -> String {
+    percent_decode(unescape(target).split('#').next().unwrap_or_default())
+}
+
 /// The paths a Markdown link's target can mean, likeliest first.
 ///
 /// A target is percent-encoded and can end in `#heading`, but vaults also
@@ -720,7 +733,7 @@ pub(crate) fn target_spellings(target: &str) -> Vec<String> {
     for spelling in [
         percent_decode(&literal),
         literal.clone(),
-        percent_decode(path),
+        target_path(target),
         path.to_string(),
     ] {
         if !spelling.is_empty() && !spellings.contains(&spelling) {
@@ -810,8 +823,13 @@ fn rewrite_wikilinks(
         }
         let display = alias.unwrap_or(target);
         // A file is not a note to create, and an embed's alias is its width.
-        if !keep_unresolved && mime::is_attachment(target) && index.resolve(target).is_none() {
-            stats.missing_files.push(target.to_string());
+        if !keep_unresolved
+            && mime::is_attachment(target)
+            && !is_external(target)
+            && index.resolve(target).is_none()
+        {
+            let path = target.trim_start_matches("./");
+            stats.missing_files.push(path.to_string());
             out.push_str(if is_embed { target } else { display });
             i = open + 2 + close_rel + 2;
             continue;
@@ -906,10 +924,14 @@ fn rewrite_inline_links(
     let options = context.options;
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     for link in inline_links(body) {
+        if context.files.contains(link.target) {
+            continue;
+        }
         let resolved = if options.evernote_links && link.target.starts_with("evernote:") {
             let note_id = evernote_guid(link.target)
                 .and_then(|guid| index.resolve(&guid))
-                .or_else(|| index.resolve(link.text));
+                .or_else(|| index.resolve(link.text))
+                .map(str::to_string);
             if note_id.is_none() {
                 stats.unresolved += 1;
                 // Drop the dead scheme but keep the words: an
@@ -921,16 +943,33 @@ fn rewrite_inline_links(
             note_id
         } else if let Some(id) = link.target.strip_prefix(":/") {
             let id = id.split('#').next().unwrap_or_default();
-            options.id_links.then(|| index.resolve(id)).flatten()
+            options
+                .id_links
+                .then(|| index.resolve(id).map(str::to_string))
+                .flatten()
         } else if options.markdown_links && !link.is_image && is_relative_target(link.target) {
             // Try the link as written and as rebased onto the note's own
             // directory. Vaults mix both: an exporter may write root-relative
             // paths while a human writes `../Sibling/note.md`.
-            target_spellings(link.target).iter().find_map(|key| {
+            let find = |key: &str, resolve: fn(&LinkIndex, &str) -> Option<String>| {
                 rebase(&context.base_dir, key)
-                    .and_then(|rebased| index.resolve(&rebased))
-                    .or_else(|| index.resolve(key))
-            })
+                    .and_then(|rebased| resolve(index, &rebased))
+                    .or_else(|| resolve(index, key))
+            };
+            // Only the path is matched loosely: with the heading `Foo#Bar`
+            // would be the note `FooBar`.
+            target_spellings(link.target)
+                .iter()
+                .find_map(|key| {
+                    find(key, |index, key| {
+                        index.resolve_exactly(key).map(str::to_string)
+                    })
+                })
+                .or_else(|| {
+                    find(&target_path(link.target), |index, key| {
+                        index.resolve(key).map(str::to_string)
+                    })
+                })
         } else {
             None
         };
@@ -939,36 +978,33 @@ fn rewrite_inline_links(
             // A note link has no title, so one after the target goes.
             edits.push((
                 link.target_range.start..link.end,
-                format!("{})", note_href(note_id)),
+                format!("{})", note_href(&note_id)),
             ));
         }
     }
     apply_edits(body, edits)
 }
 
-/// The files `body` names and that are not in the source: the targets of its
-/// inline links outside `found`, each once.
-pub(crate) fn missing_files(body: &str, found: &HashSet<&str>) -> Vec<String> {
-    let mut missing: Vec<String> = Vec::new();
+/// The files `body` names and that are not in the source: what its inline
+/// links outside `found` name, which can be the same file more than once.
+pub(crate) fn missing_files(body: &str, found: &HashSet<String>) -> Vec<String> {
+    let mut missing = Vec::new();
     for link in inline_links(body) {
-        if found.contains(link.target) {
+        if found.contains(link.target) || is_external(link.target) {
             continue;
         }
+        let path = target_path(link.target);
         let names_a_file = if link.target.starts_with(":/") {
             // A Joplin id does not say what it names. A link to a file has
             // the file's name as its text.
             link.is_image || mime::is_attachment(link.text)
         } else {
-            let path = percent_decode(link.target.split('#').next().unwrap_or_default());
-            !has_scheme(link.target)
-                && !link.target.starts_with("//")
-                && !path.is_empty()
+            !path.is_empty()
                 && !mime::is_markdown(&path)
                 && (link.is_image || mime::is_attachment(&path))
         };
-        let name = percent_decode(link.target);
-        if names_a_file && !missing.contains(&name) {
-            missing.push(name);
+        if names_a_file {
+            missing.push(path.trim_start_matches("./").to_string());
         }
     }
     missing
@@ -976,20 +1012,22 @@ pub(crate) fn missing_files(body: &str, found: &HashSet<&str>) -> Vec<String> {
 
 /// Is this a path inside the vault, rather than a URL or a bare anchor?
 fn is_relative_target(target: &str) -> bool {
-    !target.starts_with(['#', '/']) && !has_scheme(target)
+    !target.starts_with(['#', '/']) && !is_external(target)
 }
 
-/// Does the target open with a scheme, as `https:`, `mailto:` and
-/// `mindstream:` do? `C:/…` is a Windows path, and in `Shot 12:30.png` the
-/// colon is part of the name.
-pub(crate) fn has_scheme(target: &str) -> bool {
-    target.split_once(':').is_some_and(|(scheme, _)| {
-        scheme.len() > 1
-            && scheme.starts_with(|ch: char| ch.is_ascii_alphabetic())
-            && scheme
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
-    })
+/// Is this an address, as `https://…`, `mailto:…`, `mindstream:…` and
+/// `//example.com` are? `C:/…` is a Windows path, and in `Shot 12:30.png` and
+/// `Plan: a.pdf` the colon is part of the name.
+pub(crate) fn is_external(target: &str) -> bool {
+    target.starts_with("//")
+        || target.split_once(':').is_some_and(|(scheme, rest)| {
+            scheme.len() > 1
+                && scheme.starts_with(|ch: char| ch.is_ascii_alphabetic())
+                && scheme
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+                && !rest.starts_with(' ')
+        })
 }
 
 /// Minimal percent-decoding for link targets. Vault links commonly encode

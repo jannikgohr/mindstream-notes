@@ -230,6 +230,7 @@ const AWKWARD_NAMES: &[&str] = &[
     "shot [1].png",
     "shot [1.png",
     "shot 1].png",
+    "a `b` c.png",
     "an \"odd\" one.png",
     "a <b> c.png",
     "Bildschirmfoto für Übung.png",
@@ -273,6 +274,7 @@ fn a_markdown_link_imports_its_file_whatever_the_name() {
             (picture.to_string(), " 'Title'"),
             (format!("<{picture}>"), ""),
             (format!("<{picture}>"), " \"Title\""),
+            (picture.to_string(), " (Title)"),
             ("../files/Pasted%20image%20(1).png".to_string(), ""),
             (
                 "../files/Pasted%20image%20%281%29.png".to_string(),
@@ -302,6 +304,8 @@ fn a_percent_sign_in_a_name_is_not_always_an_escape() {
         ("a%2520b.png", "Notes/a%20b.png"),
         ("C%23.png", "Notes/C#.png"),
         ("manual.pdf#page=3", "Notes/manual.pdf"),
+        ("a (1 ).png", "Notes/a (1 ).png"),
+        ("Plan v1 (2)", "Notes/Plan v1 (2)"),
     ] {
         let (body, _) = import_note(ImportSourceKind::Gfm, &format!("[x]({target})"), &[file]);
         assert_eq!(body, format!("[x]({{{file}}})"), "{target}");
@@ -407,6 +411,16 @@ fn a_file_that_is_not_in_the_source_is_counted() {
         ),
         (
             ImportSourceKind::Obsidian,
+            "[a](gone.pdf#page=1) [b](./gone.pdf#page=2) [[gone.pdf]]",
+            1,
+        ),
+        (
+            ImportSourceKind::Obsidian,
+            "[[https://example.com/gone.pdf]] ![x](//example.com/gone.png)",
+            0,
+        ),
+        (
+            ImportSourceKind::Obsidian,
             "![[here.png]] ![[Gone]] [[Node.js]]",
             0,
         ),
@@ -490,6 +504,9 @@ fn a_picture_in_a_nested_list_is_not_code() {
         "- a\n\n      ![[b.png]]",
         "- a\n\t- ```md\n\t  ![[b.png]]\n\t  ```",
         "## Heading\n    ![[b.png]]",
+        "Title\n===\n    ![[b.png]]",
+        "-     ![[b.png]]",
+        "- a\n  - b\n\n  c\n\n      ![[b.png]]",
     ] {
         let (imported, _) = import_note(ImportSourceKind::Obsidian, code, &["b.png"]);
         assert_eq!(imported, code);
@@ -512,6 +529,55 @@ fn a_wikilink_to_a_file_imports_the_file() {
         "{body}"
     );
     assert_eq!((report.links_resolved, report.links_unresolved), (1, 0));
+}
+
+#[test]
+fn a_file_link_reaches_the_file_it_names() {
+    // The path the embed is written as exists below the note's folder too.
+    let (body, _) = import_note(
+        ImportSourceKind::Obsidian,
+        "![[a.pdf]] ![[a%20b.pdf#page=1]]",
+        &["Notes/a.pdf", "Notes/Notes/a.pdf", "Notes/a b.pdf"],
+    );
+    assert_eq!(
+        body,
+        "![a.pdf]({Notes/a.pdf}) ![a%20b.pdf#page=1]({Notes/a b.pdf})"
+    );
+    // An address is not the local file it ends in.
+    let address = "![x](//example.com/a.png) ![[https://example.com/a.png]]";
+    let (body, report) = import_note(ImportSourceKind::Obsidian, address, &["a.png"]);
+    assert_eq!(report.attachments_imported, 0, "{body}");
+}
+
+#[test]
+fn a_note_with_a_similar_title_takes_no_link() {
+    let files = MemoryFiles::new(&[
+        ("Note.md", b"[[foo.pdf]] [x](foo.pdf) [y](Foo#Bar)"),
+        ("foopdf.md", b"x"),
+        ("Foo.md", b"x"),
+        ("FooBar.md", b"x"),
+        ("foo.pdf", b"foo.pdf"),
+    ]);
+    let store = MemoryStore::new();
+    run(&store, ImportSourceKind::Obsidian, Box::new(files), "");
+    let (foo, _) = store.note("Foo");
+    assert_eq!(
+        body_with_files(&store, "Note"),
+        format!("[foo.pdf]({{foo.pdf}}) [x]({{foo.pdf}}) [y](mindstream://note/{foo})")
+    );
+}
+
+#[test]
+fn a_backtick_in_a_title_or_a_name_opens_no_code() {
+    let (body, _) = import_note(
+        ImportSourceKind::Gfm,
+        "![a](a.png \"a `\") `![b](b.png)`",
+        &["Notes/a.png", "Notes/b.png"],
+    );
+    assert_eq!(body, "![a]({Notes/a.png} \"a `\") `![b](b.png)`");
+
+    let (body, _) = import_note(ImportSourceKind::Obsidian, "![[a`b.png]] `c`", &["a`b.png"]);
+    assert_eq!(body, "![a\\`b.png]({a`b.png}) `c`");
 }
 
 #[test]

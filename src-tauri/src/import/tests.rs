@@ -306,6 +306,7 @@ fn rewrite(body: &str, index: &mut LinkIndex) -> (String, RewriteStats) {
                 ..Default::default()
             },
             base_dir: String::new(),
+            files: Default::default(),
         },
         &mut stats,
     );
