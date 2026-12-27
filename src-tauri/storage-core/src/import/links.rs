@@ -483,7 +483,7 @@ fn rewrite_unescaped(prose: &str, rewrite: &mut impl FnMut(&str) -> String, out:
 }
 
 /// The length of the `[[…]]` that `text` starts with, if it does.
-fn wikilink_length(text: &str) -> Option<usize> {
+pub(crate) fn wikilink_length(text: &str) -> Option<usize> {
     let line = text.lines().next()?;
     Some(line.strip_prefix("[[")?.find("]]")? + 4)
 }

@@ -108,8 +108,8 @@ its file whether the name is written as it is, as in
 If a note names a file that the import can't find or read, the summary counts it
 as **named in a note but not found**, once per note. This covers every picture,
 and links whose name ends in a common file type such as `.pdf`. A web address
-does not count. A Markdown link stays as written. An Obsidian embed becomes the
-file's name as plain text, and no empty note is created for it.
+does not count. A Markdown link stays as written. An Obsidian embed or
+`[[link]]` becomes plain text, and no empty note is created for it.
 
 The app stores identical files once, whether they repeat within the import or
 are already in the vault. It never shares one copy between a shared folder and

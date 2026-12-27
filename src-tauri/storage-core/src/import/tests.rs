@@ -497,6 +497,24 @@ fn a_picture_in_a_nested_list_is_not_code() {
 }
 
 #[test]
+fn a_wikilink_to_a_file_imports_the_file() {
+    let (body, report) = import_note(
+        ImportSourceKind::Obsidian,
+        "[[my plan.pdf]] [[my plan.pdf|the plan]] [[my plan.pdf#page=2]] [[Note]] \\[[my plan.pdf]]",
+        &["files/my plan.pdf", "Note"],
+    );
+    let file = "{files/my plan.pdf}";
+    assert!(
+        body.starts_with(&format!(
+            "[my plan.pdf]({file}) [the plan]({file}) [my plan.pdf#page=2]({file}) \
+             [Note](mindstream://note/"
+        )) && body.ends_with(" \\[[my plan.pdf]]"),
+        "{body}"
+    );
+    assert_eq!((report.links_resolved, report.links_unresolved), (1, 0));
+}
+
+#[test]
 fn links_between_notes_reach_names_with_spaces_and_brackets() {
     let body = "[a](My plan (2).md) [b](<My plan (2).md> \"Title\") [c](My%20plan%20(2).md#top) \
                 [d](C%23 100%.md) [[My plan (2)]] [[My plan (2)\\|table]]";

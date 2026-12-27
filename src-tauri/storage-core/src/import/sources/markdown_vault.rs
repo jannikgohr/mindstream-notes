@@ -147,7 +147,7 @@ impl ImportSource for MarkdownVaultSource {
         // else looks at the body: left alone, the wikilink pass would turn an
         // embedded image into a note link.
         let body = match self.flavour {
-            Flavour::Obsidian => self.expand_embeds(&item.locator, body),
+            Flavour::Obsidian => self.expand_file_links(&item.locator, body),
             Flavour::Gfm | Flavour::JoplinMarkdown => body.to_string(),
         };
 
@@ -254,48 +254,58 @@ impl MarkdownVaultSource {
         }
     }
 
-    /// Turn `![[a pic.png]]` into `![a pic.png](a%20pic.png)` so the rest of
-    /// the pipeline sees ordinary markdown.
+    /// Turn `![[a pic.png]]` into `![a pic.png](a%20pic.png)`, and
+    /// `[[a plan.pdf|the plan]]` into `[the plan](a%20plan.pdf)`, so the rest
+    /// of the pipeline sees ordinary markdown.
     ///
-    /// Only embeds that resolve to a real *file* are converted. An embed of
-    /// another note (`![[Some note]]`) is left for the wikilink pass, which
-    /// degrades it to a plain link — Mindstream has no transclusion, and a
-    /// link to the same note is the closest thing that still works.
+    /// Only what resolves to a real *file* is converted. A link to another
+    /// note is left for the wikilink pass, and so is an embed of one
+    /// (`![[Some note]]`), which that pass degrades to a plain link —
+    /// Mindstream has no transclusion, and a link to the same note is the
+    /// closest thing that still works.
     ///
     /// Obsidian allows a display option after a pipe (`![[img.png|300]]`),
-    /// which is a width, not an alias.
-    fn expand_embeds(&self, note_relative: &str, body: &str) -> String {
+    /// which is a width in an embed and the text of a link.
+    fn expand_file_links(&self, note_relative: &str, body: &str) -> String {
         let base_dir = parent_dir(note_relative).unwrap_or("");
-        links::rewrite_outside_code(body, |plain| self.expand_embeds_in_prose(base_dir, plain))
+        links::rewrite_outside_code(body, |plain| {
+            self.expand_file_links_in_prose(base_dir, plain)
+        })
     }
 
-    fn expand_embeds_in_prose(&self, base_dir: &str, body: &str) -> String {
+    fn expand_file_links_in_prose(&self, base_dir: &str, body: &str) -> String {
         let mut out = String::with_capacity(body.len());
         let mut rest = body;
-        while let Some(at) = rest.find("![[") {
+        while let Some(at) = rest.find("[[") {
+            let is_embed = rest[..at].ends_with('!');
             out.push_str(&rest[..at]);
-            let after = &rest[at + 3..];
-            let Some(close) = after.find("]]") else {
-                out.push_str(&rest[at..]);
-                return out;
+            rest = &rest[at..];
+            let Some(length) = links::wikilink_length(rest) else {
+                out.push_str("[[");
+                rest = &rest[2..];
+                continue;
             };
-            let inner = &after[..close];
-            let (target, _) = links::split_wikilink_alias(inner);
-            match self.resolve_embed(base_dir, target) {
+            let (link, after) = rest.split_at(length);
+            let (target, alias) = links::split_wikilink_alias(&link[2..length - 2]);
+            // `[[Plan]]` is a note even next to a file called `Plan`.
+            let path = (is_embed || target.contains('.'))
+                .then(|| self.resolve_file_link(base_dir, target))
+                .flatten();
+            match path {
                 Some(path) => out.push_str(&format!(
-                    "![{}]({})",
-                    links::escape_link_text(target),
+                    "[{}]({})",
+                    links::escape_link_text(alias.filter(|_| !is_embed).unwrap_or(target)),
                     links::encode_path(&path)
                 )),
-                None => out.push_str(&rest[at..at + 3 + close + 2]),
+                None => out.push_str(link),
             }
-            rest = &after[close + 2..];
+            rest = after;
         }
         out.push_str(rest);
         out
     }
 
-    fn resolve_embed(&self, base_dir: &str, target: &str) -> Option<String> {
+    fn resolve_file_link(&self, base_dir: &str, target: &str) -> Option<String> {
         // Obsidian takes the name as it is written, and `![[a.pdf#page=2]]`
         // shows a page of the file.
         [
