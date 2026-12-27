@@ -33,6 +33,7 @@ export enum TauriEventName {
   SyncIncompatible = 'sync-incompatible',
   SyncUnreachable = 'sync-unreachable',
   TrayNoteCreated = 'tray-note-created',
+  TreeChanged = 'tree-changed',
   UiSettingsChanged = 'ui-settings-changed',
   UpdateFailed = 'update-failed',
   VaultWorkerClose = 'vault-worker-close'
@@ -190,6 +191,8 @@ export type TauriEvents = {
    * note's title and `modified` stamp from this. See stores/tree.svelte.
    */
   'note-summary-changed': { id: string; title?: string; modified: string };
+  /** `window` changed the tree in a way `note-summary-changed` does not say. */
+  'tree-changed': { window: number };
   /**
    * Sent by a note window to the main window when something in it asks for
    * another note. Only the main window knows every tab and window a note is

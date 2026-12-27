@@ -9,12 +9,8 @@ const createCollectionMock = vi.fn();
 const importPdfNoteMock = vi.fn();
 const moveManyMock = vi.fn();
 const trashManyMock = vi.fn();
-const trashNoteMock = vi.fn();
 const restoreManyMock = vi.fn();
 const purgeManyMock = vi.fn();
-const restoreNoteMock = vi.fn();
-const purgeNoteMock = vi.fn();
-const deleteCollectionMock = vi.fn();
 const emptyTrashCmdMock = vi.fn();
 const loadTreeMock = vi.fn();
 const leaveSharedCollectionMock = vi.fn();
@@ -34,13 +30,9 @@ vi.mock('$lib/api', () => ({
   importPdfNoteBytes: (...args: unknown[]) => importPdfNoteMock(...args),
   moveMany: (...args: unknown[]) => moveManyMock(...args),
   trashMany: (...args: unknown[]) => trashManyMock(...args),
-  trashNote: (...args: unknown[]) => trashNoteMock(...args),
   restoreMany: (...args: unknown[]) => restoreManyMock(...args),
   purgeMany: (...args: unknown[]) => purgeManyMock(...args),
   setPdfText: (...args: unknown[]) => setPdfTextMock(...args),
-  restoreNote: (...args: unknown[]) => restoreNoteMock(...args),
-  purgeNote: (...args: unknown[]) => purgeNoteMock(...args),
-  deleteCollection: (...args: unknown[]) => deleteCollectionMock(...args),
   emptyTrashCmd: (...args: unknown[]) => emptyTrashCmdMock(...args),
   loadTree: (...args: unknown[]) => loadTreeMock(...args),
   leaveSharedCollection: (...args: unknown[]) =>
@@ -71,6 +63,7 @@ import {
   addNoteTag,
   allTagsInUse,
   applyNoteChange,
+  applyTreeChange,
   createCollectionIn,
   createNoteIn,
   emptyTrash,
@@ -102,7 +95,7 @@ import {
 } from './tree.svelte';
 import { showTagFilterControl, tagFilter } from './tag-filter.svelte';
 
-import type { NoteSummary, TreeNode } from '$lib/api';
+import type { NoteSummary, TreeChange, TreeNode } from '$lib/api';
 import { listen, TauriEventName } from '$lib/api/events';
 
 const seedNote = (over: Partial<NoteSummary> = {}): NoteSummary => ({
@@ -118,6 +111,14 @@ const seedNote = (over: Partial<NoteSummary> = {}): NoteSummary => ({
   pushed: true,
   note_kind: 'markdown',
   ...over
+});
+
+/** A batch command's answer that names no rows. */
+const change = (notes: number, folders: number): TreeChange => ({
+  notes,
+  folders,
+  changed: { collections: [], notes: [] },
+  removed: { collections: [], notes: [] }
 });
 
 beforeEach(() => {
@@ -137,14 +138,10 @@ beforeEach(() => {
     ...input
   }));
   createNoteMock.mockReset().mockResolvedValue(undefined);
-  moveManyMock.mockReset().mockResolvedValue({ notes: 1, folders: 1 });
-  trashManyMock.mockReset().mockResolvedValue({ notes: 2, folders: 0 });
-  trashNoteMock.mockReset().mockResolvedValue(undefined);
-  restoreManyMock.mockReset().mockResolvedValue({ notes: 0, folders: 2 });
-  purgeManyMock.mockReset().mockResolvedValue({ notes: 3, folders: 4 });
-  restoreNoteMock.mockReset().mockResolvedValue(undefined);
-  purgeNoteMock.mockReset().mockResolvedValue(undefined);
-  deleteCollectionMock.mockReset().mockResolvedValue(undefined);
+  moveManyMock.mockReset().mockResolvedValue(change(1, 1));
+  trashManyMock.mockReset().mockResolvedValue(change(2, 0));
+  restoreManyMock.mockReset().mockResolvedValue(change(0, 2));
+  purgeManyMock.mockReset().mockResolvedValue(change(3, 4));
   createCollectionMock.mockReset().mockResolvedValue({ id: 'coll_new' });
   importPdfNoteMock.mockReset().mockResolvedValue({ id: 'note_pdf' });
   setPdfTextMock.mockReset().mockResolvedValue(undefined);
@@ -189,20 +186,12 @@ describe('moveNoteTo', () => {
 });
 
 describe('moveCollectionTo', () => {
-  it('passes parent_collection_id=null for "move to root"', async () => {
+  it('moves the folder like a drop does', async () => {
     await moveCollectionTo('coll_1', null);
-    expect(updateCollectionMock).toHaveBeenCalledWith({
-      id: 'coll_1',
-      parent_collection_id: null
-    });
-  });
-
-  it('passes the target collection id otherwise', async () => {
-    await moveCollectionTo('coll_1', 'coll_42');
-    expect(updateCollectionMock).toHaveBeenCalledWith({
-      id: 'coll_1',
-      parent_collection_id: 'coll_42'
-    });
+    expect(moveManyMock).toHaveBeenCalledWith(
+      [{ kind: 'folder', id: 'coll_1' }],
+      null
+    );
   });
 });
 
@@ -212,39 +201,37 @@ describe('batch tree mutations', () => {
     { kind: 'folder' as const, id: 'coll_1' }
   ];
 
-  it('moveManyTo calls the API, reloads the tree and returns counts', async () => {
+  it('moveManyTo calls the API and returns counts', async () => {
     const counts = await moveManyTo(items, 'target');
     expect(moveManyMock).toHaveBeenCalledWith(items, 'target');
-    expect(loadTreeMock).toHaveBeenCalled();
-    expect(counts).toEqual({ notes: 1, folders: 1 });
+    expect(counts).toMatchObject({ notes: 1, folders: 1 });
   });
 
-  it('trashMany calls the API, reloads the tree and returns counts', async () => {
+  it('trashMany calls the API and returns counts', async () => {
     const counts = await trashMany(items);
     expect(trashManyMock).toHaveBeenCalledWith(items);
-    expect(loadTreeMock).toHaveBeenCalled();
-    expect(counts).toEqual({ notes: 2, folders: 0 });
+    expect(counts).toMatchObject({ notes: 2, folders: 0 });
   });
 
-  it('restoreMany calls the API, reloads the tree and returns counts', async () => {
+  it('restoreMany calls the API and returns counts', async () => {
     const counts = await restoreMany(items);
     expect(restoreManyMock).toHaveBeenCalledWith(items);
-    expect(loadTreeMock).toHaveBeenCalled();
-    expect(counts).toEqual({ notes: 0, folders: 2 });
+    expect(counts).toMatchObject({ notes: 0, folders: 2 });
   });
 
-  it('purgeMany calls the API, reloads the tree and returns counts', async () => {
+  it('purgeMany calls the API and returns counts', async () => {
     const counts = await purgeMany(items);
     expect(purgeManyMock).toHaveBeenCalledWith(items);
-    expect(loadTreeMock).toHaveBeenCalled();
-    expect(counts).toEqual({ notes: 3, folders: 4 });
+    expect(counts).toMatchObject({ notes: 3, folders: 4 });
   });
 });
 
 describe('trashNote', () => {
   it('trashes the note where it is', async () => {
     await trashNote('note_x');
-    expect(trashNoteMock).toHaveBeenCalledWith('note_x');
+    expect(trashManyMock).toHaveBeenCalledWith([
+      { kind: 'note', id: 'note_x' }
+    ]);
     expect(saveNoteMock).not.toHaveBeenCalled();
   });
 });
@@ -270,8 +257,9 @@ describe('saving open editors before the trash', () => {
   it('saves before a note, a folder or a batch goes into the trash', async () => {
     const order: string[] = [];
     saveEditorsMock.mockImplementation(async () => order.push('save'));
-    trashNoteMock.mockImplementation(async () => {
+    trashManyMock.mockImplementationOnce(async () => {
       order.push('move');
+      return change(1, 0);
     });
     await trashNote('note_x');
     expect(order).toEqual(['save', 'move']);
@@ -601,7 +589,9 @@ describe('collection mutations', () => {
 
   it('purgeCollection deletes via the api', async () => {
     await purgeCollection('coll_1');
-    expect(deleteCollectionMock).toHaveBeenCalledWith('coll_1');
+    expect(purgeManyMock).toHaveBeenCalledWith([
+      { kind: 'folder', id: 'coll_1' }
+    ]);
   });
 });
 
@@ -609,7 +599,7 @@ describe('emptyTrash', () => {
   it('returns the deletion counts from Rust', async () => {
     const counts = await emptyTrash();
     expect(emptyTrashCmdMock).toHaveBeenCalled();
-    expect(counts).toEqual({ notes: 2, folders: 1 });
+    expect(counts).toMatchObject({ notes: 2, folders: 1 });
   });
 });
 
@@ -714,6 +704,63 @@ describe('reloads after an in-flight snapshot', () => {
   });
 });
 
+describe('changes made in another window', () => {
+  it('reloads at the next change instead of keeping rows it cannot know', async () => {
+    await loadTree();
+    await purgeMany([{ kind: 'note', id: 'a' }]);
+    expect(loadTreeMock).toHaveBeenCalledTimes(1);
+
+    applyTreeChange({ window: -1 });
+    expect(loadTreeMock).toHaveBeenCalledTimes(1);
+    await purgeMany([{ kind: 'note', id: 'b' }]);
+    expect(loadTreeMock).toHaveBeenCalledTimes(2);
+    await purgeMany([{ kind: 'note', id: 'c' }]);
+    expect(loadTreeMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not count its own announcements', async () => {
+    const off = await listen(TauriEventName.TreeChanged, applyTreeChange);
+    await loadTree();
+    tree.notesById = { n1: seedNote() };
+    await setNoteFavourite('n1', true);
+    await setNoteTags('n1', ['a']);
+    await purgeMany([{ kind: 'note', id: 'a' }]);
+    await purgeMany([{ kind: 'note', id: 'b' }]);
+    off();
+    expect(loadTreeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('announces what a note summary event does not carry', async () => {
+    const announced = vi.fn();
+    const off = await listen(TauriEventName.TreeChanged, announced);
+    await setNoteFavourite('n1', true);
+    await setNoteTags('n1', ['a']);
+    await restoreNote('n1');
+    await emptyTrash();
+    await stopSharingCollection('f');
+    await leaveSharedCollection('f');
+    off();
+    expect(announced).toHaveBeenCalledTimes(6);
+  });
+
+  it('keeps a rename that arrives while an older snapshot loads', async () => {
+    const snapshot = (title: string) => ({
+      tree: [],
+      notesById: { n1: seedNote({ title }) },
+      collectionsById: {}
+    });
+    tree.notesById = { n1: seedNote({ title: 'Old' }) };
+    let answer!: (value: unknown) => void;
+    loadTreeMock.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    loadTreeMock.mockResolvedValueOnce(snapshot('New'));
+    const loading = loadTree();
+    applyNoteChange({ id: 'n1', title: 'New', modified: '2026-11-05' });
+    answer(snapshot('Old'));
+    await loading;
+    expect(tree.notesById.n1.title).toBe('New');
+  });
+});
+
 describe('bounded mutation refreshes', () => {
   it('recovers the full tree when a folder is created after a failed load', async () => {
     const existingNote = seedNote();
@@ -746,9 +793,9 @@ describe('bounded mutation refreshes', () => {
 
   it('applies a returned note without loading the vault again', async () => {
     tree.ready = true;
-    await moveNoteTo('n1', 'trash');
+    await moveNoteTo('n1', null);
     expect(loadTreeMock).not.toHaveBeenCalled();
-    expect(tree.notesById.n1.parent_collection_id).toBe('trash');
+    expect(tree.notesById.n1.title).toBe('seed');
     expect(tree.notesById.n1).not.toHaveProperty('body');
     expect(tree.notesById.n1).not.toHaveProperty('yrs_state');
   });

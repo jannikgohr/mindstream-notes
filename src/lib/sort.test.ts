@@ -183,6 +183,25 @@ describe('sortTree', () => {
     expect(out.map((n) => n.name)).toEqual(['cherry', 'banana', 'Apple']);
   });
 
+  it('orders rows that compare equal alike, however they are listed', () => {
+    const twins = [
+      noteNode('n1', 'Plan'),
+      noteNode('n2', 'Plan'),
+      { ...noteNode('n0', 'Plan'), position: 1 }
+    ];
+    const ids = (nodes: TreeNode[], direction: 'asc' | 'desc') =>
+      sortTree(
+        nodes,
+        'alphabetical',
+        { notesById: {}, collectionsById: {} },
+        direction
+      ).map((n) => n.id);
+    for (const direction of ['asc', 'desc'] as const) {
+      expect(ids(twins, direction)).toEqual(['n1', 'n2', 'n0']);
+      expect(ids(twins.toReversed(), direction)).toEqual(['n1', 'n2', 'n0']);
+    }
+  });
+
   it('recurses into folder children with the same strategy', () => {
     const tree: TreeNode[] = [
       folder('f1', 'work', [noteNode('a', 'b'), noteNode('b', 'a')])

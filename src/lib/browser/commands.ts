@@ -23,7 +23,7 @@ import type {
 } from '../api/assets';
 import type { Version, VersionAction, VersionSummary } from '../api/history';
 import type { SaveSignatureInput, SignatureRecord } from '../api/signatures';
-import type { BatchCounts, TreeItemRef } from '../api/tree-batch';
+import type { BatchCounts, TreeChange, TreeItemRef } from '../api/tree-batch';
 import type { DemoNote } from '../api/onboarding';
 import type { PendingNoteEvents } from '../api/plugin-events';
 import type {
@@ -79,11 +79,11 @@ export interface BrowserCommands {
   note_content_stats: Operation<{ noteId: string }, NoteContentStats>;
   move_many: Operation<
     { items: TreeItemRef[]; targetCollectionId: string | null },
-    BatchCounts
+    TreeChange
   >;
-  trash_many: Operation<{ items: TreeItemRef[] }, BatchCounts>;
-  restore_many: Operation<{ items: TreeItemRef[] }, BatchCounts>;
-  purge_many: Operation<{ items: TreeItemRef[] }, BatchCounts>;
+  trash_many: Operation<{ items: TreeItemRef[] }, TreeChange>;
+  restore_many: Operation<{ items: TreeItemRef[] }, TreeChange>;
+  purge_many: Operation<{ items: TreeItemRef[] }, TreeChange>;
   upload_drawing_asset: Operation<{ input: UploadAssetInput }, Asset>;
   fetch_drawing_asset: Operation<Id, Asset>;
   import_pdf_note: Operation<{ input: ImportPdfNoteInput }, Note>;

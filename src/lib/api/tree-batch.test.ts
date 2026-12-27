@@ -23,7 +23,7 @@ describe('tree batch API browser fallback', () => {
         ],
         target.id
       )
-    ).resolves.toEqual({ notes: 1, folders: 1 });
+    ).resolves.toMatchObject({ notes: 1, folders: 1 });
 
     const collections = await mockApi.listCollections();
     expect(
@@ -44,7 +44,7 @@ describe('tree batch API browser fallback', () => {
         { kind: 'folder', id: folder.id },
         { kind: 'note', id: note.id }
       ])
-    ).resolves.toEqual({ notes: 1, folders: 1 });
+    ).resolves.toMatchObject({ notes: 1, folders: 1 });
 
     let collections = await mockApi.listCollections();
     expect(
@@ -57,7 +57,7 @@ describe('tree batch API browser fallback', () => {
         { kind: 'folder', id: folder.id },
         { kind: 'note', id: note.id }
       ])
-    ).resolves.toEqual({ notes: 1, folders: 1 });
+    ).resolves.toMatchObject({ notes: 1, folders: 1 });
 
     collections = await mockApi.listCollections();
     expect(
@@ -75,7 +75,7 @@ describe('tree batch API browser fallback', () => {
         { kind: 'folder', id: folder.id },
         { kind: 'note', id: note.id }
       ])
-    ).resolves.toEqual({ notes: 1, folders: 1 });
+    ).resolves.toMatchObject({ notes: 1, folders: 1 });
 
     const collections = await mockApi.listCollections();
     expect(
