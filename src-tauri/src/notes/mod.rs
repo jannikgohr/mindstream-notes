@@ -1,5 +1,5 @@
 //! Tauri adapters for shared note storage.
-use crate::db::Db;
+use crate::db::{save_in_turn, Db};
 use crate::error::{AppResult, CommandResult};
 pub use mindstream_storage_core::notes::*;
 use rusqlite::Connection;
@@ -90,50 +90,56 @@ pub fn load_note(db: tauri::State<'_, Db>, id: String) -> CommandResult<Note> {
 }
 
 #[tauri::command]
-pub fn create_note(
-    db: tauri::State<'_, Db>,
+pub async fn create_note<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     input: CreateNote,
     source_note_id: Option<String>,
 ) -> CommandResult<Note> {
-    let _turn = crate::db::turn();
-    db.with_conn(|c| match source_note_id {
-        Some(source) => {
-            mindstream_storage_core::notes::create_from(c, input, &source).map_err(Into::into)
-        }
-        None => create(c, input),
+    save_in_turn(app, move |db| {
+        db.with_conn(|c| match source_note_id {
+            Some(source) => {
+                mindstream_storage_core::notes::create_from(c, input, &source).map_err(Into::into)
+            }
+            None => create(c, input),
+        })
     })
-    .map_err(Into::into)
+    .await
 }
 
 #[tauri::command]
-pub fn save_note(db: tauri::State<'_, Db>, input: UpdateNote) -> CommandResult<SavedNote> {
-    let _turn = crate::db::turn();
-    db.with_conn_mut(|c| save(c, input)).map_err(Into::into)
+pub async fn save_note<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    input: UpdateNote,
+) -> CommandResult<SavedNote> {
+    save_in_turn(app, move |db| db.with_conn_mut(|c| save(c, input))).await
 }
 
 /// [`save_note`] with the state as bytes behind the rest of the input. As a
 /// JSON number array it held up typing in a large note.
 #[tauri::command]
-pub fn save_note_bytes(
-    db: tauri::State<'_, Db>,
+pub async fn save_note_bytes<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     request: tauri::ipc::Request<'_>,
 ) -> CommandResult<SavedNote> {
     let (mut input, state) = crate::assets::binary::decode::<UpdateNote>(request.body())?;
     input.yrs_state = Some(state);
-    let _turn = crate::db::turn();
-    db.with_conn_mut(|c| save(c, input)).map_err(Into::into)
+    save_note(app, input).await
 }
 
 #[tauri::command]
-pub fn trash_note(db: tauri::State<'_, Db>, id: String) -> CommandResult<()> {
-    let _turn = crate::db::turn();
-    db.with_conn(|c| trash(c, &id)).map_err(Into::into)
+pub async fn trash_note<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    id: String,
+) -> CommandResult<()> {
+    save_in_turn(app, move |db| db.with_conn(|c| trash(c, &id))).await
 }
 
 #[tauri::command]
-pub fn restore_note(db: tauri::State<'_, Db>, id: String) -> CommandResult<()> {
-    let _turn = crate::db::turn();
-    db.with_conn(|c| restore(c, &id)).map_err(Into::into)
+pub async fn restore_note<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    id: String,
+) -> CommandResult<()> {
+    save_in_turn(app, move |db| db.with_conn(|c| restore(c, &id))).await
 }
 
 #[tauri::command]

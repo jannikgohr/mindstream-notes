@@ -175,6 +175,17 @@ interrupted cleanup cannot resurrect them. Caches refresh generations once per
 request. Old/unpublished generations are retained pending bounded cleanup.
 Malformed manifests or missing referenced files are preserved and refused.
 
+## Order of changes
+
+Commands that change the vault wait for their turn off the main thread
+(`db::in_turn`), so a merge or a sync cannot freeze the window. Two requests
+sent one after the other can reach that queue in either order. Where the order
+matters, the page waits: `trackSave` sends the saves of one note one at a time,
+and `afterSaves` holds a read of the note until they are made. The quick
+changes a window makes use `db::save_in_turn`. Its gate stays open while a
+closing vault has already stopped its services, because the editors send their
+last saves then.
+
 ## Closing windows and vaults
 
 Desktop close requests keep the webview alive until its editors and settings

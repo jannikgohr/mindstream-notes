@@ -9,7 +9,7 @@ use rusqlite::{config::DbConfig, Connection, OpenFlags};
 use tauri::{AppHandle, Manager, Runtime};
 
 use crate::error::{AppError, AppResult, CommandError, CommandResult};
-use crate::vault_jobs::Jobs;
+use crate::vault_jobs::{Jobs, Saves};
 
 pub mod migrations;
 
@@ -97,12 +97,6 @@ fn reader(path: &Path) -> AppResult<Connection> {
 /// Held by work that changes the vault, for as long as it does.
 static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Waits until every change that arrived before this one is made. For the
-/// quick changes that stay on the main thread.
-pub fn turn() -> tokio::sync::MutexGuard<'static, ()> {
-    TURN.blocking_lock()
-}
-
 /// Runs work on the vault that can take a while, off the main thread, so that
 /// the window stays usable. Closing the vault waits for it.
 pub async fn off_main<R: Runtime, T: Send + 'static>(
@@ -122,6 +116,23 @@ pub async fn in_turn<R: Runtime, T: Send + 'static>(
     let job = app.state::<Jobs>().enter()?;
     let turn = TURN.lock().await;
     run(app, (job, turn), work).await
+}
+
+/// [`in_turn`] for the quick changes a window makes, the saves of its editors
+/// first of all. The last of them come while the vault is closing, once its
+/// services have stopped.
+pub async fn save_in_turn<R: Runtime, T: Send + 'static>(
+    app: AppHandle<R>,
+    work: impl FnOnce(&Db) -> AppResult<T> + Send + 'static,
+) -> CommandResult<T> {
+    let job = app.state::<Saves>().enter()?;
+    let turn = TURN.lock().await;
+    run(app, (job, turn), work).await
+}
+
+/// Resolves once the changes that arrived before it are made.
+pub async fn earlier_changes_made() {
+    drop(TURN.lock().await);
 }
 
 async fn run<R: Runtime, T: Send + 'static>(

@@ -1055,6 +1055,7 @@ pub fn run() {
         // Reap any long-lived plugin preview servers so they don't outlive the
         // app (e.g. a leftover `tinymist preview` holding a port).
         if matches!(event, tauri::RunEvent::Exit) {
+            vault_jobs::finish_saves(app);
             if let Some(registry) =
                 app.try_state::<plugins::preview_service::PreviewServiceRegistry>()
             {

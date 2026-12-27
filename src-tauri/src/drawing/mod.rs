@@ -19,19 +19,18 @@ use crate::error::{CommandError, CommandErrorCode, CommandResult};
 /// sync uses. The editor sends Yrs/Yjs v1 update bytes; Rust merges
 /// them into the existing row's `yrs_state`, which needs a push then.
 #[tauri::command]
-pub fn drawing_save_ink_state(
-    db: tauri::State<'_, crate::db::Db>,
+pub async fn drawing_save_ink_state<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     note_id: String,
     yrs_state: Vec<u8>,
 ) -> CommandResult<()> {
-    db.with_conn_mut(|c| crate::notes::save_yrs_state(c, &note_id, &yrs_state))?
-        .then_some(())
-        .ok_or_else(|| {
-            CommandError::new(
-                CommandErrorCode::NotFound,
-                format!("drawing_save_ink_state: note {note_id} not found"),
-            )
-        })
+    let not_found = format!("drawing_save_ink_state: note {note_id} not found");
+    crate::db::save_in_turn(app, move |db| {
+        db.with_conn_mut(|c| crate::notes::save_yrs_state(c, &note_id, &yrs_state))
+    })
+    .await?
+    .then_some(())
+    .ok_or_else(|| CommandError::new(CommandErrorCode::NotFound, not_found))
 }
 
 #[tauri::command]
