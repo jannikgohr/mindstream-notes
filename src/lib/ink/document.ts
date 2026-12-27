@@ -399,7 +399,6 @@ export class InkDocument {
   applyRemoteUpdate(update: Uint8Array): boolean {
     try {
       Y.applyUpdate(this.doc, update);
-      this.cancelStroke();
       this.invalidateVisibleStrokeCache();
       this.invalidateStrokeMapCache();
       this.undo.length = 0;
