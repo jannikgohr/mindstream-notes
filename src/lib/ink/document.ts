@@ -399,7 +399,6 @@ export class InkDocument {
   applyRemoteUpdate(update: Uint8Array): boolean {
     try {
       Y.applyUpdate(this.doc, update);
-      this.cancelStroke();
       this.invalidateVisibleStrokeCache();
       this.invalidateStrokeMapCache();
       this.undo.length = 0;
@@ -494,8 +493,11 @@ export class InkDocument {
     return this.ensureVisibleStrokeCache().length;
   }
 
-  visibleStrokesInBounds(bounds: StrokeBounds, extraPadding = 0): InkStroke[] {
-    return this.strokeMetasInBounds(bounds, extraPadding).map(strokeFromMeta);
+  visibleStrokesInBounds(
+    bounds: StrokeBounds,
+    extraPadding = 0
+  ): Readonly<StrokeMeta>[] {
+    return this.strokeMetasInBounds(bounds, extraPadding);
   }
 
   strokeIdsInLasso(points: Array<{ x: number; y: number }>): string[] {
@@ -574,7 +576,7 @@ export class InkDocument {
       this.writePayload(map, stroke);
       this.strokes.push([map]);
       this.strokeMapCache?.set(id, map);
-      this.invalidateVisibleStrokeCache();
+      this.appendToVisibleStrokeCache(map);
       this.appendTrailingBlankPage();
       if (recordUndo) {
         this.recordOp({ kind: 'strokeAdded', id });
@@ -961,24 +963,39 @@ export class InkDocument {
     if (this.visibleStrokeCache) return this.visibleStrokeCache;
     const out: StrokeMeta[] = [];
     for (const stroke of this.ensureStrokeMapCache().values()) {
-      if (stroke.get(FIELD_TOMBSTONED) === true) continue;
-      const id = stroke.get(FIELD_ID);
-      const payload = stroke.get(FIELD_PAYLOAD);
-      if (typeof id !== 'string' || !(payload instanceof Uint8Array)) {
-        continue;
-      }
-      const decoded = this.globalPayload(stroke);
-      if (!decoded) continue;
-      out.push({
-        id,
-        color: decoded.color,
-        width: decoded.width,
-        points: decoded.points,
-        bounds: boundsOfPoints(decoded.points)
-      });
+      const meta = this.visibleStrokeMeta(stroke);
+      if (meta) out.push(meta);
     }
     this.visibleStrokeCache = out;
     return out;
+  }
+
+  private visibleStrokeMeta(stroke: Y.Map<unknown>): StrokeMeta | null {
+    if (stroke.get(FIELD_TOMBSTONED) === true) return null;
+    const id = stroke.get(FIELD_ID);
+    if (typeof id !== 'string') return null;
+    const decoded = this.globalPayload(stroke);
+    if (!decoded) return null;
+    return {
+      id,
+      color: decoded.color,
+      width: decoded.width,
+      points: decoded.points,
+      bounds: boundsOfPoints(decoded.points)
+    };
+  }
+
+  /**
+   * Take in a stroke just pushed to the end of the document, which is where
+   * a rebuild would put it too. Reads the stored payload back, because
+   * encoding rounds the points.
+   */
+  private appendToVisibleStrokeCache(stroke: Y.Map<unknown>): void {
+    if (!this.visibleStrokeCache) return;
+    const meta = this.visibleStrokeMeta(stroke);
+    if (!meta) return;
+    this.visibleStrokeCache.push(meta);
+    if (this.spatialIndexCache) indexStroke(this.spatialIndexCache, meta);
   }
 
   private strokeMetasInBounds(
@@ -1038,31 +1055,15 @@ export class InkDocument {
 
   private ensureSpatialIndexCache(): StrokeSpatialIndex {
     if (this.spatialIndexCache) return this.spatialIndexCache;
-    const tileSize = STROKE_INDEX_TILE_SIZE;
-    const buckets = new Map<string, StrokeMeta[]>();
-    let maxStrokeWidth = 0;
-
-    for (const meta of this.ensureVisibleStrokeCache()) {
-      maxStrokeWidth = Math.max(maxStrokeWidth, meta.width);
-      const minTileX = tileCoord(meta.bounds.minX, tileSize);
-      const maxTileX = tileCoord(meta.bounds.maxX, tileSize);
-      const minTileY = tileCoord(meta.bounds.minY, tileSize);
-      const maxTileY = tileCoord(meta.bounds.maxY, tileSize);
-      for (let tileY = minTileY; tileY <= maxTileY; tileY += 1) {
-        for (let tileX = minTileX; tileX <= maxTileX; tileX += 1) {
-          const key = tileKey(tileX, tileY);
-          const bucket = buckets.get(key);
-          if (bucket) {
-            bucket.push(meta);
-          } else {
-            buckets.set(key, [meta]);
-          }
-        }
-      }
-    }
-
-    this.spatialIndexCache = { tileSize, buckets, maxStrokeWidth };
-    return this.spatialIndexCache;
+    const index: StrokeSpatialIndex = {
+      tileSize: STROKE_INDEX_TILE_SIZE,
+      buckets: new Map(),
+      maxStrokeWidth: 0
+    };
+    for (const meta of this.ensureVisibleStrokeCache())
+      indexStroke(index, meta);
+    this.spatialIndexCache = index;
+    return index;
   }
 
   private invalidateVisibleStrokeCache(): void {
@@ -1205,5 +1206,25 @@ export class InkDocument {
       this.invalidateVisibleStrokeCache();
     }
     return changed;
+  }
+}
+
+function indexStroke(index: StrokeSpatialIndex, meta: StrokeMeta): void {
+  const { tileSize, buckets } = index;
+  index.maxStrokeWidth = Math.max(index.maxStrokeWidth, meta.width);
+  const minTileX = tileCoord(meta.bounds.minX, tileSize);
+  const maxTileX = tileCoord(meta.bounds.maxX, tileSize);
+  const minTileY = tileCoord(meta.bounds.minY, tileSize);
+  const maxTileY = tileCoord(meta.bounds.maxY, tileSize);
+  for (let tileY = minTileY; tileY <= maxTileY; tileY += 1) {
+    for (let tileX = minTileX; tileX <= maxTileX; tileX += 1) {
+      const key = tileKey(tileX, tileY);
+      const bucket = buckets.get(key);
+      if (bucket) {
+        bucket.push(meta);
+      } else {
+        buckets.set(key, [meta]);
+      }
+    }
   }
 }

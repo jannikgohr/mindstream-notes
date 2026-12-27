@@ -111,6 +111,70 @@ test('a click leaves a dot and the open page list shows new ink right away', asy
   await expect.poll(() => thumbnail.evaluate(inked)).toBe(true);
 });
 
+test('finished strokes are not painted again while the next one is drawn', async ({
+  page
+}) => {
+  // Lines painted into the visible canvas, and into the bitmap behind it.
+  await page.addInitScript(() => {
+    const painted = { visible: 0, settled: 0 };
+    Object.assign(window, { painted });
+    const stroke = CanvasRenderingContext2D.prototype.stroke;
+    CanvasRenderingContext2D.prototype.stroke = function (...args: []) {
+      painted[this.canvas.isConnected ? 'visible' : 'settled'] += 1;
+      return stroke.apply(this, args);
+    };
+  });
+  await page.goto('/');
+  await expect(
+    page.getByRole('button', { name: 'Welcome', exact: true })
+  ).toBeVisible();
+  await clickFileTreeCreateAction(page, 'New handwritten note');
+  await page
+    .getByRole('textbox', { name: 'New handwritten note', exact: true })
+    .press('Enter');
+  const canvas = page.getByLabel('Handwritten note canvas', { exact: true });
+  const box = (await canvas.boundingBox())!;
+  const left = box.x + box.width / 2 - 100;
+  const line = async (y: number) => {
+    await page.mouse.move(left, box.y + y);
+    await page.mouse.down();
+    await page.mouse.move(left + 60, box.y + y + 6, { steps: 6 });
+  };
+  for (let i = 0; i < 5; i += 1) {
+    await line(80 + i * 20);
+    await page.mouse.up();
+  }
+  /** What the actions since the last call painted, two frames later. */
+  const painted = () =>
+    page.evaluate(
+      () =>
+        new Promise<{ visible: number; settled: number }>((resolve) =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+              const { painted } = window as unknown as {
+                painted: { visible: number; settled: number };
+              };
+              resolve({ ...painted });
+              Object.assign(painted, { visible: 0, settled: 0 });
+            })
+          )
+        )
+    );
+  await painted();
+
+  await line(220);
+  const drawing = await painted();
+  expect(drawing.settled).toBe(0);
+  expect(drawing.visible).toBeGreaterThan(0);
+
+  await page.mouse.up();
+  expect((await painted()).settled).toBe(1);
+
+  // Taking a stroke away shows what was below, so everything is painted.
+  await page.keyboard.press('Control+z');
+  expect((await painted()).settled).toBeGreaterThanOrEqual(5);
+});
+
 test('a stroke drawn zoomed out with a mouse stays put when the pointer lifts', async ({
   page
 }) => {

@@ -14,6 +14,11 @@
   import { INK_PAGES, INK_META, INK_SCHEMA } from '$lib/ink/page-document';
   import { DEFAULT_PAGE, type InkPage } from '$lib/ink/page';
   import { createCanvasResizeLifecycle } from '$lib/ink/canvas-resize-lifecycle';
+  import {
+    createSettledLayer,
+    type SettledFrame,
+    type SettledStroke
+  } from '$lib/ink/settled-layer';
   import { liveInkStyle } from '$lib/ink/live-ink';
   import {
     NO_SMOOTHING,
@@ -352,9 +357,12 @@
   let drawFrame: number | null = null;
   let resizeSnapshotVisible = $state(false);
   let hasDrawnFrame = false;
+  let canvasShown = false;
   let viewInitialized = false;
   const cssColorCache = new Map<number, string>();
   let layout = defaultLayout();
+  /** What the canvas shows of the page list, to tell when it changed. */
+  let pagesKey = '';
   // Deliberately not $state: the canvas repaints through scheduleDraw(),
   // and making the viewport reactive would re-run derived state on every
   // pan frame. Mutated in place for the same reason.
@@ -369,6 +377,8 @@
       resizeSnapshotVisible = visible;
     }
   });
+
+  const settledLayer = createSettledLayer({ onLost: scheduleDraw });
 
   const pageDark = $derived(
     pageThemeMode === 'dark' || (pageThemeMode === 'system' && $mode === 'dark')
@@ -701,7 +711,18 @@
     pruneSelection();
     syncHistoryState();
     layout = doc.layout();
-    documentPages = doc.pages();
+    const pages = doc.pages();
+    documentPages = pages;
+    pagesKey = JSON.stringify(
+      pages.map(({ width, height, background }) => [
+        width,
+        height,
+        background?.kind,
+        background?.assetId,
+        background?.pageIndex,
+        background?.thumbnailAssetId
+      ])
+    );
     clampView();
     scheduleDraw();
   }
@@ -752,7 +773,14 @@
     const rect = canvasHostEl.getBoundingClientRect();
     const usableSize = rect.width > 2 && rect.height > 2;
     // Hidden dock panels must not clear the canvas or replace its viewport.
-    if (!usableSize) return;
+    canvasShown = usableSize;
+    if (!usableSize) {
+      settledLayer.release();
+      return;
+    }
+    // Also runs when the window comes back, and a browser may have dropped
+    // canvas contents while it was away.
+    settledLayer.invalidate();
     const dpr = window.devicePixelRatio || 1;
     const widthPx = Math.max(1, Math.floor(rect.width * dpr));
     const heightPx = Math.max(1, Math.floor(rect.height * dpr));
@@ -840,40 +868,34 @@
     const ctx = canvasEl.getContext('2d');
     if (!ctx) return;
     const dpr = window.devicePixelRatio || 1;
-    const visibleBounds = visiblePageBounds();
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, view.width, view.height);
-    ctx.fillStyle = canvasBackdropColor();
-    ctx.fillRect(0, 0, view.width, view.height);
-
-    drawPages(ctx, visibleBounds);
-    const visibleStrokes = doc?.visibleStrokesInBounds(visibleBounds, 2) ?? [];
-    for (const stroke of visibleStrokes) {
-      if (selectionMoveActive && selectedStrokeSet.has(stroke.id)) continue;
-      const color =
-        selectionColorPreview !== null && selectedStrokeSet.has(stroke.id)
-          ? selectionColorPreview
-          : stroke.color;
-      drawStroke(
-        ctx,
-        stroke.points,
-        strokeCssColor(color, stroke.points),
-        stroke.width
-      );
-    }
-    if (selectionMoveActive) {
-      const transform = currentSelectionTransform();
-      for (const stroke of visibleStrokes) {
-        if (!selectedStrokeSet.has(stroke.id)) continue;
-        const points = transformedPoints(stroke.points, transform);
-        drawStroke(
-          ctx,
-          points,
-          strokeCssColor(selectionColorPreview ?? stroke.color, points),
-          stroke.width * transform.widthScale
-        );
+    const frame: SettledFrame = {
+      width: canvasEl.width,
+      height: canvasEl.height,
+      // The painter widens thin strokes to 1 CSS pixel, and anti-aliasing
+      // reaches into the next device pixel.
+      spill: (1 + 1 / dpr) / view.scale,
+      ...settledInputs(dpr),
+      strokes: settledStrokes,
+      paintScene: (target) => paintScene(target, dpr),
+      paintStroke: (target, stroke) =>
+        drawStroke(target, stroke.points, stroke.color, stroke.width)
+    };
+    const settled = canvasShown ? settledLayer.update(frame) : null;
+    if (settled) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+      ctx.drawImage(settled, 0, 0);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      // Strokes leave round line ends on, which the dashed overlays below show.
+      if (settled.getContext('2d')?.lineCap === 'round') {
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
       }
+    } else {
+      frame.paintScene(ctx);
+      for (const stroke of frame.strokes()) frame.paintStroke(ctx, stroke);
     }
+    if (selectionMoveActive) drawMovingStrokes(ctx);
     // Smoothed exactly as endStroke will store it, so committing the
     // stroke does not move it.
     drawStroke(
@@ -887,6 +909,79 @@
     drawToolPreview(ctx);
     hasDrawnFrame = true;
     canvasResize.scheduleSnapshotHide();
+  }
+
+  /** What paintScene and settledStrokes read, for the layer to compare. */
+  function settledInputs(dpr: number) {
+    return {
+      scene: [
+        dpr,
+        view.width,
+        view.height,
+        view.scale,
+        view.panX,
+        view.panY,
+        canvasBackdropColor(),
+        pagesKey,
+        backgrounds.revision(),
+        pageDark,
+        pageBackground,
+        pageBackgroundColorRgb,
+        pageBackgroundOpacity
+      ],
+      content: [
+        contentChanges,
+        selectionMoveActive,
+        selectionColorPreview,
+        selectionMoveActive || selectionColorPreview !== null
+          ? selectedStrokeSet
+          : null
+      ]
+    };
+  }
+
+  function paintScene(ctx: CanvasRenderingContext2D, dpr: number) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, view.width, view.height);
+    ctx.fillStyle = canvasBackdropColor();
+    ctx.fillRect(0, 0, view.width, view.height);
+    drawPages(ctx, visiblePageBounds());
+  }
+
+  /** The finished strokes in view, without those a selection drag moves. */
+  function settledStrokes(): SettledStroke[] {
+    if (!doc) return [];
+    return doc
+      .visibleStrokesInBounds(visiblePageBounds(), 2)
+      .filter(
+        (stroke) => !(selectionMoveActive && selectedStrokeSet.has(stroke.id))
+      )
+      .map((stroke) => ({
+        points: stroke.points,
+        bounds: stroke.bounds,
+        color: strokeCssColor(
+          selectionColorPreview !== null && selectedStrokeSet.has(stroke.id)
+            ? selectionColorPreview
+            : stroke.color,
+          stroke.points
+        ),
+        width: stroke.width
+      }));
+  }
+
+  function drawMovingStrokes(ctx: CanvasRenderingContext2D) {
+    const transform = currentSelectionTransform();
+    for (const stroke of doc?.visibleStrokesInBounds(visiblePageBounds(), 2) ??
+      []) {
+      if (!selectedStrokeSet.has(stroke.id)) continue;
+      const points = transformedPoints(stroke.points, transform);
+      drawStroke(
+        ctx,
+        points,
+        strokeCssColor(selectionColorPreview ?? stroke.color, points),
+        stroke.width * transform.widthScale
+      );
+    }
   }
 
   /** The scene the canvas painters (ink/canvas-painter.ts) draw into. */
@@ -2652,6 +2747,7 @@
     );
     backgrounds.destroy();
     canvasResize.destroy();
+    settledLayer.release();
     if (boundsFrame !== null) {
       cancelAnimationFrame(boundsFrame);
       boundsFrame = null;

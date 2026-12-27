@@ -104,6 +104,24 @@ describe('InkDocument', () => {
     expect(pointPairs(b)).toEqual([[10, 20]]);
   });
 
+  it('keeps the stroke being drawn when another device adds one', () => {
+    const doc = new InkDocument();
+    const peer = new InkDocument();
+    doc.beginStroke(0xff000000, 4);
+    doc.pushPoint(10, 10);
+    const { update } = peer.addStrokes([
+      { color: 0xffff0000, width: 4, points: [{ x: 90, y: 90, pressure: 1 }] }
+    ]);
+    doc.applyRemoteUpdate(update!);
+    doc.pushPoint(30, 10);
+    const { value: mine } = doc.endStroke();
+    const strokes = doc.visibleStrokes();
+    expect(strokes).toHaveLength(2);
+    expect(strokes.find((stroke) => stroke.id === mine)?.points).toHaveLength(
+      2
+    );
+  });
+
   it('keeps undo and redo across an unloaded window, unless the ink changed', () => {
     const doc = new InkDocument();
     for (const x of [1, 2]) {
