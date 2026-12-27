@@ -911,10 +911,13 @@ body.dv-tab-dragging
 .milkdown .milkdown-list-item-block li .label-wrapper .label.checked svg {
   fill: var(--accent-brand);
 }
+/* `:has` on the row, not on the item: with `li:has(…) > .children`, Chromium
+ * restyles every item of the note for each block added to it. */
 .milkdown
   .milkdown-list-item-block
-  li:has(> .label-wrapper .label.checked)
-  > .children {
+  li
+  > .label-wrapper:has(.label.checked)
+  + .children {
   color: var(--muted-foreground);
 }
 
@@ -2179,11 +2182,6 @@ body.dv-tab-dragging .freeform-canvas-host * {
 .milkdown .milkdown-link-edit:has(input[value^='mindstream://note/']) {
   display: none !important;
   pointer-events: none !important;
-}
-/* Modifier held → switch to pointer to signal "this is now a link". */
-.ProseMirror:has(.wikilink:hover):where([data-meta-pressed]) .wikilink:hover,
-.ProseMirror .wikilink:hover[data-link-active='true'] {
-  cursor: pointer;
 }
 
 /* -------------------------------------------------------------------------
