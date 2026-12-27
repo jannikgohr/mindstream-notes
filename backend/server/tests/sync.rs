@@ -5,12 +5,14 @@
 mod common;
 
 use std::collections::{HashMap, HashSet};
+use std::io::{Read, Write};
 use std::iter;
+use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 
 use common::{named, new_collection, share, signup, COLLECTION_TYPE};
-use etebase::{CollectionAccessLevel, FetchOptions, Item, PrefetchOption};
+use etebase::{Account, CollectionAccessLevel, FetchOptions, Item, PrefetchOption};
 
 /// Run one query against the test database and return its single value.
 fn query_i64(sql: &'static str, collection_uid: &str) -> i64 {
@@ -435,6 +437,66 @@ fn large_content_round_trips_through_the_blob_store() {
     let lean = FetchOptions::new().prefetch(&PrefetchOption::Medium);
     let mut partial = items.fetch(file.uid(), Some(&lean)).unwrap();
     assert!(partial.is_missing_content());
+    items.download_content(&mut partial).unwrap();
+    assert_eq!(partial.content().unwrap(), content);
+}
+
+/// Forward connections to the server, and hold each chunk download back
+/// until two have been asked for.
+fn relay_that_waits_for_two_chunks() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let to = common::server()
+        .trim_start_matches("http://")
+        .trim_end_matches('/');
+    let waiting = Arc::new((Mutex::new(0), Condvar::new()));
+    std::thread::spawn(move || {
+        for client in listener.incoming() {
+            let mut client = client.unwrap();
+            let mut server = TcpStream::connect(to).unwrap();
+            let (mut answers, mut back) =
+                (server.try_clone().unwrap(), client.try_clone().unwrap());
+            std::thread::spawn(move || std::io::copy(&mut answers, &mut back));
+            let waiting = waiting.clone();
+            std::thread::spawn(move || {
+                let mut request = [0; 8 * 1024];
+                while let Ok(read @ 1..) = client.read(&mut request) {
+                    let line = String::from_utf8_lossy(&request[..read]);
+                    if line.lines().next().unwrap().contains("/download/") {
+                        let (count, more) = &*waiting;
+                        *count.lock().unwrap() += 1;
+                        more.notify_all();
+                        let count = count.lock().unwrap();
+                        drop(more.wait_while(count, |count| *count < 2).unwrap());
+                    }
+                    server.write_all(&request[..read]).unwrap();
+                }
+            });
+        }
+    });
+    url
+}
+
+#[test]
+fn the_chunks_of_a_large_item_are_asked_for_several_at_once() {
+    let account = signup("solo");
+    let collection = new_collection(&account, "chunks");
+    let content = etebase::utils::randombytes_deterministic(1024 * 1024, &[5; 32]);
+    let items = |account: &Account| {
+        let collections = account.collection_manager().unwrap();
+        collections.item_manager(&collection).unwrap()
+    };
+    let file = items(&account).create(&named("file"), &content).unwrap();
+    items(&account).batch(iter::once(&file), None).unwrap();
+
+    let saved = account.save(None).unwrap();
+    let mut account = Account::restore(common::client(common::server()), &saved, None).unwrap();
+    account
+        .force_server_url(&relay_that_waits_for_two_chunks())
+        .unwrap();
+    let items = items(&account);
+    let lean = FetchOptions::new().prefetch(&PrefetchOption::Medium);
+    let mut partial = items.fetch(file.uid(), Some(&lean)).unwrap();
     items.download_content(&mut partial).unwrap();
     assert_eq!(partial.content().unwrap(), content);
 }
