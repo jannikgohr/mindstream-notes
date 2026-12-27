@@ -57,13 +57,13 @@ export function isLegacyInlineFile(value: unknown): value is BinaryFileData {
 /** `data:<mime>;base64,<payload>` → raw bytes. Null for anything else. */
 export function dataUrlToBytes(
   dataURL: string
-): { bytes: number[]; mimeType: string } | null {
+): { bytes: Uint8Array<ArrayBuffer>; mimeType: string } | null {
   const match = /^data:([^;,]*);base64,(.*)$/s.exec(dataURL);
   if (!match) return null;
   const [, mimeType, payload] = match;
   try {
     return {
-      bytes: Array.from(base64ToBytes(payload)),
+      bytes: base64ToBytes(payload),
       mimeType: mimeType || 'application/octet-stream'
     };
   } catch {
@@ -71,7 +71,7 @@ export function dataUrlToBytes(
   }
 }
 
-export function bytesToDataUrl(bytes: number[], mimeType: string): string {
+export function bytesToDataUrl(bytes: Uint8Array, mimeType: string): string {
   return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
 }
 
@@ -178,7 +178,7 @@ export class ExcalidrawFileStore {
       const asset = await uploadDrawingAsset({
         owning_note_id: this.opts.noteId,
         mime_type: file.mimeType || decoded.mimeType,
-        bytes: decoded.bytes
+        file: new Blob([decoded.bytes])
       });
       if (this.destroyed) return;
       this.refs.set(fileId, {

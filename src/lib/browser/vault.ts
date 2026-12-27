@@ -39,7 +39,7 @@ import {
   type PickedSource,
   type StorageError
 } from './protocol';
-import { i18n, tUi } from '$lib/settings/i18n.svelte';
+import { i18n, tUi, tUiFormat } from '$lib/settings/i18n.svelte';
 import { commandWrites } from '$lib/storage/command-access';
 import {
   canWriteStorage,
@@ -485,10 +485,20 @@ export function cancelBrowserNotesImport(): void {
   client?.dispose();
 }
 
+/** SQLite stores a row of up to 1,000,000,000 bytes, and a file shares its row
+ * with its id, type and hash. */
+const MAX_FILE_MB = 999;
+
 export async function invokeBrowser(
   command: BrowserCommand,
-  args: Record<string, unknown> = {}
+  args: Record<string, unknown> = {},
+  file?: Blob
 ): Promise<unknown> {
+  if (file && file.size > MAX_FILE_MB * 1_000_000)
+    throw {
+      code: 'refused',
+      message: tUiFormat('browser.fileTooLarge', { limit: MAX_FILE_MB })
+    };
   // These two are browser-only, so they have no entry in the shared command
   // table.
   const writes =
@@ -525,8 +535,9 @@ export async function invokeBrowser(
     const result = await connection.request('invoke', {
       command,
       args: operationArgs,
-      ...(write.token ? { recoveryToken: write.token } : {})
-    } as BrowserRequest & { recoveryToken?: string });
+      ...(write.token ? { recoveryToken: write.token } : {}),
+      ...(file ? { file } : {})
+    } as BrowserRequest & { recoveryToken?: string; file?: Blob });
     rememberBrowserNote(
       result,
       command === 'save_note'

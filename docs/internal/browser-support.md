@@ -551,6 +551,13 @@ and applies the existing response validators. Browser file-byte helpers and
 setup note inserts use the same store. Saves resolve after the shared mutation
 commits. Storage failures propagate to the UI, with no fallback to memory.
 
+A request and its answer are JSON, but a file travels beside it: an upload or a
+PDF import posts the `Blob`, which costs the page no copy, and a fetch transfers
+the bytes back. `src-tauri/browser-wasm/src/files.rs` moves them in chunks,
+because Wasm memory never shrinks again. The commands still accept and return
+`bytes` in the JSON, for tests and for a tab whose worker is older than the Wasm
+file it loads.
+
 The in-memory store remains available to unit tests and to the existing UI
 fixture suite with `VITE_BROWSER_MOCKS=1`. That flag is for disposable test
 builds. Normal browser development and browser builds use persistent storage.

@@ -17,7 +17,7 @@ vi.mock('$lib/components/toast.svelte', () => ({
   pushToast: (...args: unknown[]) => pushToast(...args)
 }));
 
-import { importDroppedPdfs } from './file-drop-import';
+import { importPdfs } from './import-pdfs';
 import {
   clearTagFilter,
   showTagFilterControl,
@@ -27,7 +27,7 @@ import {
 const pdf = (name: string) =>
   new File(['pdf'], name, { type: 'application/pdf' });
 
-describe('importDroppedPdfs', () => {
+describe('importPdfs', () => {
   beforeEach(() => {
     importPdfIn.mockReset();
     pushToast.mockReset();
@@ -38,7 +38,7 @@ describe('importDroppedPdfs', () => {
     const open = vi.fn();
     const [a, b] = [pdf('a.pdf'), pdf('b.pdf')];
 
-    await importDroppedPdfs([a, b], 'folder-1', open);
+    await importPdfs([a, b], 'folder-1', open);
 
     expect(importPdfIn.mock.calls).toEqual([
       ['folder-1', a, []],
@@ -57,7 +57,7 @@ describe('importDroppedPdfs', () => {
         return file.name;
       });
 
-      await importDroppedPdfs([pdf('a.pdf'), pdf('b.pdf')], null, vi.fn());
+      await importPdfs([pdf('a.pdf'), pdf('b.pdf')], null, vi.fn());
 
       expect(importPdfIn.mock.calls.map((call) => call[2])).toEqual([
         ['work'],
@@ -75,7 +75,7 @@ describe('importDroppedPdfs', () => {
       .mockRejectedValueOnce(new Error('disk full'));
     const open = vi.fn();
 
-    await importDroppedPdfs([pdf('a.pdf'), pdf('b.pdf')], null, open);
+    await importPdfs([pdf('a.pdf'), pdf('b.pdf')], null, open);
 
     expect(open.mock.calls).toEqual([['n1']]);
     expect(pushToast).toHaveBeenCalledTimes(1);
@@ -87,7 +87,7 @@ describe('importDroppedPdfs', () => {
     importPdfIn.mockRejectedValueOnce(new Error('nope'));
     const open = vi.fn();
 
-    await importDroppedPdfs([pdf('a.pdf')], null, open);
+    await importPdfs([pdf('a.pdf')], null, open);
 
     expect(open).not.toHaveBeenCalled();
     expect(pushToast).toHaveBeenCalledTimes(1);

@@ -12,7 +12,7 @@ export function bytesToBase64(bytes: Uint8Array | number[]): string {
  * standard base64 via etebase::utils::to_base64; URL-safe handling is
  * defensive in case we ever swap encoders.
  */
-export function base64ToBytes(b64: string): Uint8Array {
+export function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
   const standard = b64.replace(/-/g, '+').replace(/_/g, '/');
   const padded = standard + '='.repeat((4 - (standard.length % 4)) % 4);
   const buffer = (

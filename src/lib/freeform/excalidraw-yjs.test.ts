@@ -45,7 +45,7 @@ describe('the Excalidraw bridge', () => {
     const files = {
       file: {
         id: 'file',
-        dataURL: bytesToDataUrl([137, 80, 78, 71], 'image/png'),
+        dataURL: bytesToDataUrl(new Uint8Array([137, 80, 78, 71]), 'image/png'),
         mimeType: 'image/png',
         created: 1
       }

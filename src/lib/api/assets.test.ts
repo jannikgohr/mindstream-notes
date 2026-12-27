@@ -1,10 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
-import {
-  fetchAssetBytes,
-  importPdfNoteBytes,
-  uploadDrawingAssetBytes
-} from './assets';
+import { fetchAssetBytes, importPdfNote, uploadDrawingAsset } from './assets';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
@@ -29,10 +25,10 @@ describe('binary PDF asset IPC', () => {
     vi.mocked(invoke).mockResolvedValue(summary);
     const bytes = new Uint8Array([0, 37, 128, 255]);
     expect(
-      await uploadDrawingAssetBytes({
+      await uploadDrawingAsset({
         owning_note_id: 'note_1',
         mime_type: 'application/pdf',
-        bytes
+        file: new Blob([bytes])
       })
     ).toEqual(summary);
     const [command, raw] = vi.mocked(invoke).mock.calls[0];
@@ -49,10 +45,10 @@ describe('binary PDF asset IPC', () => {
   it('encodes non-ASCII PDF titles without putting file bytes in JSON', async () => {
     vi.mocked(invoke).mockRejectedValue(new Error('stop after capture'));
     await expect(
-      importPdfNoteBytes({
+      importPdfNote({
         title: 'Grüße 日本語',
         parent_collection_id: null,
-        bytes: new Uint8Array([255])
+        file: new Blob([new Uint8Array([255])])
       })
     ).rejects.toThrow('stop after capture');
     const [command, raw] = vi.mocked(invoke).mock.calls[0];

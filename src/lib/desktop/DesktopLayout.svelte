@@ -100,7 +100,7 @@
   import { onOpenTabView, tabViewPanelId } from '$lib/plugins/tab-views';
   import { viewText } from '$lib/plugins/view-schema';
   import { installFileDropRouter } from '$lib/file-drop';
-  import { importDroppedPdfs } from '$lib/file-drop-import';
+  import { importPdfs } from '$lib/import-pdfs';
   import { pushToast } from '$lib/components/toast.svelte';
   import { currentNoteId } from '$lib/notes/replaced-ids';
   import { onNotesReplaced } from '$lib/sync/replaced-notes';
@@ -1107,7 +1107,7 @@
     // no size at all if the canvas is hidden before the image has loaded.
     const removeFileDropRouter = installFileDropRouter(window, {
       importPdfs: (files, alongsideZone) =>
-        void importDroppedPdfs(files, null, (id) =>
+        void importPdfs(files, null, (id) =>
           openNote(id, { background: alongsideZone })
         ),
       onUnusable: () =>

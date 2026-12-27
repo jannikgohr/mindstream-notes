@@ -374,11 +374,14 @@ function isSharingCommand(command: TauriCommandName): boolean {
   ].includes(command);
 }
 
+/** `file` holds the bytes of a request that stores a file. Only the browser
+ *  vault takes them this way; the app gets them through `invokeFile`. */
 export async function invokeOrFallback<T>(
   command: TauriCommandName,
   args: Record<string, unknown> | undefined,
   fallback: () => T | Promise<T>,
-  validate: IpcValidator<T>
+  validate: IpcValidator<T>,
+  file?: Blob
 ): Promise<T> {
   if (!isTauri()) {
     if (browserStorageEnabled() && isSharingCommand(command)) {
@@ -389,7 +392,11 @@ export async function invokeOrFallback<T>(
       // The browser vault applies the write gate itself, for callers that
       // reach it directly too.
       const { invokeBrowser } = await import('../browser/vault');
-      return validate(await invokeBrowser(command, args));
+      return validate(
+        await (file
+          ? invokeBrowser(command, args, file)
+          : invokeBrowser(command, args))
+      );
     }
     if (commandWrites(command, args)) {
       await requireVaultAccess(command);

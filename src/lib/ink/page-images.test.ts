@@ -10,7 +10,7 @@ import type { InkPage } from './page';
 const { fetchAssetBytes } = vi.hoisted(() => ({ fetchAssetBytes: vi.fn() }));
 vi.mock('$lib/api/assets', () => ({
   fetchAssetBytes,
-  uploadDrawingAssetBytes: vi.fn()
+  uploadDrawingAsset: vi.fn()
 }));
 
 const page: InkPage = {

@@ -370,6 +370,27 @@ describe('vault connection recovery', () => {
   });
 });
 
+describe('files', () => {
+  const upload =
+    (invokeBrowser: typeof import('./vault').invokeBrowser) =>
+    (size: number) => {
+      const file = new Blob();
+      Object.defineProperty(file, 'size', { value: size });
+      return invokeBrowser('import_pdf_note', { input: {} }, file);
+    };
+
+  it('refuses one that does not fit in a row before it reaches the worker', async () => {
+    const { invokeBrowser } = await loadVault();
+    await upload(invokeBrowser)(999_000_000);
+    expect(FakeWorker.instances[0].invokes()).toHaveLength(1);
+    await expect(upload(invokeBrowser)(999_000_001)).rejects.toMatchObject({
+      code: 'refused',
+      message: expect.stringContaining('999 MB')
+    });
+    expect(FakeWorker.instances[0].invokes()).toHaveLength(1);
+  });
+});
+
 describe('backup import', () => {
   it('sends each step to the worker with what it needs', async () => {
     const vault = await loadVault();

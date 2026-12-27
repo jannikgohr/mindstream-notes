@@ -2,6 +2,7 @@
 #![cfg(target_arch = "wasm32")]
 
 mod demo;
+mod files;
 mod receipts;
 #[cfg(feature = "sync")]
 mod remote;
@@ -102,7 +103,7 @@ const SEARCH_STEP_MS: f64 = 30.0;
 /// (`timeoutMs` in src/lib/browser/client.ts).
 const SEARCH_LIMIT_MS: f64 = 15_000.0;
 
-/// Whether the last [`BrowserDatabase::invoke`] left something to send.
+/// Whether the last request to [`BrowserDatabase`] left something to send.
 static UNSENT_CHANGE: AtomicBool = AtomicBool::new(false);
 
 fn watch_unsent(conn: &Connection) -> mindstream_storage_core::error::AppResult<()> {
@@ -242,8 +243,7 @@ impl BrowserDatabase {
         request_json: &str,
         recovery_token: Option<String>,
     ) -> Result<String, JsValue> {
-        let request = serde_json::from_str::<vault_api::VaultRequest>(request_json)
-            .map_err(|e| command_error(AppError::InvalidArg(e.to_string())))?;
+        let request = parse_request(request_json)?;
         let note_id = match &request {
             vault_api::VaultRequest::SaveNote { input } => Some(input.id.as_str()),
             vault_api::VaultRequest::DrawingSaveInkState { note_id, .. } => Some(note_id.as_str()),
@@ -279,7 +279,28 @@ impl BrowserDatabase {
         response.map_err(command_error)
     }
 
-    /// Whether the last `invoke` left a change for a sync to send.
+    /// [`Self::invoke`] for a request that stores `file`.
+    pub fn invoke_with_file(
+        &mut self,
+        request_json: &str,
+        file: &files::Blob,
+    ) -> Result<String, JsValue> {
+        let request = parse_request(request_json)?;
+        let bytes = files::read(file)?;
+        let mut conn = self.connection()?;
+        UNSENT_CHANGE.store(false, Ordering::Relaxed);
+        let response = vault_api::dispatch_with_file(&mut conn, request, bytes);
+        let _ = conn.execute_batch("PRAGMA shrink_memory");
+        response.map_err(command_error)
+    }
+
+    /// `fetch_drawing_asset` as `{ json, bytes }`, with the bytes left out of
+    /// the JSON.
+    pub fn fetch_file(&mut self, note_id: &str, id: &str) -> Result<JsValue, JsValue> {
+        files::fetch(&*self.connection()?, note_id, id)
+    }
+
+    /// Whether the last `invoke` or `invoke_with_file` left a change for a sync to send.
     pub fn changed(&self) -> bool {
         UNSENT_CHANGE.load(Ordering::Relaxed)
     }
@@ -772,6 +793,10 @@ impl BrowserDatabase {
             .ok_or_else(|| error("Database is closed"))?
             .lock())
     }
+}
+
+fn parse_request(json: &str) -> Result<vault_api::VaultRequest, JsValue> {
+    serde_json::from_str(json).map_err(|e| command_error(AppError::InvalidArg(e.to_string())))
 }
 
 fn command_error(error: AppError) -> JsValue {

@@ -10,13 +10,13 @@
 import {
   createCollectionIn,
   createNoteIn,
-  importPdfIn,
   setNoteFavourite
 } from '$lib/stores/tree.svelte';
 import {
   draftKindToNoteKind,
   type DraftKind
 } from '$lib/components/file-explorer-helpers';
+import { importPdfs } from '$lib/import-pdfs';
 import { shareNewFolder } from '$lib/components/new-shared-folder';
 import {
   pluginTemplateDefaultTitle,
@@ -184,7 +184,8 @@ export async function importPickedPdf(file: File): Promise<void> {
   const target = pendingPdf;
   pendingPdf = null;
   if (!target) return;
-  const id = await importPdfIn(target.parentId, file);
-  if (target.favourite) await setNoteFavourite(id, true);
-  navigateToEditor(id);
+  await importPdfs([file], target.parentId, async (id) => {
+    if (target.favourite) await setNoteFavourite(id, true);
+    navigateToEditor(id);
+  });
 }

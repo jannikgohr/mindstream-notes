@@ -6,7 +6,7 @@ import { TauriEventName } from '$lib/api/events';
 import { commandById } from '$lib/hotkeys/catalogue';
 import { activeEditor, emitCommand } from '$lib/hotkeys/bus.svelte';
 import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
-import { importPdfIn } from '$lib/stores/tree.svelte';
+import { importPdfs } from '$lib/import-pdfs';
 import {
   documentEditCommandForNativeMenuCommand,
   hotkeyCommandForNativeMenuCommand,
@@ -117,8 +117,7 @@ function runDocumentEditCommand(
 async function importPdfFromPicker(): Promise<void> {
   const file = await pickPdfFile();
   if (!file) return;
-  const id = await importPdfIn(null, file);
-  requestOpenNote(id);
+  await importPdfs([file], null, (id) => void requestOpenNote(id));
 }
 
 function pickPdfFile(): Promise<File | null> {

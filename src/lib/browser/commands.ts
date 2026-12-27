@@ -16,7 +16,7 @@ import type { NoteContentStats } from '../api/content-stats';
 import type { AccountRetention } from '../api/data';
 import type { SearchFilters, SearchHit } from '../api/search';
 import type {
-  Asset,
+  AssetSummary,
   UploadAssetInput,
   ImportPdfNoteInput,
   ImportInkPdfNoteInput
@@ -47,6 +47,7 @@ import type {
 type Operation<A, R> = { args: A; result: R };
 type Empty = Record<string, never>;
 type Id = { id: string };
+type JsonBytes = { bytes?: number[] };
 export interface BrowserCommands {
   load_tree: Operation<
     Empty,
@@ -84,9 +85,19 @@ export interface BrowserCommands {
   trash_many: Operation<{ items: TreeItemRef[] }, TreeChange>;
   restore_many: Operation<{ items: TreeItemRef[] }, TreeChange>;
   purge_many: Operation<{ items: TreeItemRef[] }, TreeChange>;
-  upload_drawing_asset: Operation<{ input: UploadAssetInput }, Asset>;
-  fetch_drawing_asset: Operation<Id, Asset>;
-  import_pdf_note: Operation<{ input: ImportPdfNoteInput }, Note>;
+  // The app sends the file of these two beside the request.
+  upload_drawing_asset: Operation<
+    { input: Omit<UploadAssetInput, 'file'> & JsonBytes },
+    AssetSummary
+  >;
+  fetch_drawing_asset: Operation<
+    { noteId: string; id: string },
+    AssetSummary & { bytes: Uint8Array | number[] }
+  >;
+  import_pdf_note: Operation<
+    { input: Omit<ImportPdfNoteInput, 'file'> & JsonBytes },
+    Note
+  >;
   import_ink_pdf_note: Operation<{ input: ImportInkPdfNoteInput }, Note>;
   sweep_unreferenced_markdown_assets: Operation<Empty, number>;
   capture_note_version: Operation<

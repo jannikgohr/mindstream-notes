@@ -3,7 +3,7 @@ import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import { savePageImage, savePdfPageImages } from './page-images';
 
 const { upload } = vi.hoisted(() => ({ upload: vi.fn() }));
-vi.mock('$lib/api/assets', () => ({ uploadDrawingAssetBytes: upload }));
+vi.mock('$lib/api/assets', () => ({ uploadDrawingAsset: upload }));
 
 function deferred() {
   let resolve!: () => void;
@@ -94,12 +94,16 @@ describe('PDF page rasterization', () => {
       {
         owning_note_id: 'note',
         mime_type: 'image/jpeg',
-        bytes: new Uint8Array([255, 216, 255])
+        file: new Blob([new Uint8Array([255, 216, 255])], {
+          type: 'image/jpeg'
+        })
       },
       {
         owning_note_id: 'note',
         mime_type: 'image/jpeg',
-        bytes: new Uint8Array([255, 216, 255])
+        file: new Blob([new Uint8Array([255, 216, 255])], {
+          type: 'image/jpeg'
+        })
       }
     ]);
     const canvas = page.render.mock.calls[0][0].canvas;

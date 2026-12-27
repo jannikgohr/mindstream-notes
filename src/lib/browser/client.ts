@@ -19,6 +19,8 @@ type Pending = {
 /** Opening runs the migrations, and one can rewrite a large vault's search
  * index. Stopping the worker rolls that back, so the vault would never open. */
 const OPEN_TIMEOUT_MS = 10 * 60_000;
+/** Storing a file takes longer the larger it is: allow 1 MB a second. */
+const FILE_BYTES_PER_MS = 1000;
 
 export class BrowserStorageClient {
   private worker: Worker;
@@ -67,7 +69,9 @@ export class BrowserStorageClient {
       if (response.ok === true) {
         if ('json' in response) {
           try {
-            pending.resolve(JSON.parse(response.json));
+            const { json, bytes } = response;
+            const result = JSON.parse(json);
+            pending.resolve(bytes ? { ...result, bytes } : result);
           } catch (error) {
             pending.reject(storageError(error));
           }
@@ -97,7 +101,7 @@ export class BrowserStorageClient {
   async request<K extends StorageMethod>(
     method: K,
     args: StorageMethods[K]['args'],
-    timeoutMs = method === 'open' ? OPEN_TIMEOUT_MS : this.timeoutMs,
+    timeoutMs = this.timeoutFor(method, args),
     onPartial?: (partial: unknown) => void
   ): Promise<StorageMethods[K]['result']> {
     if (this.closed)
@@ -139,6 +143,18 @@ export class BrowserStorageClient {
         if (this.slowRequests === 0) this.slowUntil = 0;
       }
     }
+  }
+
+  private timeoutFor<K extends StorageMethod>(
+    method: K,
+    args: StorageMethods[K]['args']
+  ): number {
+    if (method === 'open') return OPEN_TIMEOUT_MS;
+    const file =
+      args && typeof args === 'object' && 'file' in args
+        ? args.file
+        : undefined;
+    return this.timeoutMs + (file ? file.size / FILE_BYTES_PER_MS : 0);
   }
 
   /** True while a request waits for its answer. */

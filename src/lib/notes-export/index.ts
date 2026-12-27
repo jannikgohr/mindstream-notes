@@ -422,10 +422,7 @@ async function exportMarkdown(
       const asset = await api.fetchDrawingAsset(note.id, id);
       const ext = extensionForMime(asset.mime_type);
       const assetFilename = dedupeAgainst(takenFor(assetSubdir), `${id}${ext}`);
-      await write(
-        joinRel(assetSubdir, assetFilename),
-        new Uint8Array(asset.bytes)
-      );
+      await write(joinRel(assetSubdir, assetFilename), asset.bytes);
       filenameById.set(id, assetFilename);
       assetsWritten++;
     } catch (err) {

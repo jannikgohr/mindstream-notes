@@ -211,6 +211,16 @@ Chinese, Cyrillic, ł or an emoji, print as question marks. The app tells you
 after the export when that happened. An **Annotated PDF** export keeps the
 comments as they are.
 
+## Attachments
+
+### A PDF or picture can't be larger than 999 MB
+
+_Known limitation._ The database keeps each file in one row, and a row holds
+less than 1 GB. The web app says so when a file is larger. Below that it needs
+free memory of about three times the file's size while it stores the file, so a
+phone can run out much earlier. The import then fails and leaves no note
+behind.
+
 ## Import
 
 ### Evernote links between notes are matched by title

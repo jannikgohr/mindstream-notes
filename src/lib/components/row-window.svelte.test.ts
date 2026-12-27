@@ -7,7 +7,7 @@ import { composeTree } from '$lib/api/tree';
 import { tree } from '$lib/stores/tree.svelte';
 import { setSortDirection } from '$lib/state.svelte';
 import { quarantine } from '$lib/sync/quarantine.svelte';
-import { importDroppedPdfs } from '$lib/file-drop-import';
+import { importPdfs } from '$lib/import-pdfs';
 import FileExplorer from './FileExplorer.svelte';
 import { rowList } from './row-window.svelte';
 
@@ -20,7 +20,7 @@ Object.defineProperty(Comment, Symbol.hasInstance, {
   value: (node: unknown) => (node as Node | null)?.nodeType === 8
 });
 
-vi.mock('$lib/file-drop-import', () => ({ importDroppedPdfs: vi.fn() }));
+vi.mock('$lib/import-pdfs', () => ({ importPdfs: vi.fn() }));
 
 const observers = new Set<FakeResizeObserver>();
 class FakeResizeObserver {
@@ -268,7 +268,7 @@ describe('a long file tree', () => {
     await fireEvent.dragOver(box, { dataTransfer });
     expect(list.classList.contains('ring-1')).toBe(false);
     await fireEvent.drop(box, { dataTransfer });
-    expect(importDroppedPdfs).not.toHaveBeenCalled();
+    expect(importPdfs).not.toHaveBeenCalled();
   });
 
   it('stays at the same place when the order changes', async () => {

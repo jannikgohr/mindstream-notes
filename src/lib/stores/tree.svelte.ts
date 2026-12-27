@@ -290,16 +290,15 @@ export async function importPdfIn(
   file: File,
   tags: readonly string[] = tagsForNewNote()
 ): Promise<string> {
-  const raw = new Uint8Array(await file.arrayBuffer());
   const title =
     file.name.replace(/\.pdf$/i, '').trim() ||
     tUi('fileTree.fallback.pdfTitle');
   const note = await changeTree(
     () =>
-      api.importPdfNoteBytes({
+      api.importPdfNote({
         parent_collection_id: parentId,
         title,
-        bytes: raw,
+        file,
         tags: normalizeTags([...tags])
       }),
     savedNote
@@ -309,7 +308,9 @@ export async function importPdfIn(
   // sweep retries un-indexed PDFs later).
   void (async () => {
     try {
-      const text = await extractPdfText(raw);
+      const text = await extractPdfText(
+        new Uint8Array(await file.arrayBuffer())
+      );
       await api.setPdfText(note.id, text);
     } catch (err) {
       console.debug('[tree] pdf text extraction failed', err);
