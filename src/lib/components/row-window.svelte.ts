@@ -13,8 +13,8 @@ import type { TreeNode } from '$lib/api';
 import { nodeKey, type SelectionKey } from './file-explorer-helpers';
 
 /** The rows a list shows, in order, a folder's contents right after it. */
-export interface RowList {
-  keys: SelectionKey[];
+export interface RowList<Key extends string = SelectionKey> {
+  keys: Key[];
   /** For each row, the index after the last row inside it. */
   ends: number[];
   indexOf: Map<string, number>;
@@ -53,7 +53,7 @@ const STEP = 8;
 
 interface Options {
   scroller: () => HTMLElement | null;
-  rows: () => RowList;
+  rows: () => RowList<string>;
   /** What the list shows and in which order. While it stays the same, rows
    *  that come and go above the view do not move what is in view. */
   view: () => string;
@@ -166,7 +166,10 @@ export function rowWindow({ scroller, rows, view, keep }: Options) {
   return {
     /** What to draw of `nodes`, the rows of the folder `parent` or the top
      *  ones. */
-    drawn(nodes: TreeNode[], parent?: SelectionKey): (TreeNode | RowGap)[] {
+    drawn<Row extends { id: string }>(
+      nodes: Row[],
+      parent?: string
+    ): (Row | RowGap)[] {
       const { ends, indexOf } = rows();
       let index = 0;
       if (parent) {
@@ -174,7 +177,7 @@ export function rowWindow({ scroller, rows, view, keep }: Options) {
         if (at === undefined) return [];
         index = at + 1;
       }
-      const out: (TreeNode | RowGap)[] = [];
+      const out: (Row | RowGap)[] = [];
       let last = '';
       let skipped = 0;
       const closeGap = () => {

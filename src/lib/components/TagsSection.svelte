@@ -18,7 +18,7 @@
    */
   import { onMount, tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { ChevronRight, Plus, X } from '@lucide/svelte';
+  import { Plus, X } from '@lucide/svelte';
   import { SectionHeader } from '$lib/components/ui/section-header';
   import {
     addNoteTag,
@@ -29,6 +29,7 @@
   } from '$lib/stores/tree.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
   import { tooltip } from '$lib/actions/tooltip';
+  import TagPickerList, { type TagNode } from './TagPickerList.svelte';
 
   interface Props {
     noteId: string;
@@ -44,15 +45,6 @@
   const allTags = $derived(tree.notesById && allTagsInUse());
 
   // ---- Tree model ----
-  interface TagNode {
-    segment: string;
-    fullPath: string;
-    /** True when this exact path appears in `allTags` (vs. a synthesized
-     *  intermediate that only exists because some descendant exists). */
-    exists: boolean;
-    children: TagNode[];
-  }
-
   function buildTree(tags: string[]): TagNode[] {
     const root: TagNode[] = [];
     const lookup = new Map<string, TagNode>();
@@ -268,11 +260,15 @@
             {tUi('tags.nestingHint.after')}
           </p>
         </div>
-        <div class="max-h-60 overflow-y-auto py-1">
-          {#each visibleTree as node (node.fullPath)}
-            {@render row(node, 0)}
-          {/each}
-
+        <TagPickerList
+          nodes={visibleTree}
+          query={pickerQuery}
+          {noteTags}
+          {queryActive}
+          {isExpanded}
+          onToggle={toggleExpand}
+          onPick={handlePick}
+        >
           {#if canCreate}
             <button
               type="button"
@@ -295,72 +291,11 @@
                 : tUi('tags.noMatches')}
             </p>
           {/if}
-        </div>
+        </TagPickerList>
       </div>
     {/if}
   </div>
 </div>
-
-{#snippet row(node: TagNode, depth: number)}
-  {@const onNote = noteTags.includes(node.fullPath)}
-  {@const hasChildren = node.children.length > 0}
-  {@const clickable = node.exists && !onNote}
-  <div class="flex items-center gap-0.5 text-xs">
-    <button
-      type="button"
-      class="flex h-6 w-5 shrink-0 items-center justify-center text-muted-foreground transition-colors hover:text-foreground disabled:opacity-0"
-      disabled={!hasChildren || queryActive}
-      style="margin-left: {depth * 12}px"
-      aria-label={isExpanded(node.fullPath)
-        ? tUi('tags.collapse')
-        : tUi('tags.expand')}
-      onclick={() => toggleExpand(node.fullPath)}
-    >
-      {#if hasChildren}
-        <ChevronRight
-          class="h-3 w-3 transition-transform {isExpanded(node.fullPath)
-            ? 'rotate-90'
-            : ''}"
-        />
-      {/if}
-    </button>
-    <!-- A disabled button gets no hover, so its wrapper carries the tooltip. -->
-    <div
-      class="flex min-w-0 flex-1"
-      use:tooltip={clickable ? null : node.fullPath}
-    >
-      <button
-        type="button"
-        class="flex h-6 min-w-0 flex-1 items-center truncate rounded-sm px-2 text-left font-mono leading-none transition-colors hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none"
-        disabled={!clickable}
-        use:tooltip={clickable ? node.fullPath : null}
-        onclick={() => handlePick(node.fullPath)}
-      >
-        <span
-          class="truncate leading-normal {onNote
-            ? 'text-muted-foreground line-through'
-            : !node.exists
-              ? 'text-muted-foreground'
-              : ''}"
-        >
-          {node.segment}
-        </span>
-        {#if onNote}
-          <span
-            class="ml-2 shrink-0 text-[10px] uppercase tracking-wide text-muted-foreground"
-          >
-            {tUi('tags.onNote')}
-          </span>
-        {/if}
-      </button>
-    </div>
-  </div>
-  {#if hasChildren && isExpanded(node.fullPath)}
-    {#each node.children as child (child.fullPath)}
-      {@render row(child, depth + 1)}
-    {/each}
-  {/if}
-{/snippet}
 
 {#snippet path(tag: string)}
   {@const segments = tag.split('/')}
