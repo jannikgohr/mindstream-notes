@@ -8,11 +8,15 @@
 //! single schedule per process even with multiple windows, and lets
 //! us log slip / latency in one place.
 //!
-//! The schedule is JS-driven via `set_sync_schedule({ enabled, seconds })`
+//! The schedule is JS-driven via `set_sync_schedule({ enabled, seconds, live })`
 //! — the settings UI calls it whenever `account.syncEnabled` /
 //! `account.syncInterval` change. Initial values land via the same
 //! command at app start (the JS `$effect` fires once with the
 //! restored localStorage values).
+//!
+//! With the setting "Live" a change made here does not wait for the tick,
+//! see [`SETTLE`]. The other devices hear of it through the server's change
+//! feed ([`super::feed`]) as soon as it is sent.
 //!
 //! Coalescing with manual `sync_now`: both the scheduler and the
 //! Tauri command acquire `in_flight` before running, so a user-clicked
@@ -26,10 +30,11 @@ use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::{Mutex, MutexGuard, Notify};
+use tokio::time::Instant;
 
 use crate::app_events::AppEvent;
 use crate::auth;
-use crate::db::Db;
+use crate::db::{Db, UNSENT_CHANGE};
 use crate::error::{CommandError, CommandErrorCode, CommandResult};
 
 use super::{catch_blocking_panic, preflight_reachable, SyncCompletedEvent};
@@ -40,6 +45,14 @@ use super::{catch_blocking_panic, preflight_reachable, SyncCompletedEvent};
 /// the server during the brief startup window.
 const DEFAULT_INTERVAL_SECS: u64 = 30;
 
+/// With the setting "Live", a change made here goes up once no other has
+/// followed it for this long,
+const SETTLE: Duration = Duration::from_secs(2);
+/// or once it has waited this long, when they go on. Also how long after one
+/// sync for a change the next one comes at the earliest: what this costs the
+/// server and a phone's battery is set here.
+const CHANGES_GAP: Duration = Duration::from_secs(10);
+
 /// Polling cadence used when sync is disabled — we still wake every
 /// few seconds to notice if the user just enabled it. Cheap.
 const DISABLED_POLL_SECS: u64 = 5;
@@ -47,6 +60,8 @@ const DISABLED_POLL_SECS: u64 = 5;
 pub struct SyncScheduler {
     enabled: AtomicBool,
     interval_secs: AtomicU64,
+    /// Whether a change made here is sent ahead of schedule, see [`SETTLE`].
+    live: AtomicBool,
     /// Serialises sync attempts. Acquired both by the scheduler tick
     /// and by `sync_now` so the two can't run concurrently and
     /// double-push the same rows or compete for the etebase
@@ -60,6 +75,9 @@ pub struct SyncScheduler {
     /// Whether the last sync reached the server. While it did not, or none
     /// has run yet, a sync starts with the quick reachability probe.
     server_reached: AtomicBool,
+    /// Whether the last sync got everything through. After one that did not,
+    /// changes wait for the tick: the server may be away or full.
+    all_sent: AtomicBool,
 }
 
 impl SyncScheduler {
@@ -71,9 +89,11 @@ impl SyncScheduler {
             // before the user even sees the app.
             enabled: AtomicBool::new(false),
             interval_secs: AtomicU64::new(DEFAULT_INTERVAL_SECS),
+            live: AtomicBool::new(false),
             in_flight: Mutex::new(()),
             wake: Notify::new(),
             server_reached: AtomicBool::new(false),
+            all_sent: AtomicBool::new(false),
         }
     }
 
@@ -87,6 +107,15 @@ impl SyncScheduler {
         self.server_reached.store(reached, Ordering::Relaxed);
     }
 
+    pub(crate) fn set_all_sent(&self, all_sent: bool) {
+        self.all_sent.store(all_sent, Ordering::Relaxed);
+    }
+
+    /// Whether changes made here are sent ahead of the tick for now.
+    fn sends_changes(&self) -> bool {
+        self.live.load(Ordering::Relaxed) && self.all_sent.load(Ordering::Relaxed)
+    }
+
     /// Whether the user has scheduled sync on.
     pub fn is_enabled(&self) -> bool {
         self.enabled.load(Ordering::Relaxed)
@@ -98,11 +127,19 @@ impl SyncScheduler {
         self.wake.notify_one();
     }
 
-    /// Resolves at the next tick, or sooner when a sync was asked for.
-    async fn next_tick(&self, interval: Duration) {
+    /// Resolves at `tick`, or sooner when a sync was asked for or when
+    /// `changes` are due. `true` is for changes.
+    async fn next_sync(&self, tick: Instant, changes: Option<&LocalChanges>) -> bool {
+        let due = async {
+            match changes {
+                Some(changes) => changes.due().await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
-            _ = tokio::time::sleep(interval) => {}
-            _ = self.wake.notified() => {}
+            _ = tokio::time::sleep_until(tick) => false,
+            _ = self.wake.notified() => false,
+            _ = due => true,
         }
     }
 
@@ -111,6 +148,28 @@ impl SyncScheduler {
     /// the same mutex — manual + scheduled can't race.
     pub async fn acquire_in_flight(&self) -> MutexGuard<'_, ()> {
         self.in_flight.lock().await
+    }
+}
+
+/// The changes made here, and when the next sync for them may start.
+struct LocalChanges {
+    made: &'static Notify,
+    not_before: Instant,
+}
+
+impl LocalChanges {
+    /// Resolves when a change should go up. One made before this was called
+    /// and not waited for since counts from now.
+    async fn due(&self) {
+        self.made.notified().await;
+        let first = Instant::now();
+        loop {
+            let settled = (Instant::now() + SETTLE).min(first + CHANGES_GAP);
+            tokio::select! {
+                _ = tokio::time::sleep_until(settled.max(self.not_before)) => return,
+                _ = self.made.notified() => {}
+            }
+        }
     }
 }
 
@@ -126,6 +185,11 @@ impl Default for SyncScheduler {
 /// is safe (etebase calls are transactional).
 pub fn spawn(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
+        let mut changes = LocalChanges {
+            made: &UNSENT_CHANGE,
+            not_before: Instant::now(),
+        };
+        let mut for_changes = false;
         loop {
             let scheduler = app.state::<SyncScheduler>();
             let enabled = scheduler.enabled.load(Ordering::Relaxed);
@@ -144,10 +208,38 @@ pub fn spawn(app: AppHandle) {
                     log::warn!("[sync-scheduler] tick failed: {err}");
                 }
             }
+            if for_changes {
+                changes.not_before = Instant::now() + CHANGES_GAP;
+            }
 
-            scheduler.next_tick(Duration::from_secs(interval)).await;
+            let next_tick = Instant::now() + Duration::from_secs(interval);
+            loop {
+                let listen = scheduler.sends_changes().then_some(&changes);
+                for_changes = scheduler.next_sync(next_tick, listen).await;
+                // A sync that ran since may have sent them, or failed to.
+                if !for_changes || changes_to_send(&app).await {
+                    break;
+                }
+            }
         }
     });
+}
+
+async fn changes_to_send(app: &AppHandle) -> bool {
+    let scheduler = app.state::<SyncScheduler>();
+    drop(scheduler.acquire_in_flight().await);
+    if !scheduler.sends_changes() {
+        return false;
+    }
+    let app = app.clone();
+    // Not on the read connection: a change is heard before its transaction
+    // ends, and this one waits for the end.
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Db>()
+            .with_conn(|conn| Ok(super::anything_to_send(conn)?))
+    })
+    .await
+    .is_ok_and(|found| found.unwrap_or(false))
 }
 
 /// One sync attempt. Identical body to `sync_now` minus the Tauri
@@ -234,21 +326,29 @@ pub fn set_sync_schedule(
     scheduler: State<'_, SyncScheduler>,
     enabled: bool,
     interval_secs: u64,
+    live: bool,
 ) -> CommandResult<()> {
-    apply_sync_schedule(&scheduler, enabled, interval_secs)
+    apply_sync_schedule(&scheduler, enabled, interval_secs, live)
 }
 
 fn apply_sync_schedule(
     scheduler: &SyncScheduler,
     enabled: bool,
     interval_secs: u64,
+    live: bool,
 ) -> CommandResult<()> {
     let interval = validate_sync_schedule(enabled, interval_secs)?;
-    scheduler.enabled.store(enabled, Ordering::Relaxed);
+    let was_enabled = scheduler.enabled.swap(enabled, Ordering::Relaxed);
+    let mut changed = scheduler.live.swap(live, Ordering::Relaxed) != live;
     if let Some(interval_secs) = interval {
-        scheduler
+        changed |= scheduler
             .interval_secs
-            .store(interval_secs, Ordering::Relaxed);
+            .swap(interval_secs, Ordering::Relaxed)
+            != interval_secs;
+    }
+    // The wait that runs keeps to the old schedule: end it.
+    if was_enabled && enabled && changed {
+        scheduler.request_sync();
     }
     Ok(())
 }
@@ -271,7 +371,7 @@ mod tests {
     fn apply_sync_schedule_updates_enabled_state_and_interval() {
         let scheduler = SyncScheduler::new();
 
-        apply_sync_schedule(&scheduler, true, 120).unwrap();
+        apply_sync_schedule(&scheduler, true, 120, false).unwrap();
 
         assert!(scheduler.enabled.load(Ordering::Relaxed));
         assert_eq!(scheduler.interval_secs.load(Ordering::Relaxed), 120);
@@ -280,41 +380,117 @@ mod tests {
     #[test]
     fn disabled_zero_interval_preserves_previous_interval() {
         let scheduler = SyncScheduler::new();
-        apply_sync_schedule(&scheduler, true, 300).unwrap();
+        apply_sync_schedule(&scheduler, true, 300, false).unwrap();
 
-        apply_sync_schedule(&scheduler, false, 0).unwrap();
+        apply_sync_schedule(&scheduler, false, 0, false).unwrap();
 
         assert!(!scheduler.enabled.load(Ordering::Relaxed));
         assert_eq!(scheduler.interval_secs.load(Ordering::Relaxed), 300);
     }
 
+    const HOUR: Duration = Duration::from_secs(3600);
+
     #[tokio::test(start_paused = true)]
     async fn sync_asked_for_does_not_wait_for_the_tick() {
         let scheduler = SyncScheduler::new();
-        let hour = Duration::from_secs(3600);
 
         // Nothing asked: the tick takes its full time.
-        let started = tokio::time::Instant::now();
-        scheduler.next_tick(hour).await;
-        assert_eq!(started.elapsed(), hour);
+        let started = Instant::now();
+        assert!(!scheduler.next_sync(started + HOUR, None).await);
+        assert_eq!(started.elapsed(), HOUR);
 
         // Asked while nothing was waiting, as when a sync is running: kept
         // for the next wait, however many times it was asked.
         scheduler.request_sync();
         scheduler.request_sync();
-        let started = tokio::time::Instant::now();
-        scheduler.next_tick(hour).await;
+        let started = Instant::now();
+        assert!(!scheduler.next_sync(started + HOUR, None).await);
         assert_eq!(started.elapsed(), Duration::ZERO);
         // And spent by it.
-        scheduler.next_tick(hour).await;
-        assert_eq!(started.elapsed(), hour);
+        scheduler.next_sync(started + HOUR, None).await;
+        assert_eq!(started.elapsed(), HOUR);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_schedule_picked_during_a_wait_starts_at_once() {
+        let scheduler = SyncScheduler::new();
+        apply_sync_schedule(&scheduler, true, 900, false).unwrap();
+        let started = Instant::now();
+        // The page sends it again now and then. That is no change.
+        apply_sync_schedule(&scheduler, true, 900, false).unwrap();
+        scheduler.next_sync(started + HOUR, None).await;
+        assert_eq!(started.elapsed(), HOUR);
+
+        let started = Instant::now();
+        apply_sync_schedule(&scheduler, true, 30, true).unwrap();
+        scheduler.next_sync(started + HOUR, None).await;
+        assert_eq!(started.elapsed(), Duration::ZERO);
+    }
+
+    fn changes() -> LocalChanges {
+        LocalChanges {
+            made: Box::leak(Box::default()),
+            not_before: Instant::now(),
+        }
+    }
+
+    /// Changes every second for `secs` seconds, while the scheduler waits.
+    /// When it woke, and whether for the changes.
+    async fn wakes_after(secs: u64, changes: &LocalChanges) -> (Duration, bool) {
+        let scheduler = SyncScheduler::new();
+        let started = Instant::now();
+        let made = changes.made;
+        let typing = async {
+            for _ in 0..secs {
+                made.notify_one();
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            std::future::pending::<()>().await;
+        };
+        tokio::select! {
+            woke = scheduler.next_sync(started + HOUR, Some(changes)) => (started.elapsed(), woke),
+            _ = typing => unreachable!(),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_change_is_sent_once_the_user_pauses() {
+        assert_eq!(wakes_after(1, &changes()).await, (SETTLE, true));
+        let after_four = Duration::from_secs(3) + SETTLE;
+        assert_eq!(wakes_after(4, &changes()).await, (after_four, true));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn changes_that_go_on_are_sent_now_and_then() {
+        let mut changes = changes();
+        assert_eq!(wakes_after(60, &changes).await, (CHANGES_GAP, true));
+        // The next one keeps its distance to that sync, also for one change.
+        changes.not_before = Instant::now() + CHANGES_GAP;
+        assert_eq!(wakes_after(1, &changes).await, (CHANGES_GAP, true));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_change_waits_for_the_tick_unless_changes_are_sent() {
+        let scheduler = SyncScheduler::new();
+        let started = Instant::now();
+        assert_eq!(wakes_after(0, &changes()).await, (HOUR, false));
+
+        let changes = changes();
+        changes.made.notify_one();
+        let tick = Instant::now() + HOUR;
+        assert!(!scheduler.next_sync(tick, None).await);
+        assert_eq!(started.elapsed(), HOUR * 2);
+        // It is not lost: the next wait that listens hears of it.
+        let started = Instant::now();
+        assert!(scheduler.next_sync(started + HOUR, Some(&changes)).await);
+        assert_eq!(started.elapsed(), SETTLE);
     }
 
     #[test]
     fn enabled_zero_interval_is_rejected_without_mutating_state() {
         let scheduler = SyncScheduler::new();
 
-        let err = apply_sync_schedule(&scheduler, true, 0).unwrap_err();
+        let err = apply_sync_schedule(&scheduler, true, 0, false).unwrap_err();
 
         assert_eq!(err.code, CommandErrorCode::InvalidArgument);
         assert!(!scheduler.enabled.load(Ordering::Relaxed));

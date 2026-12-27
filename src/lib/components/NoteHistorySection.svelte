@@ -184,14 +184,18 @@
   }
 
   /**
-   * Apply a restore, identically for every note kind:
+   * Apply a restore, identically for every note kind. `body` is the version
+   * as it was shown: a sync may have added to it since.
    *   1. capture the live pre-restore state as a version (so it's never lost),
    *   2. replace the live doc with the target version via the editor bridge,
    *   3. record a 'reverted' version pointing at the target,
    *   4. offer a one-click Undo back to the pre-restore state.
    * Returns whether it ran.
    */
-  async function applyRestore(target: VersionSummary): Promise<boolean> {
+  async function applyRestore(
+    target: VersionSummary,
+    body: string
+  ): Promise<boolean> {
     const bridge = getNoteHistory(noteId);
     if (!bridge || restoring) return false;
     // A restore propagates live to everyone in the room. If others are editing
@@ -208,7 +212,6 @@
     }
     restoring = true;
     try {
-      const full = await loadNoteVersion(target.id);
       // The editor's snapshot is symmetrical with restoreSnapshot for every
       // kind (markdown text, or the base64 Yjs envelope), so it doubles as the
       // checkpoint body and the Undo payload. Markdown owns extra auto-history
@@ -226,14 +229,8 @@
             );
             return { body, checkpointId: version?.id ?? null };
           })();
-      await bridge.restoreSnapshot(full.body);
-      await captureNoteVersion(
-        noteId,
-        noteKind,
-        'reverted',
-        full.body,
-        target.id
-      );
+      await bridge.restoreSnapshot(body);
+      await captureNoteVersion(noteId, noteKind, 'reverted', body, target.id);
       await refresh();
       setRestoreUndo(noteId, {
         body: checkpoint.body,
@@ -294,7 +291,7 @@
 
   // Inline (mobile) restore — confirm first, since there are no modal buttons.
   async function restore() {
-    const target = detail?.summary;
+    const target = detail;
     if (!target) return;
     const ok = await confirm({
       title: tUi('history.restoreConfirmTitle'),
@@ -303,14 +300,14 @@
       cancelLabel: tUi('history.restoreConfirmCancel')
     });
     if (!ok) return;
-    if (await applyRestore(target)) detail = null;
+    if (await applyRestore(target.summary, target.body)) detail = null;
   }
 
   // Modal (desktop) restore — the modal's Restore button is the confirmation.
   async function modalRestore() {
-    const target = modal?.summary;
+    const target = modal;
     if (!target) return;
-    if (await applyRestore(target)) modal = null;
+    if (await applyRestore(target.summary, target.oldMarkdown)) modal = null;
   }
 
   function actionIcon(action: string) {

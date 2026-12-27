@@ -85,7 +85,8 @@ async function setBackgroundSync(
 ): Promise<void> {
   await invokeTauri(client, 'set_sync_schedule', {
     enabled,
-    intervalSecs: DEFAULT_SYNC_INTERVAL_SECS
+    intervalSecs: DEFAULT_SYNC_INTERVAL_SECS,
+    live: false
   });
 }
 

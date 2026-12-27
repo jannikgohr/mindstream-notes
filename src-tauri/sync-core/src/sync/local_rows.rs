@@ -441,9 +441,17 @@ pub(super) fn was_read(db: &Db, scope: Option<&str>) -> AppResult<bool> {
 /// Whether the vault has anything to send: a row to upload or a deletion to
 /// pass on.
 pub(super) fn vault_has_local_work(db: &Db) -> AppResult<bool> {
-    db.with_conn(|c| {
-        Ok(c.query_row(
-            "SELECT EXISTS(SELECT 1 FROM collections
+    db.with_conn(vault_work)
+}
+
+/// Whether a sync has anything to send, wherever it is.
+pub fn anything_to_send(c: &Connection) -> AppResult<bool> {
+    Ok(vault_work(c)? || !scopes_work(c)?.is_empty())
+}
+
+fn vault_work(c: &Connection) -> AppResult<bool> {
+    Ok(c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM collections
                             WHERE rev > pushed_rev AND space_id = 'vault')
                  OR EXISTS(SELECT 1 FROM notes WHERE rev > pushed_rev AND space_id = 'vault')
                  OR EXISTS(SELECT 1 FROM assets
@@ -455,17 +463,19 @@ pub(super) fn vault_has_local_work(db: &Db) -> AppResult<bool> {
                  OR EXISTS(SELECT 1 FROM spaces WHERE id = 'vault' AND read_again > 0)
                  OR EXISTS(SELECT 1 FROM sync_items
                             WHERE space_id = 'vault' AND state = 'retiring')",
-            [],
-            |r| r.get(0),
-        )?)
-    })
+        [],
+        |r| r.get(0),
+    )?)
 }
 
 /// The shared folders that have anything to send.
 pub(super) fn scopes_with_local_work(db: &Db) -> AppResult<Vec<String>> {
-    db.with_conn(|c| {
-        let mut stmt = c.prepare(
-            "SELECT space_id FROM collections
+    db.with_conn(scopes_work)
+}
+
+fn scopes_work(c: &Connection) -> AppResult<Vec<String>> {
+    let mut stmt = c.prepare(
+        "SELECT space_id FROM collections
               WHERE rev > pushed_rev AND space_id != 'vault'
              UNION
              SELECT space_id FROM notes
@@ -480,8 +490,7 @@ pub(super) fn scopes_with_local_work(db: &Db) -> AppResult<Vec<String>> {
              UNION
              SELECT id FROM spaces WHERE id != 'vault' AND read_again > 0
              ORDER BY 1",
-        )?;
-        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-    })
+    )?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }

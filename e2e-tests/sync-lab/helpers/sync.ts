@@ -37,7 +37,11 @@ export async function signIn(d: Device, account: Account) {
   if (session?.username !== account.username) {
     throw new Error(`${d.name}: signed in as ${session?.username}`);
   }
-  await d.invoke('set_sync_schedule', { enabled: false, intervalSecs: 0 });
+  await d.invoke('set_sync_schedule', {
+    enabled: false,
+    intervalSecs: 0,
+    live: false
+  });
   d.account = account;
 }
 

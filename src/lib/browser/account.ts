@@ -10,7 +10,7 @@ import type { SyncReport } from '$lib/api/sync';
 import { hostingServer, pageMayBeHosted } from './server';
 import { setSessionHeldByTab } from './tab-session';
 import { forgetTrashAgreement } from '$lib/trash/notice.svelte';
-import { invokeRemote } from './vault';
+import { invokeRemote, onBrowserVaultChange } from './vault';
 
 interface Credentials {
   username: string;
@@ -153,9 +153,14 @@ export const browserAccount = {
     // What is on screen goes up, not what the last save held. The worker
     // takes the saves before the sync, in order.
     await flushPendingEditorSaves();
+    unsent = undefined;
+    allSent = false;
+    plan();
     const result = (await invokeRemote('sync')) as SyncOutcome;
     switch (result.outcome) {
       case 'completed':
+        allSent = !result.event.limits?.length && !result.event.formats?.length;
+        plan();
         await emit('sync-completed', result.event);
         // No change feed reaches a browser, so the invitations are looked at
         // again with every sync.
@@ -175,39 +180,88 @@ export const browserAccount = {
   }
 };
 
+/** With the setting "Live", a change made here goes up once no other has
+ *  followed it for this long, */
+const SETTLE_MS = 2_000;
+/** or once it has waited this long, when they go on. Also how long after one
+ *  sync for a change the next one comes at the earliest. As in the app, see
+ *  `src-tauri/src/sync/scheduler.rs`. */
+const CHANGES_GAP_MS = 10_000;
+
+export interface BrowserSyncSchedule {
+  enabled: boolean;
+  intervalSecs: number;
+  live: boolean;
+}
+
 /**
  * The browser's sync schedule, in place of the app's Rust scheduler. It
  * runs while the tab is open; a sync the server could not take is tried
  * again on the next tick.
  */
 let timer: ReturnType<typeof setTimeout> | undefined;
-let schedule = { enabled: false, intervalSecs: 0 };
+let schedule: BrowserSyncSchedule = {
+  enabled: false,
+  intervalSecs: 0,
+  live: false
+};
 /** Bumped on every change, so that a loop from before one stops. */
 let generation = 0;
+/** When the next tick is due. `undefined` while a sync of the loop runs. */
+let nextTick: number | undefined;
+/** The changes made here that no sync has taken along yet. */
+let unsent: { first: number; last: number } | undefined;
+/** The earliest a sync for a change may start. */
+let notBefore = 0;
+/** The last sync got everything through. After one that did not, changes wait for the tick: the server may be away or full. */
+let allSent = false;
 
-export function setBrowserSyncSchedule(next: {
-  enabled: boolean;
-  intervalSecs: number;
-}): void {
+export function setBrowserSyncSchedule(next: BrowserSyncSchedule): void {
   const changed =
     next.enabled !== schedule.enabled ||
-    next.intervalSecs !== schedule.intervalSecs;
+    next.intervalSecs !== schedule.intervalSecs ||
+    next.live !== schedule.live;
   schedule = next;
   if (!changed) return;
   clearTimeout(timer);
-  timer = undefined;
   generation += 1;
+  notBefore = 0;
+  allSent = false;
   // The first tick comes at once, as the app's does on start.
-  if (schedule.enabled) tick(0, generation);
+  nextTick = schedule.enabled ? Date.now() : undefined;
+  plan();
 }
 
-function tick(delayMs: number, loop: number) {
-  timer = setTimeout(() => {
-    void browserAccount
-      .sync()
-      .catch((error: unknown) => console.warn('[sync] scheduled sync', error))
-      .then(() => {
-        if (loop === generation) tick(schedule.intervalSecs * 1000, loop);
-      });
-  }, delayMs);
+onBrowserVaultChange(() => {
+  const now = Date.now();
+  unsent = { first: unsent?.first ?? now, last: now };
+  plan();
+});
+
+/** Wait for the next tick, or for the changes when they are due sooner. */
+function plan() {
+  if (nextTick === undefined) return;
+  let at = nextTick;
+  if (schedule.live && allSent && unsent) {
+    const settled = Math.min(
+      unsent.last + SETTLE_MS,
+      unsent.first + CHANGES_GAP_MS
+    );
+    at = Math.min(at, Math.max(settled, notBefore));
+  }
+  clearTimeout(timer);
+  timer = setTimeout(run, at - Date.now(), at < nextTick, generation);
+}
+
+async function run(forChanges: boolean, loop: number) {
+  nextTick = undefined;
+  try {
+    await browserAccount.sync();
+  } catch (error) {
+    console.warn('[sync] scheduled sync', error);
+  }
+  if (loop !== generation) return;
+  if (forChanges) notBefore = Date.now() + CHANGES_GAP_MS;
+  nextTick = Date.now() + schedule.intervalSecs * 1000;
+  plan();
 }

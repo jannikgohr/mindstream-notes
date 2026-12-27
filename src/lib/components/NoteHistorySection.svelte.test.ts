@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { VersionSummary } from '$lib/api';
 
 const api = vi.hoisted(() => ({
+  captureNoteVersion: vi.fn(),
   listNoteVersions: vi.fn(),
   loadNote: vi.fn(),
   loadNoteVersion: vi.fn()
@@ -20,7 +21,13 @@ vi.mock('$lib/components/NoteHistoryModal.svelte', () => ({
   default: () => {}
 }));
 
+vi.mock('$lib/components/confirm-dialog.svelte', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  confirm: async () => true
+}));
+
 import NoteHistorySection from './NoteHistorySection.svelte';
+import { registerNoteHistory } from '$lib/stores/note-history-bridge.svelte';
 
 const version: VersionSummary = {
   id: 'v1',
@@ -54,6 +61,31 @@ describe('NoteHistorySection on mobile', () => {
 
     expect(await screen.findByText('+1 added')).toBeTruthy();
     expect(screen.getByText('−1 removed')).toBeTruthy();
+  });
+
+  it('restores the version as shown, not what a sync has added since', async () => {
+    const restoreSnapshot = vi.fn();
+    const unregister = registerNoteHistory('n1', {
+      restoreSnapshot,
+      currentSnapshot: () => 'now',
+      snapshotNow: async () => {}
+    });
+    api.listNoteVersions.mockResolvedValue([{ ...version, origin: 'remote' }]);
+    api.loadNoteVersion.mockResolvedValueOnce({ body: 'shown' });
+    render(NoteHistorySection, { noteId: 'n1', noteKind: 'markdown' });
+    await fireEvent.click(
+      await screen.findByRole('button', { name: /Edited/ })
+    );
+    api.loadNoteVersion.mockResolvedValue({ body: 'shown and more' });
+
+    await fireEvent.click(
+      await screen.findByRole('button', { name: 'Restore this version' })
+    );
+
+    await vi.waitFor(() =>
+      expect(restoreSnapshot).toHaveBeenCalledWith('shown')
+    );
+    unregister();
   });
 
   it('says which versions arrived through sync', async () => {

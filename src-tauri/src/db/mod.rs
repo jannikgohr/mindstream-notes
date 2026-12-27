@@ -94,6 +94,10 @@ fn reader(path: &Path) -> AppResult<Connection> {
     Ok(conn)
 }
 
+/// Told of every change here that a sync has to send, see
+/// [`mindstream_storage_core::unsent`].
+pub static UNSENT_CHANGE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
 /// Held by work that changes the vault, for as long as it does.
 static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -171,6 +175,7 @@ impl Db {
         // `sync::changes`.
         crate::sync::forget_account_cursor(&conn)?;
         mindstream_storage_core::trash_retention::forget_reading(&conn)?;
+        mindstream_storage_core::unsent::watch(&conn, || UNSENT_CHANGE.notify_one())?;
         let path = conn
             .path()
             .filter(|path| !path.is_empty())

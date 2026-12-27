@@ -8,13 +8,16 @@ mod remote;
 
 use mindstream_storage_core::error::AppError;
 use mindstream_storage_core::search::RunningSearch;
-use mindstream_storage_core::{asset_hash, backup, demo_notes, migrations, proof, vault_api};
+use mindstream_storage_core::{
+    asset_hash, backup, demo_notes, migrations, proof, unsent, vault_api,
+};
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use sqlite_wasm_vfs::sahpool::{install, OpfsSAHPoolCfg, OpfsSAHPoolUtil};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::MutexGuard;
 
 use mindstream_storage_core::db::Db;
@@ -98,6 +101,13 @@ const SEARCH_STEP_MS: f64 = 30.0;
 /// behind it, and the page ends a worker that leaves one waiting for 30 s
 /// (`timeoutMs` in src/lib/browser/client.ts).
 const SEARCH_LIMIT_MS: f64 = 15_000.0;
+
+/// Whether the last [`BrowserDatabase::invoke`] left something to send.
+static UNSENT_CHANGE: AtomicBool = AtomicBool::new(false);
+
+fn watch_unsent(conn: &Connection) -> mindstream_storage_core::error::AppResult<()> {
+    unsent::watch(conn, || UNSENT_CHANGE.store(true, Ordering::Relaxed))
+}
 
 /// What this device calls itself to the server: the app, the browser and
 /// the system, as the page reads them.
@@ -257,6 +267,8 @@ impl BrowserDatabase {
         };
         let mut conn = self.connection()?;
         receipts::context(&conn, write).map_err(error)?;
+        // A sync beside the queue may have written since the last call.
+        UNSENT_CHANGE.store(false, Ordering::Relaxed);
         let response = vault_api::dispatch_json(&mut conn, request);
         receipts::context(&conn, None).map_err(error)?;
         if response.as_ref().is_ok_and(|json| json.len() > 256 * 1024) {
@@ -265,6 +277,11 @@ impl BrowserDatabase {
         // Return JSON text directly so the worker can postMessage a string
         // without parsing + structured-cloning large responses (e.g. 20k notes).
         response.map_err(command_error)
+    }
+
+    /// Whether the last `invoke` left a change for a sync to send.
+    pub fn changed(&self) -> bool {
+        UNSENT_CHANGE.load(Ordering::Relaxed)
     }
 
     /// Start a request that reaches the sync server, see `remote`. The
@@ -515,6 +532,7 @@ impl BrowserDatabase {
             configure_connection(&conn).map_err(error)?;
             if !self.is_proof {
                 receipts::install(&conn).map_err(error)?;
+                watch_unsent(&conn).map_err(command_error)?;
             }
             Ok(conn)
         })();
@@ -614,6 +632,7 @@ impl BrowserDatabase {
             }
             if !is_proof {
                 receipts::install(&conn)?;
+                watch_unsent(&conn)?;
             }
             Ok::<_, mindstream_storage_core::error::AppError>(conn)
         })();

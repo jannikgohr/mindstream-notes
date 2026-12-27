@@ -66,6 +66,7 @@ use claim::*;
 pub use claim::{take_replaced, NoteReplaced};
 pub use collections::{ensure_vault, VaultServer};
 use limits::LimitReached;
+pub use local_rows::anything_to_send;
 use local_rows::*;
 use payloads::*;
 pub use pull::ItemKind;

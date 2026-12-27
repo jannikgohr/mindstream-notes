@@ -30,6 +30,12 @@ use crate::notes::NoteKind;
 /// Hard cap on versions kept per note, independent of the time-based retention
 /// setting — a safety valve against pathological churn within the window.
 pub const MAX_VERSIONS_PER_NOTE: i64 = 200;
+
+/// How long pulled changes that follow each other go into one version.
+/// Another device sends every few seconds while someone types there, and the
+/// cap would push the older history out within the hour.
+const REMOTE_STEP_MS: i64 = 30_000;
+
 pub const SNAPSHOT_MARKER: &str = "mindstream-history-snapshot";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -275,6 +281,8 @@ pub struct PreparedVersion {
     compressed: Vec<u8>,
     size: i64,
     origin: VersionOrigin,
+    /// Goes in place of the row with its id, see [`REMOTE_STEP_MS`].
+    replaces: bool,
 }
 
 /// Decide whether `markdown` creates a new version and, if so, pre-compute and
@@ -333,6 +341,7 @@ pub fn prepare_version(
         compressed: compress(markdown)?,
         size: markdown.len() as i64,
         origin,
+        replaces: false,
     }))
 }
 
@@ -380,6 +389,14 @@ fn insert_and_cap(conn: &Connection, prepared: PreparedVersion) -> AppResult<Ver
         None
     };
 
+    if prepared.replaces {
+        // Not INSERT OR REPLACE, which skips the delete trigger the asset
+        // sweep relies on.
+        conn.execute(
+            "DELETE FROM note_versions WHERE id = ?1",
+            params![prepared.id],
+        )?;
+    }
     conn.execute(
         "INSERT INTO note_versions
             (id, note_id, created, note_kind, action, label, ref_version_id,
@@ -674,6 +691,26 @@ pub fn before_pull(db: &Db, note_id: &str) -> AppResult<BeforePull> {
     }
 }
 
+/// The version a pull goes on with instead of making its own, see
+/// [`REMOTE_STEP_MS`]: its id, its time and the content before it.
+fn open_remote_step(conn: &Connection, note_id: &str) -> AppResult<Option<(String, i64, String)>> {
+    let now = crate::time::now_ms();
+    conn.query_row(
+        "SELECT last.id, last.created, before.body
+         FROM (SELECT * FROM note_versions WHERE note_id = ?1
+               ORDER BY created DESC, rowid DESC LIMIT 1) last
+         JOIN (SELECT body FROM note_versions WHERE note_id = ?1
+               ORDER BY created DESC, rowid DESC LIMIT 1 OFFSET 1) before
+         WHERE last.origin = 'remote' AND last.action = 'edited'
+           AND last.label IS NULL AND last.created BETWEEN ?2 AND ?3",
+        params![note_id, now - REMOTE_STEP_MS, now],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, Vec<u8>>(2)?)),
+    )
+    .optional()?
+    .map(|(id, created, before)| Ok((id, created, decompress_snapshot(&before)?)))
+    .transpose()
+}
+
 /// Record what a pull changed in a note as a remote version. Runs in the
 /// pull's transaction, under the lock: a commit of its own would wait on
 /// the disk once more for every pulled note.
@@ -688,18 +725,31 @@ pub fn after_pull(
     let Some((note_kind, saved)) = saved_raw(conn, note_id)?.map(snapshot_of).transpose()? else {
         return Ok(None);
     };
-    let Some(prepared) = prepare_version(
-        prev,
-        note_id,
-        note_kind,
-        VersionAction::Edited,
-        VersionOrigin::Remote,
-        None,
-        &saved,
-    )?
-    else {
+    let version = |prev, note_kind| {
+        prepare_version(
+            prev,
+            note_id,
+            note_kind,
+            VersionAction::Edited,
+            VersionOrigin::Remote,
+            None,
+            &saved,
+        )
+    };
+    let Some(mut prepared) = version(prev, note_kind.clone())? else {
         return Ok(None);
     };
+    if let Some((id, created, before)) = open_remote_step(conn, note_id)? {
+        // Nothing when the change was taken back: that stays a version.
+        if let Some(step) = version(Some(before), note_kind)? {
+            prepared = PreparedVersion {
+                id,
+                created,
+                replaces: true,
+                ..step
+            };
+        }
+    }
     Ok(Some(insert_prepared(conn, prepared)?))
 }
 
@@ -707,6 +757,127 @@ pub fn after_pull(
 mod tests {
     use super::*;
     use crate::db::open_memory_for_tests;
+
+    /// While someone types on another device, each pull brings a little
+    /// more: one version holds what came within a step.
+    #[test]
+    fn pulls_in_quick_succession_make_one_version() {
+        let db = open_memory_for_tests();
+        db.with_conn(|c| {
+            c.execute(
+                "INSERT INTO notes (id, title, note_kind, body, created, modified)
+                 VALUES ('n', 'N', 'markdown', 'mine', 1, 1)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let pull = |body: &str| {
+            let before = before_pull(&db, "n").unwrap();
+            db.with_conn(|c| {
+                c.execute("UPDATE notes SET body = ?1 WHERE id = 'n'", [body])?;
+                after_pull(c, "n", before)
+            })
+            .unwrap()
+        };
+        let versions = || {
+            db.with_conn(|c| {
+                list(c, "n")?
+                    .into_iter()
+                    .map(|v| Ok((load(c, &v.id)?.body, v.words_added)))
+                    .collect::<AppResult<Vec<_>>>()
+            })
+            .unwrap()
+        };
+        let made = |body: &str, words| (body.to_string(), words);
+
+        let first = pull("mine one").unwrap();
+        let next = pull("mine one two").unwrap();
+        assert_eq!((next.id, next.created), (first.id, first.created));
+        assert_eq!(versions(), [made("mine one two", 2), made("mine", 1)]);
+
+        // The step has ended.
+        db.with_conn(|c| {
+            c.execute(
+                "UPDATE note_versions SET created = created - ?1",
+                [REMOTE_STEP_MS + 1],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        pull("mine one two three");
+        assert_eq!(
+            versions(),
+            [
+                made("mine one two three", 1),
+                made("mine one two", 2),
+                made("mine", 1)
+            ]
+        );
+
+        // An edit made here since is never written over.
+        db.with_conn(|c| {
+            c.execute("UPDATE notes SET body = 'here' WHERE id = 'n'", [])?;
+            capture(c, "n", "markdown", "edited", None, "here")
+        })
+        .unwrap();
+        pull("here and there");
+        assert_eq!(versions().len(), 5);
+    }
+
+    /// A picture that only the replaced version named is swept, and a full
+    /// history loses no version to a step.
+    #[test]
+    fn a_step_leaves_its_picture_to_the_sweep_and_keeps_a_full_history() {
+        let db = open_memory_for_tests();
+        db.with_conn(|c| {
+            c.execute(
+                "INSERT INTO notes (id, title, note_kind, body, created, modified)
+                 VALUES ('n', 'N', 'markdown', 'version 0', 1, 1)",
+                [],
+            )?;
+            for i in 0..MAX_VERSIONS_PER_NOTE - 1 {
+                capture(c, "n", "markdown", "edited", None, &format!("version {i}"))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let pull = |body: &str| {
+            let before = BeforePull::Clean {
+                latest: latest_snapshot(&db, "n").unwrap(),
+                seq: None,
+            };
+            db.with_conn(|c| {
+                c.execute("UPDATE notes SET body = ?1 WHERE id = 'n'", [body])?;
+                // The note's own trigger asks for a sweep too.
+                c.execute("DELETE FROM asset_sweep_notes", [])?;
+                after_pull(c, "n", before)
+            })
+            .unwrap()
+            .unwrap()
+        };
+        let ids = || {
+            db.with_conn(|c| Ok(list(c, "n")?.into_iter().map(|v| v.id).collect::<Vec<_>>()))
+                .unwrap()
+        };
+
+        let first = pull("![](mindstream-asset://a_1)");
+        let full = ids();
+        assert_eq!(full.len() as i64, MAX_VERSIONS_PER_NOTE);
+        let next = pull("the picture is gone");
+        assert_eq!(next.id, first.id);
+        assert_eq!(ids(), full);
+        let to_sweep: i64 = db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT count(*) FROM asset_sweep_notes WHERE note_id = 'n'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(to_sweep, 1);
+    }
 
     /// A caller's transaction, such as a pull's, commits no version whose
     /// cap failed.

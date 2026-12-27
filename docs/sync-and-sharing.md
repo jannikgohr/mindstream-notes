@@ -99,6 +99,10 @@ minutes**, **Every 15 minutes** or **Manual only**. Unless it is **Manual
 only**, the server also tells the installed app when another device changed
 something, and the app syncs straight away. **Sync now** syncs at any time.
 
+On **Live**, the app also sends your own changes a few seconds after you
+pause, and about every ten seconds while you keep going. On the slower
+settings a change waits for the next check.
+
 You can keep writing offline. Changes wait on the device and go out at the
 next sync. A notification says when the server can't be reached or has signed
 the device out.
