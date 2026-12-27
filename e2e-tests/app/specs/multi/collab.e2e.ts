@@ -15,10 +15,12 @@ import {
   clientHelpers,
   clickLastButtonText,
   loginClient,
+  setBackgroundSync,
   syncClient,
   waitForClientsReady,
   type ClientHelpers
 } from '../../helpers/harness.js';
+import { invokeTauri } from '../../helpers/tauri.js';
 
 declare const browserA: WebdriverIO.Browser;
 declare const browserB: WebdriverIO.Browser;
@@ -149,12 +151,11 @@ async function captureMarkdownVersion(
   );
 }
 
-async function restoreLabelForSnapshot(
+async function noteVersions(
   client: WebdriverIO.Browser,
-  noteId: string,
-  snapshot: string
-): Promise<'Note created' | 'Edited'> {
-  const versions = await client.execute(async (id: string) => {
+  noteId: string
+): Promise<Version[]> {
+  return client.execute(async (id: string) => {
     const tauri = window as unknown as {
       __TAURI_INTERNALS__?: {
         invoke?: <R>(
@@ -176,9 +177,36 @@ async function restoreLabelForSnapshot(
     }
     return loaded;
   }, noteId);
+}
+
+async function restoreLabelForSnapshot(
+  client: WebdriverIO.Browser,
+  noteId: string,
+  snapshot: string
+): Promise<'Note created' | 'Edited'> {
+  const versions = await noteVersions(client, noteId);
   const version = versions.find((candidate) => candidate.body === snapshot);
   if (!version) throw new Error('baseline history snapshot not found');
   return version.action === 'created' ? 'Note created' : 'Edited';
+}
+
+/** Wait until the client's open note has every text in `has`, none in `lacks`. */
+async function waitForNoteText(
+  client: WebdriverIO.Browser,
+  has: string[],
+  lacks: string[],
+  timeoutMsg: string
+): Promise<void> {
+  await client.waitUntil(
+    async () => {
+      const text = await client.$('.ProseMirror').getText();
+      return (
+        has.every((part) => text.includes(part)) &&
+        !lacks.some((part) => text.includes(part))
+      );
+    },
+    { timeout: 60_000, timeoutMsg }
+  );
 }
 
 async function prepareRestorableLiveMarkdownNote(
@@ -332,24 +360,29 @@ describe('T4 collaboration matrix', function () {
 
     await setNoteCollabPaused(browserB, noteId, true);
     await waitForNoPeer(browserA, noteId);
-    await B.insertText(browserB.$('.ProseMirror'), concurrentText);
-    await expect(browserB.$('.ProseMirror')).toHaveText(
-      expect.stringContaining(concurrentText)
-    );
+    // Pausing stops the live room only. A sync would hand A the edit within
+    // seconds, and the restore would then remove it: see the next test.
+    await setBackgroundSync(browserB, false);
+    // One of its own may still be running. This one starts after it.
+    await invokeTauri(browserB, 'sync_now');
+    try {
+      await B.insertText(browserB.$('.ProseMirror'), concurrentText);
+      await expect(browserB.$('.ProseMirror')).toHaveText(
+        expect.stringContaining(concurrentText)
+      );
 
-    await restoreFromHistoryTarget(A, restoreTargetLabel, {
-      expectPrompt: false
-    });
-    await browserA.waitUntil(
-      async () => {
-        const text = await browserA.$('.ProseMirror').getText();
-        return text.includes(baseText) && !text.includes(changedText);
-      },
-      {
-        timeout: 30_000,
-        timeoutMsg: 'browserA did not restore while B was paused'
-      }
-    );
+      await restoreFromHistoryTarget(A, restoreTargetLabel, {
+        expectPrompt: false
+      });
+      await waitForNoteText(
+        browserA,
+        [baseText],
+        [changedText],
+        'browserA did not restore while B was paused'
+      );
+    } finally {
+      await setBackgroundSync(browserB, true);
+    }
 
     await setNoteCollabPaused(browserB, noteId, false);
 
@@ -363,20 +396,11 @@ describe('T4 collaboration matrix', function () {
     // the whole document; `minimalDocDiff` narrowed that (d4ed7c4) and the
     // expectation was never revisited, because this spec was marked pending.
     for (const client of [browserA, browserB]) {
-      await client.waitUntil(
-        async () => {
-          const text = await client.$('.ProseMirror').getText();
-          return (
-            text.includes(baseText) &&
-            text.includes(concurrentText) &&
-            !text.includes(changedText)
-          );
-        },
-        {
-          timeout: 60_000,
-          timeoutMsg:
-            'paused concurrent markdown edit did not converge on restore + orphan'
-        }
+      await waitForNoteText(
+        client,
+        [baseText, concurrentText],
+        [changedText],
+        'paused concurrent markdown edit did not converge on restore + orphan'
       );
     }
 
@@ -385,6 +409,60 @@ describe('T4 collaboration matrix', function () {
     // byte-for-byte — `.ProseMirror` text includes the remote caret's username
     // decoration and the trailing-node plugin's empty paragraph, so equality
     // there fails on presence artifacts rather than on document state.
+
+    // Undo puts back the note from before the restore, which never had B's
+    // edit. The history has to keep it.
+    await clickLastButtonText(browserA, 'Undo');
+    await waitForNoteText(
+      browserA,
+      [changedText],
+      [concurrentText],
+      'browserA did not undo the restore'
+    );
+    const bodies = (await noteVersions(browserA, noteId)).map((v) => v.body);
+    expect(bodies.some((body) => body.includes(concurrentText))).toBe(true);
+  });
+
+  it('a restore keeps an edit that came by sync in the history', async function () {
+    const { baseText, changedText, restoreTargetLabel, noteId } =
+      await prepareRestorableLiveMarkdownNote(A, B);
+    const syncedText = ` synced edit ${Date.now()}`;
+
+    await setNoteCollabPaused(browserB, noteId, true);
+    await waitForNoPeer(browserA, noteId);
+    await B.insertText(browserB.$('.ProseMirror'), syncedText);
+    await waitForNoteText(
+      browserA,
+      [changedText, syncedText],
+      [],
+      "browserA did not get browserB's edit by sync"
+    );
+
+    await restoreFromHistoryTarget(A, restoreTargetLabel, {
+      expectPrompt: false
+    });
+    for (const client of [browserA, browserB]) {
+      await waitForNoteText(
+        client,
+        [baseText],
+        [changedText, syncedText],
+        'the restore did not reach both clients by sync'
+      );
+    }
+    // Only on A, which restored: B's own history is a known gap.
+    const bodies = (await noteVersions(browserA, noteId)).map((v) => v.body);
+    expect(bodies.some((body) => body.includes(syncedText))).toBe(true);
+
+    await clickLastButtonText(browserA, 'Undo');
+    for (const client of [browserA, browserB]) {
+      await waitForNoteText(
+        client,
+        [baseText, changedText, syncedText],
+        [],
+        'undoing the restore did not bring the synced edit back'
+      );
+    }
+    await setNoteCollabPaused(browserB, noteId, false);
   });
 
   it('undo of the restore in A converges B back', async function () {

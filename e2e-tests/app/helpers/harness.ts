@@ -1119,6 +1119,39 @@ export async function syncClient(client: WebdriverIO.Browser): Promise<void> {
   await closeSettingsDialog(client);
 }
 
+/**
+ * Turn a client's background sync off or back to the app's default. Off, the
+ * device neither ticks nor listens on the server's change feed, and it sends
+ * nothing by itself, so it syncs only when a test syncs it by hand. That is
+ * how a test gets a device that "has not synced yet".
+ *
+ * This is the user's own switch. `set_sync_schedule` alone does not last: the
+ * page sends the schedule from the settings again at any time.
+ */
+export async function setBackgroundSync(
+  client: WebdriverIO.Browser,
+  enabled: boolean
+): Promise<void> {
+  const h = clientHelpers(client);
+  await h.click('Open settings');
+  await h.click('Account & Sync');
+  const toggle = client.$('button[role="switch"][aria-label="Enable sync"]');
+  await toggle.waitForExist({ timeout: 30_000 });
+  if ((await toggle.getAttribute('aria-checked')) !== String(enabled)) {
+    await client.execute((el: HTMLElement) => el.click(), await toggle);
+  }
+  await client.waitUntil(
+    async () =>
+      (await toggle.getAttribute('aria-checked')) === String(enabled) &&
+      (await toggle.getAttribute('aria-busy')) !== 'true',
+    {
+      timeout: 30_000,
+      timeoutMsg: `sync did not turn ${enabled ? 'on' : 'off'}`
+    }
+  );
+  await closeSettingsDialog(client);
+}
+
 /** Whether a driver error says the element it was handed is no longer in
  *  the page. WebView2 and WebKit word it differently. */
 export function isStaleElement(err: unknown): boolean {
