@@ -1,4 +1,7 @@
 export function bytesToBase64(bytes: Uint8Array | number[]): string {
+  // TypeScript's DOM types don't have it yet, nor does every browser.
+  const native = bytes as { toBase64?: () => string };
+  if (native.toBase64) return native.toBase64();
   let binary = '';
   const CHUNK = 0x8000;
   for (let i = 0; i < bytes.length; i += CHUNK) {
