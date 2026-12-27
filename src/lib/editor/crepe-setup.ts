@@ -18,7 +18,11 @@
 
 import './crepe-theme.css';
 import { Crepe, type CrepeFeature } from '@milkdown/crepe';
-import { EditorStatus, editorViewCtx } from '@milkdown/kit/core';
+import {
+  EditorStatus,
+  editorViewCtx,
+  editorViewOptionsCtx
+} from '@milkdown/kit/core';
 import type { Ctx } from '@milkdown/kit/ctx';
 import { createFloatingPortal } from './floating-portal';
 import { remarkStringifyOptionsCtx } from '@milkdown/kit/core';
@@ -43,6 +47,7 @@ import {
   calloutBlockquoteHandler,
   callouts,
   diagnosticsPlugin,
+  dispatchReselectOncePerFrame,
   emptyTaskListItems,
   installBlockHandleGuard,
   installSelectionToolbarAutoHide,
@@ -286,6 +291,11 @@ export function buildCrepe(opts: CrepeSetupOptions): Crepe {
   // `ctx.update` spreads the previous value so Milkdown's internal `handlers` /
   // `encode` entries are preserved.
   crepe.editor.config((ctx) => {
+    ctx.update(editorViewOptionsCtx, (prev) => ({
+      ...prev,
+      dispatchTransaction: dispatchReselectOncePerFrame()
+    }));
+
     // The entries of the code block's language picker. Crepe's own `languages`
     // option is merged over its list by index, so it would replace C and C++.
     ctx.update(codeBlockConfig.key, (prev) => ({
