@@ -1692,7 +1692,7 @@ fn xml_entities_in_a_title_are_decoded() {
 
 #[test]
 fn code_boundaries_preserve_nested_fences_and_exact_backtick_runs() {
-    let protected = "`one `` [[Target]] `` two`\n\n```md\n```still-code\n[[Target]]\n```\n\n> ~~~md\n> [[Target]]\n> ~~~\n\n- ```md\n  [[Target]]\n  ```\n\n    [[Target]]\n\t[[Target]]\n";
+    let protected = "`one `` [[Target]] `` two`\n\n```md\n```still-code\n[[Target]]\n```\n\n> ~~~md\n> [[Target]]\n> ~~~\n\n- ```md\n  [[Target]]\n  ```\n\nText\n\n    [[Target]]\n\t[[Target]]\n";
     let db = open_memory_for_tests();
     let vault = TempVault::new();
     as_obsidian_vault(&vault);

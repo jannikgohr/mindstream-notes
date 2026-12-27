@@ -471,6 +471,32 @@ fn a_joplin_or_evernote_file_the_export_lacks_is_counted() {
 }
 
 #[test]
+fn a_picture_in_a_nested_list_is_not_code() {
+    for body in [
+        "- a\n\t- ![[b.png]]",
+        "- a\n\t- c\n\n\t\t![[b.png]]",
+        "1. a\n    - ![[b.png]]",
+        "1. a\n\n    ![[b.png]]",
+        "> - a\n>     - ![[b.png]]",
+        "Text\n    ![[b.png]]",
+    ] {
+        let (imported, _) = import_note(ImportSourceKind::Obsidian, body, &["b.png"]);
+        assert_eq!(imported, body.replace("![[b.png]]", "![b.png]({b.png})"));
+    }
+    for code in [
+        "Text\n\n    ![[b.png]]\n\n    ![[b.png]]",
+        "Text\n\n\t![[b.png]]",
+        "- a\n\nText\n\n    ![[b.png]]",
+        "- a\n\n      ![[b.png]]",
+        "- a\n\t- ```md\n\t  ![[b.png]]\n\t  ```",
+        "## Heading\n    ![[b.png]]",
+    ] {
+        let (imported, _) = import_note(ImportSourceKind::Obsidian, code, &["b.png"]);
+        assert_eq!(imported, code);
+    }
+}
+
+#[test]
 fn links_between_notes_reach_names_with_spaces_and_brackets() {
     let body = "[a](My plan (2).md) [b](<My plan (2).md> \"Title\") [c](My%20plan%20(2).md#top) \
                 [d](C%23 100%.md) [[My plan (2)]] [[My plan (2)\\|table]]";

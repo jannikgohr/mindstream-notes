@@ -258,10 +258,31 @@ fn code_ranges(body: &str) -> Vec<Code> {
     let bytes = body.as_bytes();
     let mut found = Vec::new();
     let mut paragraph_end = 0usize;
+    // Indented code can't interrupt a paragraph, and in a list its indent
+    // counts from the item's text.
+    let mut after_paragraph = false;
+    let mut item_indent = 0usize;
     let mut i = 0usize;
     while i < bytes.len() {
         if i == 0 || bytes[i - 1] == b'\n' {
-            if let Some(end) = code_block_end(body, i) {
+            let end = line_end(body, i);
+            let line = Line::parse(&body[i..end]);
+            let block_end = if line.text.is_empty() {
+                after_paragraph = false;
+                None
+            } else if !after_paragraph && line.indent >= item_indent + 4 {
+                Some(end)
+            } else {
+                match line.item_indent {
+                    Some(indent) => item_indent = indent,
+                    None if line.indent == 0 && !after_paragraph => item_indent = 0,
+                    None => {}
+                }
+                let fence_end = fenced_block_end(body, end, line.text);
+                after_paragraph = fence_end.is_none() && !is_heading(line.text);
+                fence_end
+            };
+            if let Some(end) = block_end {
                 found.push(Code {
                     range: i..end,
                     is_block: true,
@@ -332,38 +353,90 @@ fn line_end(body: &str, at: usize) -> usize {
         .map_or(body.len(), |offset| at + offset + 1)
 }
 
-/// The end of the code block that opens on the line at `start`, if one does.
-/// Indented code ends with its line.
-fn code_block_end(body: &str, start: usize) -> Option<usize> {
-    let end = line_end(body, start);
-    let content = markdown_line_content(&body[start..end]);
-    let indent = run_length(content.as_bytes(), b' ');
-    let fence = fence_run(content).filter(|(marker, run, info)| {
-        indent <= 3 && *run >= 3 && (*marker != b'`' || !info.contains('`'))
+/// A line without its blockquote and list markers.
+struct Line<'a> {
+    /// The columns before the text, or before the list marker.
+    indent: usize,
+    /// The column a list item's text starts at, on the line that opens it.
+    item_indent: Option<usize>,
+    text: &'a str,
+}
+
+impl<'a> Line<'a> {
+    fn parse(line: &'a str) -> Self {
+        let (mut indent, mut text) = split_indent(line);
+        while let Some(quoted) = text.strip_prefix('>').filter(|_| indent <= 3) {
+            (indent, text) = split_indent(quoted.strip_prefix(' ').unwrap_or(quoted));
+        }
+        let marker = list_marker_length(text);
+        let (gap, after) = split_indent(&text[marker..]);
+        if marker == 0 || gap == 0 {
+            return Self {
+                indent,
+                item_indent: None,
+                text: text.trim_end(),
+            };
+        }
+        Self {
+            indent,
+            item_indent: Some(indent + marker + gap),
+            text: after.trim_end(),
+        }
+    }
+}
+
+/// The columns of the whitespace `line` starts with, and what follows it.
+fn split_indent(line: &str) -> (usize, &str) {
+    let text = line.trim_start_matches([' ', '\t']);
+    let columns = line[..line.len() - text.len()].bytes().fold(0, |at, byte| {
+        if byte == b'\t' {
+            at / 4 * 4 + 4
+        } else {
+            at + 1
+        }
     });
-    let Some((marker, run, _)) = fence else {
-        return (indent >= 4 || content.starts_with('\t')).then_some(end);
-    };
-    let mut line_start = end;
+    (columns, text)
+}
+
+/// The length of the `-`, `+`, `*`, `1.` or `1)` that `text` starts with.
+fn list_marker_length(text: &str) -> usize {
+    if text.starts_with(['-', '+', '*']) {
+        return 1;
+    }
+    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+    let is_marker = (1..=9).contains(&digits) && text[digits..].starts_with(['.', ')']);
+    if is_marker {
+        digits + 1
+    } else {
+        0
+    }
+}
+
+fn is_heading(text: &str) -> bool {
+    text.starts_with('#') && text.trim_start_matches('#').starts_with(' ')
+}
+
+/// The end of the fenced code block that `opening` opens, if it is a fence.
+/// The block's next line starts at `from`.
+fn fenced_block_end(body: &str, from: usize, opening: &str) -> Option<usize> {
+    let marker = opening
+        .bytes()
+        .next()
+        .filter(|b| matches!(b, b'`' | b'~'))?;
+    let run = run_length(opening.as_bytes(), marker);
+    if run < 3 || (marker == b'`' && opening[run..].contains('`')) {
+        return None;
+    }
+    let mut line_start = from;
     while line_start < body.len() {
         let end = line_end(body, line_start);
-        let closes = fence_run(markdown_line_content(&body[line_start..end])).is_some_and(
-            |(found, length, after)| found == marker && length >= run && after.trim().is_empty(),
-        );
-        if closes {
+        let text = Line::parse(&body[line_start..end]).text.as_bytes();
+        if text.len() >= run && run_length(text, marker) == text.len() {
             return Some(end);
         }
         line_start = end;
     }
     Some(body.len())
-}
-
-/// The run of `` ` `` or `~` a line's content opens with, and what follows it.
-fn fence_run(content: &str) -> Option<(u8, usize, &str)> {
-    let trimmed = content.trim_start_matches(' ');
-    let marker = *trimmed.as_bytes().first()?;
-    let run = run_length(trimmed.as_bytes(), marker);
-    matches!(marker, b'`' | b'~').then(|| (marker, run, &trimmed[run..]))
 }
 
 /// Apply a rewrite only to Markdown prose. Code carries literal examples, and
@@ -413,34 +486,6 @@ fn rewrite_unescaped(prose: &str, rewrite: &mut impl FnMut(&str) -> String, out:
 fn wikilink_length(text: &str) -> Option<usize> {
     let line = text.lines().next()?;
     Some(line.strip_prefix("[[")?.find("]]")? + 4)
-}
-
-/// Strip blockquote/list container markers only for detecting code boundaries.
-fn markdown_line_content(mut line: &str) -> &str {
-    loop {
-        let trimmed = line.trim_start_matches(' ');
-        if line.len() - trimmed.len() <= 3 && trimmed.starts_with('>') {
-            line = trimmed[1..].strip_prefix(' ').unwrap_or(&trimmed[1..]);
-        } else {
-            break;
-        }
-    }
-    let trimmed = line.trim_start_matches(' ');
-    if line.len() - trimmed.len() <= 3 {
-        for marker in ["- ", "+ ", "* "] {
-            if let Some(rest) = trimmed.strip_prefix(marker) {
-                return rest;
-            }
-        }
-        let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
-        if (1..=9).contains(&digits) {
-            let tail = &trimmed[digits..];
-            if tail.starts_with(". ") || tail.starts_with(") ") {
-                return &tail[2..];
-            }
-        }
-    }
-    line
 }
 
 /// One `[text](target "title")` in a body's prose.
