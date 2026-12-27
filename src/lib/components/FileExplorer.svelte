@@ -68,7 +68,7 @@
     saveExpandedFolders
   } from './file-tree-expansion';
   import { profilesState } from '$lib/stores/profiles.svelte';
-  import { sortTree } from '$lib/sort';
+  import { sortOrderKey, sortTree } from '$lib/sort';
   import {
     clearTagFilter,
     filterNodesByTags,
@@ -120,7 +120,6 @@
     selectionKeyForItem,
     treeDropEffect,
     updateSelectionForClick,
-    visibleSelectionKeys,
     type Draft,
     type DraftKind,
     type Drag,
@@ -142,6 +141,12 @@
     type RowKey
   } from '$lib/sync/quarantine-markers';
   import { markStartupShellReady } from '$lib/startup-ready';
+  import {
+    drawnKey,
+    rowList,
+    rowWindow,
+    type RowGap
+  } from './row-window.svelte';
 
   interface Props {
     source?: DesktopNoteSource;
@@ -696,7 +701,7 @@
     const result = updateSelectionForClick(
       selectedKeys,
       key,
-      visibleSelectionKeys(sourceNodes, openFolders),
+      rows.keys,
       selectionAnchor,
       activeKey,
       {
@@ -831,6 +836,34 @@
     }
   }
 
+  const rows = $derived(rowList(sourceNodes, openFolders));
+  // The folder a new name is typed in, and the rows Tab leads to from there.
+  const rowsAroundDraft = $derived.by(() => {
+    const at = draft?.parentId
+      ? rows.indexOf.get(`f:${draft.parentId}`)
+      : undefined;
+    if (at === undefined) return [];
+    const end = rows.ends[at];
+    return [rows.keys[at], rows.keys[end - 1], rows.keys[end]];
+  });
+  const drawnRows = rowWindow({
+    scroller: () => treeEl,
+    rows: () => rows,
+    view: () =>
+      [
+        source,
+        trashView.scope,
+        sortOrderKey(ui.sortStrategy, ui.sortDirection),
+        filterKey
+      ].join('\n'),
+    keep: () => [
+      activeKey,
+      rename && selectionKeyForItem(rename),
+      drag && selectionKeyForItem(drag),
+      ...rowsAroundDraft
+    ]
+  });
+
   /** Home and Shared take any tree drag; the move rules decide the drop. */
   function acceptsTreeDrag(): boolean {
     return source === 'home' || source === 'shared';
@@ -923,6 +956,15 @@
   }
   function onDragLeave() {
     dragOver = null;
+  }
+  // The box in place of rows that are not drawn shows only when scrolling
+  // outruns the drawing. A drop there could mean any of them, so it does
+  // nothing.
+  function onGapDrag(e: DragEvent) {
+    e.stopPropagation();
+    dragOver = null;
+    springOpen(null);
+    if (e.type === 'drop') e.preventDefault();
   }
   async function onTreeDrop(e: DragEvent, targetFolderId: string | null) {
     if (isFileDrag(e)) return onFileDrop(e, targetFolderId);
@@ -1328,8 +1370,8 @@
         {/if}
       {/if}
 
-      {#each sourceNodes as node (nodeKey(node))}
-        {@render renderNode(node)}
+      {#each drawnRows.drawn(sourceNodes) as item (drawnKey(item))}
+        {@render renderRow(item)}
       {/each}
 
       {#if (canCreateNotes || source === 'shared') && draft && draft.parentId === null}
@@ -1510,6 +1552,19 @@
   {/if}
 {/snippet}
 
+{#snippet renderRow(item: TreeNode | RowGap)}
+  {#if item.kind === 'gap'}
+    <div
+      role="presentation"
+      style:height="{item.height}px"
+      ondragover={onGapDrag}
+      ondrop={onGapDrag}
+    ></div>
+  {:else}
+    {@render renderNode(item)}
+  {/if}
+{/snippet}
+
 {#snippet renderNode(node: TreeNode)}
   {#if node.kind === 'folder'}
     {@const isOver = dragOver === `f:${node.id}`}
@@ -1520,6 +1575,7 @@
     {@const sharedByMe = folder ? collectionIsSharedByMe(folder) : false}
     <button
       data-file-tree-node
+      data-row={nodeKey(node)}
       type="button"
       draggable={canDragItem({ kind: 'folder', id: node.id })}
       class="flex min-h-7 w-full items-center gap-1.5 rounded-md px-2 py-0.5 text-left ring-offset-background hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
@@ -1566,8 +1622,8 @@
     </button>
     {#if openFolders[node.id]}
       <div class="ml-3 border-l border-border pl-1">
-        {#each node.children as child (nodeKey(child))}
-          {@render renderNode(child)}
+        {#each drawnRows.drawn(node.children, `f:${node.id}`) as item (drawnKey(item))}
+          {@render renderRow(item)}
         {/each}
         {#if canStartDraft(node.id) && draft && draft.parentId === node.id}
           {@render renderDraft()}
@@ -1590,6 +1646,7 @@
          to click + contextmenu. -->
     <div
       data-file-tree-node
+      data-row={nodeKey(node)}
       role="group"
       draggable={canDragItem({ kind: 'note', id: node.id })}
       class="file-tree-note-row group flex w-full items-center gap-0.5 rounded-md pr-1 hover:bg-accent hover:text-accent-foreground"
