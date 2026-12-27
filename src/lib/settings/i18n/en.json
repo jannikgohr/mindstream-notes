@@ -246,6 +246,7 @@
     "data.importNotes.chip.attachments.status": "imported",
     "data.importNotes.chip.deduplicated.status": "already stored, so not duplicated",
     "data.importNotes.chip.tooLarge.status": "skipped for being too large",
+    "data.importNotes.chip.missing.status": "named in a note but not found",
     "data.importNotes.chip.errors.one": "item",
     "data.importNotes.chip.errors.other": "items",
     "data.importNotes.chip.errors.status": "could not be read",

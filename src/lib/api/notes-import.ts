@@ -75,6 +75,8 @@ export interface ImportReport {
   attachments_imported: number;
   attachments_deduplicated: number;
   attachments_too_large: number;
+  /** Files a note names that the source does not hold or could not read. */
+  attachments_missing: number;
   links_resolved: number;
   links_unresolved: number;
   errors: number;
@@ -100,6 +102,7 @@ const REPORT_COUNTERS = {
   attachments_imported: 0,
   attachments_deduplicated: 0,
   attachments_too_large: 0,
+  attachments_missing: 0,
   links_resolved: 0,
   links_unresolved: 0,
   errors: 0

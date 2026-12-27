@@ -343,6 +343,14 @@ export function showImportResult(report: ImportReport): Promise<string> {
         show: report.attachments_too_large > 0
       },
       {
+        count: report.attachments_missing,
+        pluralKey: 'data.result.chip.attachments',
+        statusKey: 'data.importNotes.chip.missing.status',
+        icon: 'alertTriangle',
+        tone: 'warning',
+        show: report.attachments_missing > 0
+      },
+      {
         count: report.errors,
         pluralKey: 'data.importNotes.chip.errors',
         statusKey: 'data.importNotes.chip.errors.status',

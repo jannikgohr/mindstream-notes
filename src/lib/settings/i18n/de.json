@@ -1101,6 +1101,7 @@
     "data.importNotes.chip.attachments.status": "importiert",
     "data.importNotes.chip.deduplicated.status": "bereits gespeichert, also nicht doppelt abgelegt",
     "data.importNotes.chip.tooLarge.status": "wegen Größe übersprungen",
+    "data.importNotes.chip.missing.status": "in einer Notiz genannt, aber nicht gefunden",
     "data.importNotes.chip.errors.one": "Element",
     "data.importNotes.chip.errors.other": "Elemente",
     "data.importNotes.chip.errors.status": "konnte nicht gelesen werden",

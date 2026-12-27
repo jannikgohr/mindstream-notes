@@ -201,6 +201,7 @@ describe('showImportResult', () => {
     attachments_imported: 0,
     attachments_deduplicated: 0,
     attachments_too_large: 0,
+    attachments_missing: 0,
     links_resolved: 3,
     links_unresolved: 0,
     errors: 0,
@@ -245,6 +246,7 @@ describe('showImportResult', () => {
         attachments_imported: 5,
         attachments_deduplicated: 2,
         attachments_too_large: 1,
+        attachments_missing: 1,
         links_unresolved: 2,
         errors: 1
       })
@@ -258,6 +260,7 @@ describe('showImportResult', () => {
       'data.importNotes.chip.attachments.status',
       'data.importNotes.chip.deduplicated.status',
       'data.importNotes.chip.tooLarge.status',
+      'data.importNotes.chip.missing.status',
       'data.importNotes.chip.errors.status'
     ]) {
       expect(chipByStatus(opts.chips, statusKey)?.show, statusKey).toBe(true);

@@ -147,6 +147,7 @@ struct PreparedCounts {
     links_resolved: usize,
     links_unresolved: usize,
     attachments_too_large: usize,
+    attachments_missing: usize,
 }
 
 /// The format's reader for `files`. `file_name` names the source inside them
@@ -242,6 +243,7 @@ pub fn run_import(
                 batch_counts.links_resolved += counts.links_resolved;
                 batch_counts.links_unresolved += counts.links_unresolved;
                 batch_counts.attachments_too_large += counts.attachments_too_large;
+                batch_counts.attachments_missing += counts.attachments_missing;
             }
             Err(err) => {
                 // One unparseable file must not cost the user the other
@@ -415,6 +417,7 @@ fn flush(
     report.links_resolved += counts.links_resolved;
     report.links_unresolved += counts.links_unresolved;
     report.attachments_too_large += counts.attachments_too_large;
+    report.attachments_missing += counts.attachments_missing;
     Ok(())
 }
 
@@ -437,25 +440,32 @@ fn prepare_item(
         .map(|idx| item.locator[..idx].to_string())
         .unwrap_or_default();
     let mut stats = links::RewriteStats::default();
-    note.body = links::rewrite_links(
-        &note.body,
-        link_index,
-        &links::RewriteContext {
-            options: rewrite_options,
-            base_dir,
-        },
-        &mut stats,
-    );
+    let context = links::RewriteContext {
+        options: rewrite_options,
+        base_dir,
+        files: loaded
+            .attachments
+            .iter()
+            .map(|reference| reference.placeholder.clone())
+            .collect(),
+    };
+    note.body = links::rewrite_links(&note.body, link_index, &context, &mut stats);
     let mut counts = PreparedCounts {
         links_resolved: stats.resolved,
         links_unresolved: stats.unresolved,
-        attachments_too_large: 0,
+        ..PreparedCounts::default()
     };
 
     let mut attachments = Vec::new();
     if options.import_attachments {
+        let mut missing = stats.missing_files;
+        missing.extend(links::missing_files(&note.body, &context.files));
+        missing.sort();
+        missing.dedup();
+        counts.attachments_missing = missing.len();
         for reference in loaded.attachments {
             let Some(bytes) = source.attachment_bytes(&reference)? else {
+                counts.attachments_missing += 1;
                 continue;
             };
             if bytes.len() as u64 > options.max_attachment_bytes {

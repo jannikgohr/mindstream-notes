@@ -20,6 +20,8 @@ use crate::import::model::{
 use crate::import::read_ahead::{read_each, ReadAhead};
 use crate::import::source::{ImportSource, LoadedItem};
 use crate::notes::NoteKind;
+use crate::search::nfc;
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 /// Directories that are never note content. Dot-directories are skipped
@@ -69,6 +71,9 @@ pub struct MarkdownVaultSource {
     /// file's name up front. Built during the index walk, which is already
     /// visiting all of them.
     attachments_by_name: HashMap<String, String>,
+    /// Composed path → path, for each such file whose path is not composed.
+    /// macOS writes the `ü` of a file name as two characters.
+    decomposed_paths: HashMap<String, String>,
     notes: ReadAhead,
 }
 
@@ -79,6 +84,7 @@ impl MarkdownVaultSource {
             flavour,
             folder_ids: HashMap::new(),
             attachments_by_name: HashMap::new(),
+            decomposed_paths: HashMap::new(),
             notes: ReadAhead::default(),
         }
     }
@@ -109,8 +115,11 @@ impl ImportSource for MarkdownVaultSource {
                 // First one wins, so a deterministic sorted walk makes the
                 // choice between same-named files stable across runs.
                 self.attachments_by_name
-                    .entry(file_name(&relative).to_lowercase())
+                    .entry(name_key(&relative))
                     .or_insert_with(|| relative.clone());
+                if let Cow::Owned(composed) = nfc(&relative) {
+                    self.decomposed_paths.insert(composed, relative);
+                }
                 continue;
             }
             notes.push(relative);
@@ -143,12 +152,14 @@ impl ImportSource for MarkdownVaultSource {
             .clone()
             .unwrap_or_else(|| markdown::infer_title(body, &stem));
 
+        let body = links::html_images_to_markdown(body);
+
         // Rewrite `![[file.png]]` into ordinary image syntax BEFORE anything
         // else looks at the body: left alone, the wikilink pass would turn an
         // embedded image into a note link.
         let body = match self.flavour {
-            Flavour::Obsidian => self.expand_embeds(&item.locator, body),
-            Flavour::Gfm | Flavour::JoplinMarkdown => body.to_string(),
+            Flavour::Obsidian => self.expand_file_links(&item.locator, &body),
+            Flavour::Gfm | Flavour::JoplinMarkdown => body,
         };
 
         let mut tags = frontmatter.tags.clone();
@@ -254,57 +265,105 @@ impl MarkdownVaultSource {
         }
     }
 
-    /// Turn `![[file.png]]` into `![file.png](file.png)` so the rest of the
-    /// pipeline sees ordinary markdown.
+    /// Turn `![[a pic.png]]` into `![a pic.png](/a%20pic.png)`, and
+    /// `[[a plan.pdf|the plan]]` into `[the plan](/a%20plan.pdf)`, so the rest
+    /// of the pipeline sees ordinary markdown. The path starts at the vault's
+    /// root, so it names this file from any folder.
     ///
-    /// Only embeds that resolve to a real *file* are converted. An embed of
-    /// another note (`![[Some note]]`) is left for the wikilink pass, which
-    /// degrades it to a plain link — Mindstream has no transclusion, and a
-    /// link to the same note is the closest thing that still works.
+    /// Only what resolves to a real *file* is converted. A link to another
+    /// note is left for the wikilink pass, and so is an embed of one
+    /// (`![[Some note]]`), which that pass degrades to a plain link —
+    /// Mindstream has no transclusion, and a link to the same note is the
+    /// closest thing that still works.
     ///
     /// Obsidian allows a display option after a pipe (`![[img.png|300]]`),
-    /// which is a width, not an alias.
-    fn expand_embeds(&self, note_relative: &str, body: &str) -> String {
+    /// which is a width in an embed and the text of a link.
+    fn expand_file_links(&self, note_relative: &str, body: &str) -> String {
         let base_dir = parent_dir(note_relative).unwrap_or("");
-        links::rewrite_outside_code(body, |plain| self.expand_embeds_in_prose(base_dir, plain))
+        links::rewrite_outside_code(body, |plain| {
+            self.expand_file_links_in_prose(base_dir, plain)
+        })
     }
 
-    fn expand_embeds_in_prose(&self, base_dir: &str, body: &str) -> String {
+    fn expand_file_links_in_prose(&self, base_dir: &str, body: &str) -> String {
         let mut out = String::with_capacity(body.len());
         let mut rest = body;
-        while let Some(at) = rest.find("![[") {
+        while let Some(at) = rest.find("[[") {
+            let is_embed = rest[..at].ends_with('!');
             out.push_str(&rest[..at]);
-            let after = &rest[at + 3..];
-            let Some(close) = after.find("]]") else {
-                out.push_str(&rest[at..]);
-                return out;
+            rest = &rest[at..];
+            let Some(length) = links::wikilink_length(rest) else {
+                if !rest.contains("]]") {
+                    break;
+                }
+                out.push_str("[[");
+                rest = &rest[2..];
+                continue;
             };
-            let inner = &after[..close];
-            let target = inner.split('|').next().unwrap_or(inner).trim();
-            match self.resolve_embed(base_dir, target) {
-                Some(path) => out.push_str(&format!("![{target}]({path})")),
-                None => out.push_str(&rest[at..at + 3 + close + 2]),
+            let (link, after) = rest.split_at(length);
+            let (target, alias) = links::split_wikilink_alias(&link[2..length - 2]);
+            // `[[Plan]]` is a note even next to a file called `Plan`.
+            let path = ((is_embed || target.contains('.')) && !links::is_external(target))
+                .then(|| self.resolve_file_link(base_dir, target))
+                .flatten();
+            match path {
+                Some(path) => out.push_str(&format!(
+                    "[{}](/{})",
+                    links::escape_link_text(alias.filter(|_| !is_embed).unwrap_or(target))
+                        .replace('`', "\\`"),
+                    links::encode_path(&path)
+                )),
+                None => out.push_str(link),
             }
-            rest = &after[close + 2..];
+            rest = after;
         }
         out.push_str(rest);
         out
     }
 
-    fn resolve_embed(&self, base_dir: &str, target: &str) -> Option<String> {
-        if target.is_empty() || mime::is_markdown(target) {
-            return None;
-        }
-        let decoded = links::percent_decode(target);
-        self.resolve_vault_file(base_dir, &decoded)
+    fn resolve_file_link(&self, base_dir: &str, target: &str) -> Option<String> {
+        // Obsidian takes the name as it is written, and `![[a.pdf#page=2]]`
+        // shows a page of the file.
+        let path = target.split('#').next().unwrap_or_default();
+        [
+            target.to_string(),
+            links::percent_decode(target),
+            path.to_string(),
+            links::percent_decode(path),
+        ]
+        .iter()
+        .find_map(|path| self.resolve_vault_file(base_dir, path))
     }
 
-    fn resolve_vault_file(&self, base_dir: &str, decoded: &str) -> Option<String> {
-        [links::rebase(base_dir, decoded), links::rebase("", decoded)]
-            .into_iter()
-            .flatten()
-            .find(|candidate| self.files.is_file(candidate))
-            .or_else(|| self.attachment_by_name(decoded))
+    /// The file `path` names, unless that is a note.
+    fn resolve_vault_file(&self, base_dir: &str, path: &str) -> Option<String> {
+        if path.is_empty() || mime::is_markdown(path) {
+            return None;
+        }
+        let dirs = if path.starts_with('/') {
+            ["", base_dir]
+        } else {
+            [base_dir, ""]
+        };
+        dirs.into_iter()
+            .filter_map(|dir| links::rebase(dir, path))
+            .find_map(|candidate| self.existing_file(candidate))
+            .or_else(|| self.attachment_by_name(path))
+    }
+
+    /// The file at `path`, in whichever Unicode form it is stored.
+    fn existing_file(&self, path: String) -> Option<String> {
+        if self.files.is_file(&path) {
+            return Some(path);
+        }
+        let composed = nfc(&path);
+        self.decomposed_paths
+            .get(composed.as_ref())
+            .cloned()
+            .or_else(|| match composed {
+                Cow::Owned(path) => self.files.is_file(&path).then_some(path),
+                Cow::Borrowed(_) => None,
+            })
     }
 
     /// Obsidian's name-based attachment lookup. Returns `None` for every other
@@ -313,9 +372,7 @@ impl MarkdownVaultSource {
         if self.flavour != Flavour::Obsidian {
             return None;
         }
-        self.attachments_by_name
-            .get(&file_name(target).to_lowercase())
-            .cloned()
+        self.attachments_by_name.get(&name_key(target)).cloned()
     }
 
     /// Find every link in the body that points at a real non-markdown file
@@ -327,23 +384,21 @@ impl MarkdownVaultSource {
     fn collect_attachments(&self, note_relative: &str, body: &str) -> Vec<AttachmentRef> {
         let base_dir = parent_dir(note_relative).unwrap_or("");
         let mut seen: Vec<AttachmentRef> = Vec::new();
-        for raw_target in links::inline_link_targets(body) {
-            if seen.iter().any(|a| a.placeholder == raw_target) {
+        for link in links::inline_links(body) {
+            if links::is_external(link.target) || seen.iter().any(|a| a.placeholder == link.target)
+            {
                 continue;
             }
-            let decoded = links::percent_decode(&raw_target);
-            let decoded = decoded.split('#').next().unwrap_or(&decoded);
-            if decoded.is_empty() || mime::is_markdown(decoded) || has_scheme(decoded) {
-                continue;
-            }
-            let resolved = self.resolve_vault_file(base_dir, decoded);
+            let resolved = links::target_spellings(link.target)
+                .iter()
+                .find_map(|path| self.resolve_vault_file(base_dir, path));
             let Some(resolved) = resolved else {
                 continue;
             };
             seen.push(AttachmentRef {
                 mime_type: mime::from_path(&resolved).to_string(),
                 locator: resolved,
-                placeholder: raw_target,
+                placeholder: link.target.to_string(),
             });
         }
         seen
@@ -362,6 +417,11 @@ fn file_name(relative: &str) -> String {
     relative.rsplit('/').next().unwrap_or(relative).to_string()
 }
 
+/// What a file is looked up by when only its name is known.
+fn name_key(path: &str) -> String {
+    nfc(&file_name(path)).to_lowercase()
+}
+
 fn file_stem(relative: &str) -> String {
     let name = file_name(relative);
     match name.rfind('.') {
@@ -376,14 +436,6 @@ fn strip_extension(relative: &str) -> String {
             relative[..idx].to_string()
         }
         _ => relative.to_string(),
-    }
-}
-
-fn has_scheme(target: &str) -> bool {
-    match target.find(':') {
-        // `C:/…` is a Windows path, not a URL scheme.
-        Some(idx) => !(idx == 1 && target.as_bytes()[0].is_ascii_alphabetic()),
-        None => false,
     }
 }
 

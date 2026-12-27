@@ -632,6 +632,7 @@ describe('notes import', () => {
       attachments_imported: 0,
       attachments_deduplicated: 0,
       attachments_too_large: 0,
+      attachments_missing: 0,
       links_resolved: 0,
       links_unresolved: 0,
       errors: 0,
