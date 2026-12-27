@@ -254,8 +254,8 @@ impl MarkdownVaultSource {
         }
     }
 
-    /// Turn `![[file.png]]` into `![file.png](file.png)` so the rest of the
-    /// pipeline sees ordinary markdown.
+    /// Turn `![[a pic.png]]` into `![a pic.png](a%20pic.png)` so the rest of
+    /// the pipeline sees ordinary markdown.
     ///
     /// Only embeds that resolve to a real *file* are converted. An embed of
     /// another note (`![[Some note]]`) is left for the wikilink pass, which
@@ -280,9 +280,13 @@ impl MarkdownVaultSource {
                 return out;
             };
             let inner = &after[..close];
-            let target = inner.split('|').next().unwrap_or(inner).trim();
+            let (target, _) = links::split_wikilink_alias(inner);
             match self.resolve_embed(base_dir, target) {
-                Some(path) => out.push_str(&format!("![{target}]({path})")),
+                Some(path) => out.push_str(&format!(
+                    "![{}]({})",
+                    links::escape_link_text(target),
+                    links::encode_path(&path)
+                )),
                 None => out.push_str(&rest[at..at + 3 + close + 2]),
             }
             rest = &after[close + 2..];
@@ -292,19 +296,27 @@ impl MarkdownVaultSource {
     }
 
     fn resolve_embed(&self, base_dir: &str, target: &str) -> Option<String> {
-        if target.is_empty() || mime::is_markdown(target) {
-            return None;
-        }
-        let decoded = links::percent_decode(target);
-        self.resolve_vault_file(base_dir, &decoded)
+        // Obsidian takes the name as it is written, and `![[a.pdf#page=2]]`
+        // shows a page of the file.
+        [
+            target.to_string(),
+            links::percent_decode(target),
+            target.split('#').next().unwrap_or_default().to_string(),
+        ]
+        .iter()
+        .find_map(|path| self.resolve_vault_file(base_dir, path))
     }
 
-    fn resolve_vault_file(&self, base_dir: &str, decoded: &str) -> Option<String> {
-        [links::rebase(base_dir, decoded), links::rebase("", decoded)]
+    /// The file `path` names, unless that is a note.
+    fn resolve_vault_file(&self, base_dir: &str, path: &str) -> Option<String> {
+        if path.is_empty() || mime::is_markdown(path) {
+            return None;
+        }
+        [links::rebase(base_dir, path), links::rebase("", path)]
             .into_iter()
             .flatten()
             .find(|candidate| self.files.is_file(candidate))
-            .or_else(|| self.attachment_by_name(decoded))
+            .or_else(|| self.attachment_by_name(path))
     }
 
     /// Obsidian's name-based attachment lookup. Returns `None` for every other
@@ -327,23 +339,20 @@ impl MarkdownVaultSource {
     fn collect_attachments(&self, note_relative: &str, body: &str) -> Vec<AttachmentRef> {
         let base_dir = parent_dir(note_relative).unwrap_or("");
         let mut seen: Vec<AttachmentRef> = Vec::new();
-        for raw_target in links::inline_link_targets(body) {
-            if seen.iter().any(|a| a.placeholder == raw_target) {
+        for link in links::inline_links(body) {
+            if links::has_scheme(link.target) || seen.iter().any(|a| a.placeholder == link.target) {
                 continue;
             }
-            let decoded = links::percent_decode(&raw_target);
-            let decoded = decoded.split('#').next().unwrap_or(&decoded);
-            if decoded.is_empty() || mime::is_markdown(decoded) || has_scheme(decoded) {
-                continue;
-            }
-            let resolved = self.resolve_vault_file(base_dir, decoded);
+            let resolved = links::target_spellings(link.target)
+                .iter()
+                .find_map(|path| self.resolve_vault_file(base_dir, path));
             let Some(resolved) = resolved else {
                 continue;
             };
             seen.push(AttachmentRef {
                 mime_type: mime::from_path(&resolved).to_string(),
                 locator: resolved,
-                placeholder: raw_target,
+                placeholder: link.target.to_string(),
             });
         }
         seen
@@ -376,14 +385,6 @@ fn strip_extension(relative: &str) -> String {
             relative[..idx].to_string()
         }
         _ => relative.to_string(),
-    }
-}
-
-fn has_scheme(target: &str) -> bool {
-    match target.find(':') {
-        // `C:/…` is a Windows path, not a URL scheme.
-        Some(idx) => !(idx == 1 && target.as_bytes()[0].is_ascii_alphabetic()),
-        None => false,
     }
 }
 

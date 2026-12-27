@@ -249,7 +249,7 @@ fn store_attachments(
     note: &StagedNote,
     attachments: &[(AttachmentRef, Vec<u8>)],
 ) -> AppResult<StoredAttachments> {
-    let mut body = note.body.clone();
+    let mut urls: HashMap<&str, String> = HashMap::new();
     let mut written = 0usize;
     let mut deduplicated = 0usize;
 
@@ -261,16 +261,15 @@ fn store_attachments(
         } else {
             written += 1;
         }
-        body = replace_link_target(
-            &body,
+        urls.insert(
             &reference.placeholder,
-            &format!("asset:mindstream/{}", stored.id),
+            format!("asset:mindstream/{}", stored.id),
         );
     }
 
     conn.execute(
         "UPDATE notes SET body = ?1 WHERE id = ?2",
-        params![body, note.note_id],
+        params![link_attachments(&note.body, &urls), note.note_id],
     )?;
     Ok(StoredAttachments {
         written,
@@ -278,46 +277,14 @@ fn store_attachments(
     })
 }
 
-/// Swap a link's *target* for `replacement`, leaving its text alone.
+/// Point the links whose target is a key of `urls` at its URL.
 ///
-/// A plain `str::replace` is wrong here, and quietly so: `![pic.png](pic.png)`
-/// — which is exactly what an Obsidian `![[pic.png]]` embed expands to — would
-/// have its alt text rewritten into an asset URL too. Anchoring on the `](`
-/// that opens a target, and requiring the match to end the target, confines
-/// the edit to where it belongs.
-///
-/// Every occurrence is replaced, since a note may embed the same image twice.
-fn replace_link_target(body: &str, target: &str, replacement: &str) -> String {
-    super::links::rewrite_outside_code(body, |prose| {
-        replace_prose_link_target(prose, target, replacement)
-    })
-}
-
-fn replace_prose_link_target(body: &str, target: &str, replacement: &str) -> String {
-    if target.is_empty() {
-        return body.to_string();
-    }
-    let opener = format!("]({target}");
-    let mut out = String::with_capacity(body.len());
-    let mut rest = body;
-    while let Some(at) = rest.find(&opener) {
-        let after = &rest[at + opener.len()..];
-        // A title can follow the target (`](a.png "Caption")`), so accept a
-        // space as well as the closing paren.
-        let ends_target = matches!(after.chars().next(), Some(')') | Some(' ') | Some('\t'));
-        if !ends_target {
-            let consumed = at + opener.len();
-            out.push_str(&rest[..consumed]);
-            rest = after;
-            continue;
-        }
-        out.push_str(&rest[..at]);
-        out.push_str("](");
-        out.push_str(replacement);
-        rest = after;
-    }
-    out.push_str(rest);
-    out
+/// Only targets change: an Obsidian `![[pic.png]]` arrives here as
+/// `![pic.png](pic.png)`, and its text has to stay. The links come from the
+/// parser the sources find their attachments with, so what a source has
+/// reported is found again here, however its name is spelled.
+fn link_attachments(body: &str, urls: &HashMap<&str, String>) -> String {
+    super::links::replace_targets(body, |link| urls.get(link.target).cloned())
 }
 
 /// Create the empty notes minted for link targets the source never defined.
@@ -366,7 +333,11 @@ pub fn write_placeholders(
 
 #[cfg(test)]
 mod tests {
-    use super::replace_link_target;
+    use super::link_attachments;
+
+    fn replace_link_target(body: &str, target: &str, replacement: &str) -> String {
+        link_attachments(body, &[(target, replacement.to_string())].into())
+    }
 
     #[test]
     fn replaces_every_exact_target_without_changing_link_text() {

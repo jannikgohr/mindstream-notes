@@ -12,6 +12,7 @@ const report = (): ImportReport => ({
   attachments_imported: 1,
   attachments_deduplicated: 0,
   attachments_too_large: 0,
+  attachments_missing: 0,
   links_resolved: 1,
   links_unresolved: 0,
   errors: 0,

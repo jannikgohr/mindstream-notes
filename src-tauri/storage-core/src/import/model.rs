@@ -128,6 +128,9 @@ pub struct ImportReport {
     pub attachments_deduplicated: usize,
     /// Attachments skipped for exceeding the per-file size cap.
     pub attachments_too_large: usize,
+    /// Files a note names that the source does not hold or could not read,
+    /// counted once per note.
+    pub attachments_missing: usize,
     pub links_resolved: usize,
     /// Links left as plain text because nothing in the source matched.
     pub links_unresolved: usize,

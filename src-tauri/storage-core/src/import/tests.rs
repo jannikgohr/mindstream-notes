@@ -186,6 +186,313 @@ fn a_vault_imports_with_its_links_and_attachments() {
     assert!(index.contains("asset:mindstream/"), "{index}");
 }
 
+/// The note's body with each stored attachment spelled as `{contents}`. The
+/// tests below give every file its own path as contents, so this shows which
+/// file a link reaches.
+fn body_with_files(store: &MemoryStore, title: &str) -> String {
+    let (_, mut body) = store.note(title);
+    let conn = store.0.borrow();
+    let mut assets = conn.prepare("SELECT id, bytes FROM assets").unwrap();
+    let assets = assets
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+        })
+        .unwrap();
+    for asset in assets {
+        let (id, bytes) = asset.unwrap();
+        let contents = String::from_utf8(bytes).unwrap();
+        body = body.replace(
+            &format!("asset:mindstream/{id}"),
+            &format!("{{{contents}}}"),
+        );
+    }
+    body
+}
+
+/// Import one note, `Notes/Note.md`, next to `files`.
+fn import_note(kind: ImportSourceKind, body: &str, files: &[&str]) -> (String, ImportReport) {
+    let mut entries: Vec<(&str, &[u8])> = vec![("Notes/Note.md", body.as_bytes())];
+    entries.extend(files.iter().map(|path| (*path, path.as_bytes())));
+    let store = MemoryStore::new();
+    let report = run(&store, kind, Box::new(MemoryFiles::new(&entries)), "");
+    assert_eq!(report.errors, 0);
+    (body_with_files(&store, "Note"), report)
+}
+
+const AWKWARD_NAMES: &[&str] = &[
+    "Pasted image 20240101120000.png",
+    "photo (1).png",
+    "photo (1.png",
+    "photo 1).png",
+    "100%.png",
+    "a%20b.png",
+    "50% (a) b%20c.png",
+    "shot [1].png",
+    "shot [1.png",
+    "shot 1].png",
+    "an \"odd\" one.png",
+    "a <b> c.png",
+    "Bildschirmfoto für Übung.png",
+];
+
+#[test]
+fn an_embed_imports_its_file_whatever_the_name() {
+    for name in AWKWARD_NAMES {
+        let path = format!("attachments/{name}");
+        for embed in [
+            format!("![[{name}]]"),
+            format!("![[{name}|300]]"),
+            format!("![[{path}]]"),
+        ] {
+            let (body, report) = import_note(
+                ImportSourceKind::Obsidian,
+                &format!("{embed} end"),
+                &[&path],
+            );
+            assert_eq!(report.attachments_imported, 1, "{embed}: {body}");
+            // The text between the brackets may be escaped, never cut.
+            let (alt, rest) = body.split_once("](").unwrap();
+            assert_eq!(rest, format!("{{{path}}}) end"), "{embed}: {body}");
+            let alt = alt.strip_prefix("![").unwrap().replace('\\', "");
+            assert!(path.ends_with(&alt), "{embed}: {body}");
+        }
+    }
+}
+
+#[test]
+fn a_markdown_link_imports_its_file_whatever_the_name() {
+    let picture = "../files/Pasted image (1).png";
+    for kind in [
+        ImportSourceKind::Obsidian,
+        ImportSourceKind::Gfm,
+        ImportSourceKind::JoplinMarkdown,
+    ] {
+        for (target, title) in [
+            (picture.to_string(), ""),
+            (picture.to_string(), " \"A (long) title :)\""),
+            (picture.to_string(), " 'Title'"),
+            (format!("<{picture}>"), ""),
+            (format!("<{picture}>"), " \"Title\""),
+            ("../files/Pasted%20image%20(1).png".to_string(), ""),
+            (
+                "../files/Pasted%20image%20%281%29.png".to_string(),
+                " (Title)",
+            ),
+            ("../files/Pasted%20image%20\\(1\\).png".to_string(), ""),
+        ] {
+            for bang in ["", "!"] {
+                let link = |target: &str| format!("a {bang}[text]({target}{title}) b (c)");
+                let (body, report) =
+                    import_note(kind, &link(&target), &["files/Pasted image (1).png"]);
+                assert_eq!(
+                    report.attachments_imported, 1,
+                    "{kind:?} {target}{title}: {body}"
+                );
+                assert_eq!(body, link("{files/Pasted image (1).png}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_percent_sign_in_a_name_is_not_always_an_escape() {
+    for (target, file) in [
+        ("100%.png", "Notes/100%.png"),
+        ("a%20b.png", "Notes/a%20b.png"),
+        ("a%2520b.png", "Notes/a%20b.png"),
+        ("C%23.png", "Notes/C#.png"),
+        ("manual.pdf#page=3", "Notes/manual.pdf"),
+    ] {
+        let (body, _) = import_note(ImportSourceKind::Gfm, &format!("[x]({target})"), &[file]);
+        assert_eq!(body, format!("[x]({{{file}}})"), "{target}");
+    }
+    // Both files exist: a Markdown link is encoded, an embed is not.
+    let both = ["Notes/a b.png", "Notes/a%20b.png"];
+    let (body, _) = import_note(ImportSourceKind::Obsidian, "![x](a%20b.png)", &both);
+    assert_eq!(body, "![x]({Notes/a b.png})");
+    let (body, _) = import_note(ImportSourceKind::Obsidian, "![[a%20b.png]]", &both);
+    assert_eq!(body, "![a%20b.png]({Notes/a%20b.png})");
+}
+
+#[test]
+fn a_name_with_a_space_is_found_by_name_only() {
+    let file = "Deep/er/Pasted image 1.png";
+    let (body, _) = import_note(
+        ImportSourceKind::Obsidian,
+        "![[Pasted image 1.png]] ![x](Pasted%20image%201.png) ![x](Pasted image 1.png)",
+        &[file],
+    );
+    assert_eq!(
+        body,
+        format!("![Pasted image 1.png]({{{file}}}) ![x]({{{file}}}) ![x]({{{file}}})")
+    );
+}
+
+#[test]
+fn an_embed_in_a_table_imports_its_file() {
+    let (body, _) = import_note(
+        ImportSourceKind::Obsidian,
+        "| a |\n| --- |\n| ![[my pic.png\\|100]] |\n",
+        &["my pic.png"],
+    );
+    assert_eq!(body, "| a |\n| --- |\n| ![my pic.png]({my pic.png}) |\n");
+}
+
+#[test]
+fn a_link_text_can_hold_escapes_code_and_a_picture() {
+    let (body, _) = import_note(
+        ImportSourceKind::Gfm,
+        "![Shot \\[1\\]](a b.png) [`c d.pdf`](c d.pdf) [![small](a b.png)](c d.pdf)",
+        &["Notes/a b.png", "Notes/c d.pdf"],
+    );
+    assert_eq!(
+        body,
+        "![Shot \\[1\\]]({Notes/a b.png}) [`c d.pdf`]({Notes/c d.pdf}) \
+         [![small]({Notes/a b.png})]({Notes/c d.pdf})"
+    );
+}
+
+#[test]
+fn a_name_with_a_space_stays_as_it_is_in_code() {
+    let code = "`![x](a b.png)` `![[a b.png]]` \\![x](a b.png)\n\n\
+                ```md\n![x](a b.png)\n![[a b.png]]\n```\n\n    ![x](a b.png)\n";
+    let (body, report) = import_note(ImportSourceKind::Obsidian, code, &["Notes/a b.png"]);
+    assert_eq!(report.attachments_imported, 0);
+    assert_eq!(body, code);
+}
+
+#[test]
+fn a_stray_backtick_or_bracket_does_not_hide_a_later_picture() {
+    let (body, _) = import_note(
+        ImportSourceKind::Gfm,
+        "A ` and a [ here.\n\n![x](a b.png)\n\nAnother `.",
+        &["Notes/a b.png"],
+    );
+    assert_eq!(
+        body,
+        "A ` and a [ here.\n\n![x]({Notes/a b.png})\n\nAnother `."
+    );
+}
+
+#[test]
+fn a_file_that_is_not_in_the_source_is_counted() {
+    for (kind, body, missing) in [
+        (
+            ImportSourceKind::Gfm,
+            "![x](gone 1.png) ![x](<gone 1.png>)",
+            1,
+        ),
+        (
+            ImportSourceKind::Gfm,
+            "![x](a.png) [x](b.pdf) ![x](no-extension)",
+            3,
+        ),
+        (ImportSourceKind::Gfm, "`![x](a.png)` \\![x](a.png)", 0),
+        (
+            ImportSourceKind::Gfm,
+            "![x](https://example.com/a.png) ![x](//example.com/a.png) \
+             ![x](data:image/png;base64,AA) [x](example.com) [x](#a.png) \
+             [x](mailto:a@example.com) [x](Gone.md) [x](Node.js)",
+            0,
+        ),
+        (
+            ImportSourceKind::Gfm,
+            "![x](here.png) [x](../Notes/here.png)",
+            0,
+        ),
+        (
+            ImportSourceKind::Obsidian,
+            "![[gone 1.png|300]] [[gone.pdf]]",
+            2,
+        ),
+        (
+            ImportSourceKind::Obsidian,
+            "![[here.png]] ![[Gone]] [[Node.js]]",
+            0,
+        ),
+    ] {
+        let (_, report) = import_note(kind, body, &["Notes/here.png"]);
+        assert_eq!(report.attachments_missing, missing, "{body}");
+    }
+}
+
+#[test]
+fn a_missing_embed_keeps_its_name_and_makes_no_note() {
+    let files = MemoryFiles::new(&[("Note.md", b"![[gone 1.png|300]] and [[Gone]]")]);
+    let store = MemoryStore::new();
+    let mut source = build_source(ImportSourceKind::Obsidian, Box::new(files), "");
+    let report = run_import(
+        &store,
+        source.as_mut(),
+        &ImportOptions {
+            unresolved_links: UnresolvedLinks::CreatePlaceholder,
+            ..options(ImportSourceKind::Obsidian)
+        },
+        &AtomicBool::new(false),
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(
+        (report.placeholders_created, report.attachments_missing),
+        (1, 1)
+    );
+    let (gone, _) = store.note("Gone");
+    assert_eq!(
+        store.note("Note").1,
+        format!("gone 1.png and [Gone](mindstream://note/{gone})")
+    );
+}
+
+#[test]
+fn a_joplin_or_evernote_file_the_export_lacks_is_counted() {
+    let body = format!("![](:/{NOTE_B}) [scan 1.pdf](:/{NOTE_B}0) [a note](:/{NOTE_B}1)");
+    let item = joplin_item("Note", &body, &[("id", NOTE_A), ("type_", "1")]);
+    // The export describes this file but does not hold it.
+    let resource = joplin_item("pic.png", "", &[("id", NOTE_B), ("type_", "4")]);
+    let files = MemoryFiles::new(&[
+        (&format!("{NOTE_A}.md"), &item),
+        (&format!("{NOTE_B}.md"), &resource),
+    ]);
+    let store = MemoryStore::new();
+    let report = run(&store, ImportSourceKind::JoplinRaw, Box::new(files), "");
+    assert_eq!(report.attachments_missing, 2);
+
+    let enex = b"<en-export><note><title>Note</title><content><![CDATA[<en-note>\
+        <en-media hash=\"00\" type=\"image/png\"/></en-note>]]></content></note></en-export>";
+    let files = MemoryFiles::new(&[("x.enex", enex)]);
+    let store = MemoryStore::new();
+    let report = run(
+        &store,
+        ImportSourceKind::Evernote,
+        Box::new(files),
+        "x.enex",
+    );
+    assert_eq!(report.attachments_missing, 1);
+}
+
+#[test]
+fn links_between_notes_reach_names_with_spaces_and_brackets() {
+    let body = "[a](My plan (2).md) [b](<My plan (2).md> \"Title\") [c](My%20plan%20(2).md#top) \
+                [d](C%23 100%.md) [[My plan (2)]] [[My plan (2)\\|table]]";
+    let files = MemoryFiles::new(&[
+        ("Note.md", body.as_bytes()),
+        ("My plan (2).md", b"x"),
+        ("C# 100%.md", b"x"),
+    ]);
+    let store = MemoryStore::new();
+    let report = run(&store, ImportSourceKind::Obsidian, Box::new(files), "");
+    assert_eq!(report.links_resolved, 6);
+    let (_, body) = imported_notes(&store).pop().unwrap();
+    let plan = "mindstream://note/My plan (2)";
+    assert_eq!(
+        body,
+        format!(
+            "[a]({plan}) [b]({plan}) [c]({plan}) [d](mindstream://note/C# 100%) \
+             [My plan (2)]({plan}) [table]({plan})"
+        )
+    );
+}
+
 #[test]
 fn search_indexes_each_note_as_it_was_written() {
     let files = MemoryFiles::new(&[

@@ -37,6 +37,45 @@ pub fn from_path(path: &str) -> &'static str {
     }
 }
 
+/// Does this name a file a note would attach? Asked of a link that reaches
+/// nothing, so it is a list of known types: `Node.js` and `example.com` end in
+/// a dot and letters as well.
+pub fn is_attachment(path: &str) -> bool {
+    let Some((_, extension)) = path.rsplit_once('.') else {
+        return false;
+    };
+    from_path(path) != "application/octet-stream"
+        || matches!(
+            extension.to_ascii_lowercase().as_str(),
+            "heic"
+                | "heif"
+                | "jxl"
+                | "psd"
+                | "flac"
+                | "opus"
+                | "aac"
+                | "mkv"
+                | "avi"
+                | "m4v"
+                | "ogv"
+                | "doc"
+                | "docx"
+                | "xls"
+                | "xlsx"
+                | "ppt"
+                | "pptx"
+                | "odt"
+                | "ods"
+                | "odp"
+                | "rtf"
+                | "epub"
+                | "7z"
+                | "rar"
+                | "tar"
+                | "gz"
+        )
+}
+
 /// Is this a file the import treats as a note rather than an attachment?
 pub fn is_markdown(path: &str) -> bool {
     let extension = path
@@ -49,7 +88,7 @@ pub fn is_markdown(path: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{from_path, is_markdown};
+    use super::{from_path, is_attachment, is_markdown};
 
     #[test]
     fn maps_supported_attachment_extensions_case_insensitively() {
@@ -92,6 +131,16 @@ mod tests {
                 "application/octet-stream",
                 "wrong fallback for {path}"
             );
+        }
+    }
+
+    #[test]
+    fn only_known_file_types_count_as_attachments() {
+        for path in ["a b.PNG", "dir/plan.docx", "x.tar.gz"] {
+            assert!(is_attachment(path), "expected an attachment: {path}");
+        }
+        for path in ["png", "Node.js", "example.com", "v1.2", "note.md", ""] {
+            assert!(!is_attachment(path), "unexpected attachment: {path}");
         }
     }
 

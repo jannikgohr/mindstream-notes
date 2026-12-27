@@ -206,7 +206,6 @@ impl ImportSource for EvernoteSource {
         let attachments = parsed
             .media
             .iter()
-            .filter(|hash| self.current_resources.contains_key(*hash))
             .map(|hash| AttachmentRef {
                 placeholder: format!("{RESOURCE_SCHEME}{hash}"),
                 mime_type: parsed
@@ -435,6 +434,7 @@ fn prepare_enml(enml: &str) -> String {
             // dropped rather than rendered as a broken image.
             if let Some(hash) = attribute_value(tag, "hash") {
                 let alt = attribute_value(tag, "alt").unwrap_or_default();
+                let alt = links::escape_link_text(&alt);
                 out.push_str(&format!(
                     "<img src=\"{RESOURCE_SCHEME}{hash}\" alt=\"{alt}\">"
                 ));

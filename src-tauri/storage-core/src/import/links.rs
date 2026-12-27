@@ -12,8 +12,10 @@
 //! deprecated, and guessing at click time is strictly worse than resolving
 //! once at import, when the whole source vault is in front of us.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
+use super::mime;
 use super::model::{AliasTier, ItemIndex, UnresolvedLinks};
 
 /// Note ids are `note_<uuid>` — entirely within `[A-Za-z0-9_-]`, which needs
@@ -212,10 +214,12 @@ pub fn rebase(base_dir: &str, target: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RewriteStats {
     pub resolved: usize,
     pub unresolved: usize,
+    /// Files a wikilink or an embed names that the source does not hold.
+    pub missing_files: Vec<String>,
 }
 
 /// Rewrite every link in `body` that points at another note in the source.
@@ -228,163 +232,187 @@ pub fn rewrite_links(
     context: &RewriteContext,
     stats: &mut RewriteStats,
 ) -> String {
-    rewrite_outside_code(body, |plain| {
-        rewrite_links_in_plain_text(plain, index, context, stats)
-    })
+    let linked = if context.options.wikilinks {
+        rewrite_outside_code(body, |plain| {
+            rewrite_wikilinks(
+                plain,
+                index,
+                context.options.keep_unresolved_wikilinks,
+                stats,
+            )
+        })
+    } else {
+        body.to_string()
+    };
+    rewrite_inline_links(&linked, index, context, stats)
 }
 
-fn rewrite_links_in_plain_text(
-    body: &str,
-    index: &mut LinkIndex,
-    context: &RewriteContext,
-    stats: &mut RewriteStats,
-) -> String {
-    let mut out = body.to_string();
-    if context.options.wikilinks {
-        out = rewrite_wikilinks(
-            &out,
-            index,
-            context.options.keep_unresolved_wikilinks,
-            stats,
+/// A fenced or indented code block, or a code span.
+struct Code {
+    range: Range<usize>,
+    is_block: bool,
+}
+
+/// The code in `body`, in order. A link in it is a literal example.
+fn code_ranges(body: &str) -> Vec<Code> {
+    let bytes = body.as_bytes();
+    let mut found = Vec::new();
+    let mut paragraph_end = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if i == 0 || bytes[i - 1] == b'\n' {
+            if let Some(end) = code_block_end(body, i) {
+                found.push(Code {
+                    range: i..end,
+                    is_block: true,
+                });
+                i = end;
+                continue;
+            }
+        }
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'`' => {
+                if paragraph_end <= i {
+                    paragraph_end = blank_line_after(body, i);
+                }
+                let run = run_length(&bytes[i..], b'`');
+                match closing_backticks(&bytes[..paragraph_end], i + run, run) {
+                    Some(end) => {
+                        found.push(Code {
+                            range: i..end,
+                            is_block: false,
+                        });
+                        i = end;
+                    }
+                    None => i += run,
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    found
+}
+
+fn run_length(bytes: &[u8], byte: u8) -> usize {
+    bytes.iter().take_while(|b| **b == byte).count()
+}
+
+/// The end of the next run of exactly `run` backticks from `from` on.
+fn closing_backticks(bytes: &[u8], from: usize, run: usize) -> Option<usize> {
+    let mut i = from;
+    while i < bytes.len() {
+        let found = run_length(&bytes[i..], b'`');
+        if found == run {
+            return Some(i + run);
+        }
+        i += found.max(1);
+    }
+    None
+}
+
+/// Where the paragraph around `from` ends: the start of the next blank line.
+fn blank_line_after(body: &str, from: usize) -> usize {
+    let mut line_start = line_end(body, from);
+    while line_start < body.len() {
+        let end = line_end(body, line_start);
+        if body[line_start..end].trim().is_empty() {
+            return line_start;
+        }
+        line_start = end;
+    }
+    body.len()
+}
+
+/// The start of the line after the one `at` is on.
+fn line_end(body: &str, at: usize) -> usize {
+    body.as_bytes()[at..]
+        .iter()
+        .position(|b| *b == b'\n')
+        .map_or(body.len(), |offset| at + offset + 1)
+}
+
+/// The end of the code block that opens on the line at `start`, if one does.
+/// Indented code ends with its line.
+fn code_block_end(body: &str, start: usize) -> Option<usize> {
+    let end = line_end(body, start);
+    let content = markdown_line_content(&body[start..end]);
+    let indent = run_length(content.as_bytes(), b' ');
+    let fence = fence_run(content).filter(|(marker, run, info)| {
+        indent <= 3 && *run >= 3 && (*marker != b'`' || !info.contains('`'))
+    });
+    let Some((marker, run, _)) = fence else {
+        return (indent >= 4 || content.starts_with('\t')).then_some(end);
+    };
+    let mut line_start = end;
+    while line_start < body.len() {
+        let end = line_end(body, line_start);
+        let closes = fence_run(markdown_line_content(&body[line_start..end])).is_some_and(
+            |(found, length, after)| found == marker && length >= run && after.trim().is_empty(),
         );
+        if closes {
+            return Some(end);
+        }
+        line_start = end;
     }
-    if context.options.id_links {
-        out = rewrite_id_links(&out, index, stats);
-    }
-    if context.options.evernote_links {
-        out = rewrite_evernote_links(&out, index, stats);
-    }
-    if context.options.markdown_links {
-        out = rewrite_markdown_links(&out, index, &context.base_dir, stats);
-    }
-    out
+    Some(body.len())
 }
 
-/// Apply a rewrite only to Markdown prose. Code spans and fenced code blocks
-/// carry literal examples, while a backslash makes the following delimiter
-/// literal. Import must preserve all three byte-for-byte.
+/// The run of `` ` `` or `~` a line's content opens with, and what follows it.
+fn fence_run(content: &str) -> Option<(u8, usize, &str)> {
+    let trimmed = content.trim_start_matches(' ');
+    let marker = *trimmed.as_bytes().first()?;
+    let run = run_length(trimmed.as_bytes(), marker);
+    matches!(marker, b'`' | b'~').then(|| (marker, run, &trimmed[run..]))
+}
+
+/// Apply a rewrite only to Markdown prose. Code carries literal examples, and
+/// a backslash makes the character after it literal, or the whole wikilink.
+/// Import must preserve both byte for byte.
 pub(crate) fn rewrite_outside_code(body: &str, mut rewrite: impl FnMut(&str) -> String) -> String {
     let mut out = String::with_capacity(body.len());
+    let mut done = 0usize;
+    for code in code_ranges(body) {
+        if code.range.start < done {
+            continue;
+        }
+        rewrite_unescaped(&body[done..code.range.start], &mut rewrite, &mut out);
+        out.push_str(&body[code.range.clone()]);
+        done = code.range.end;
+    }
+    rewrite_unescaped(&body[done..], &mut rewrite, &mut out);
+    out
+}
+
+fn rewrite_unescaped(prose: &str, rewrite: &mut impl FnMut(&str) -> String, out: &mut String) {
     let mut plain_start = 0usize;
     let mut i = 0usize;
-    let mut fence: Option<(u8, usize)> = None;
-
-    while i < body.len() {
-        let line_start = i == 0 || body.as_bytes()[i - 1] == b'\n';
-        if line_start {
-            let line_end = body[i..]
-                .find('\n')
-                .map_or(body.len(), |offset| i + offset + 1);
-            let line = &body[i..line_end];
-            let content = markdown_line_content(line);
-            let indent = content.bytes().take_while(|b| *b == b' ').count();
-            if indent <= 3 || fence.is_some() {
-                let at = i + line.len() - content.len() + indent;
-                let marker = body.as_bytes().get(at).copied();
-                if matches!(marker, Some(b'`' | b'~')) {
-                    let marker = marker.unwrap_or_default();
-                    let run = body[at..].bytes().take_while(|b| *b == marker).count();
-                    let toggles = match fence {
-                        None => {
-                            run >= 3 && (marker != b'`' || !body[at + run..line_end].contains('`'))
-                        }
-                        Some((open_marker, open_len)) => {
-                            marker == open_marker
-                                && run >= open_len
-                                && body[at + run..line_end].trim().is_empty()
-                        }
-                    };
-                    if toggles {
-                        out.push_str(&rewrite(&body[plain_start..i]));
-                        let line_end = body[i..]
-                            .find('\n')
-                            .map_or(body.len(), |offset| i + offset + 1);
-                        out.push_str(&body[i..line_end]);
-                        fence = if fence.is_some() {
-                            None
-                        } else {
-                            Some((marker, run))
-                        };
-                        i = line_end;
-                        plain_start = i;
-                        continue;
-                    }
-                }
-            }
-            if fence.is_none() && (indent >= 4 || content.starts_with('\t')) {
-                out.push_str(&rewrite(&body[plain_start..i]));
-                out.push_str(line);
-                i = line_end;
-                plain_start = i;
-                continue;
-            }
-        }
-        if fence.is_some() {
-            let line_end = body[i..]
-                .find('\n')
-                .map_or(body.len(), |offset| i + offset + 1);
-            out.push_str(&body[i..line_end]);
-            i = line_end;
-            plain_start = i;
+    while let Some(offset) = prose[i..].find(['\\', '[']) {
+        i += offset;
+        let rest = &prose[i..];
+        if rest.starts_with('[') {
+            // A table escapes the pipe of a wikilink: `[[Note\|alias]]`.
+            i += wikilink_length(rest).unwrap_or(1);
             continue;
         }
-
-        if body.as_bytes()[i] == b'`' {
-            let run = body[i..].bytes().take_while(|b| *b == b'`').count();
-            let mut search = i + run;
-            let mut close = None;
-            while let Some(offset) = body[search..].find('`') {
-                let at = search + offset;
-                let closing_run = body[at..].bytes().take_while(|b| *b == b'`').count();
-                if closing_run == run {
-                    close = Some(at + run);
-                    break;
-                }
-                search = at + closing_run;
-            }
-            if let Some(end) = close {
-                out.push_str(&rewrite(&body[plain_start..i]));
-                out.push_str(&body[i..end]);
-                i = end;
-                plain_start = i;
-                continue;
-            }
-        }
-
-        if body.as_bytes()[i] == b'\\' {
-            let protected_len = if body[i + 1..].starts_with("![[") {
-                4
-            } else if body[i + 1..].starts_with("[[") {
-                3
-            } else {
-                body[i + 1..]
-                    .chars()
-                    .next()
-                    .map_or(1, |ch| 1 + ch.len_utf8())
-            };
-            out.push_str(&rewrite(&body[plain_start..i]));
-            let mut end = (i + protected_len).min(body.len());
-            let escaped = &body[i + 1..];
-            if escaped.starts_with("[[") || escaped.starts_with("![[") {
-                if let Some(close) = escaped.find("]]") {
-                    end = i + 1 + close + 2;
-                }
-            } else if escaped.starts_with('[') || escaped.starts_with("![") {
-                let open_len = if escaped.starts_with("![") { 2 } else { 1 };
-                if let Some((_, _, consumed)) = split_inline_link(&escaped[open_len..]) {
-                    end = i + 1 + open_len + consumed;
-                }
-            }
-            out.push_str(&body[i..end]);
-            i = end;
-            plain_start = i;
-            continue;
-        }
-
-        i += body[i..].chars().next().map_or(1, char::len_utf8);
+        let escaped = &rest[1..];
+        let bang = usize::from(escaped.starts_with('!'));
+        let length = 1 + match wikilink_length(&escaped[bang..]) {
+            Some(length) => bang + length,
+            None => escaped.chars().next().map_or(0, char::len_utf8),
+        };
+        out.push_str(&rewrite(&prose[plain_start..i]));
+        out.push_str(&rest[..length]);
+        i += length;
+        plain_start = i;
     }
-    out.push_str(&rewrite(&body[plain_start..]));
-    out
+    out.push_str(&rewrite(&prose[plain_start..]));
+}
+
+/// The length of the `[[…]]` that `text` starts with, if it does.
+fn wikilink_length(text: &str) -> Option<usize> {
+    let line = text.lines().next()?;
+    Some(line.strip_prefix("[[")?.find("]]")? + 4)
 }
 
 /// Strip blockquote/list container markers only for detecting code boundaries.
@@ -415,36 +443,275 @@ fn markdown_line_content(mut line: &str) -> &str {
     line
 }
 
-/// `[text](:/<32-hex-id>)` — Joplin's internal link form.
+/// One `[text](target "title")` in a body's prose.
+pub(crate) struct InlineLink<'a> {
+    /// Written as `![text](target)`.
+    pub is_image: bool,
+    pub text: &'a str,
+    /// The target as the body writes it, without the `<…>` that may enclose
+    /// it. [`target_spellings`] has the paths it can mean.
+    pub target: &'a str,
+    /// Where the text starts in the body.
+    text_start: usize,
+    /// From the `(` to the end of the target, neither the `(` nor a title
+    /// included.
+    target_range: Range<usize>,
+    /// The end of the link, after its `)`.
+    end: usize,
+}
+
+/// Every inline link in `body`, by where they end, so a picture comes before
+/// the link it is the text of.
 ///
-/// Ids that name a *resource* rather than a note are deliberately left alone:
-/// the source reports those as attachments, and the writer swaps them for
-/// asset URLs once the bytes are stored.
-fn rewrite_id_links(body: &str, index: &mut LinkIndex, stats: &mut RewriteStats) -> String {
-    const OPENER: &str = "](:/";
+/// Links in code and escaped links are left out. Targets follow CommonMark
+/// and also hold what vaults write although CommonMark forbids it: spaces, as
+/// in `![](Pasted image 1.png)`.
+pub(crate) fn inline_links(body: &str) -> Vec<InlineLink<'_>> {
+    struct Opener {
+        text_start: usize,
+        is_image: bool,
+        escaped: bool,
+    }
+
+    let mut links = Vec::new();
+    if !body.contains("](") {
+        return links;
+    }
+    let bytes = body.as_bytes();
+    let mut code = code_ranges(body).into_iter().peekable();
+    let mut openers: Vec<Opener> = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if let Some(code) = code.next_if(|code| code.range.start <= i) {
+            if code.is_block {
+                openers.clear();
+            }
+            // One that starts inside the last link's target is no code.
+            if code.range.start == i {
+                i = code.range.end;
+            }
+            continue;
+        }
+        match bytes[i] {
+            b'\\' if body[i + 1..].starts_with("![") => {
+                openers.push(Opener {
+                    text_start: i + 3,
+                    is_image: true,
+                    escaped: true,
+                });
+                i += 3;
+                continue;
+            }
+            b'\\' => i += 1,
+            b'[' => openers.push(Opener {
+                text_start: i + 1,
+                is_image: i > 0 && bytes[i - 1] == b'!',
+                escaped: false,
+            }),
+            b']' => {
+                let opener = openers.pop();
+                if let (Some(opener), Some(b'(')) = (opener, bytes.get(i + 1)) {
+                    if let Some((target, end)) = parse_target(body, i + 2) {
+                        if !opener.escaped && !target.is_empty() {
+                            links.push(InlineLink {
+                                is_image: opener.is_image,
+                                text: &body[opener.text_start..i],
+                                target: strip_angle_brackets(&body[target.clone()]),
+                                text_start: opener.text_start,
+                                target_range: i + 2..target.end,
+                                end,
+                            });
+                        }
+                        i = end;
+                        continue;
+                    }
+                }
+            }
+            b'\n' if body[i + 1..line_end(body, i + 1)].trim().is_empty() => openers.clear(),
+            _ => {}
+        }
+        i += 1;
+    }
+    links
+}
+
+/// Point each inline link at what `replacement` returns for it, and leave the
+/// links alone for which it returns nothing. Text and title stay.
+pub(crate) fn replace_targets(
+    body: &str,
+    mut replacement: impl FnMut(&InlineLink<'_>) -> Option<String>,
+) -> String {
+    let edits = inline_links(body)
+        .iter()
+        .filter_map(|link| Some((link.target_range.clone(), replacement(link)?)))
+        .collect();
+    apply_edits(body, edits)
+}
+
+/// Replace each range of `body` with its text. No two ranges may overlap.
+fn apply_edits(body: &str, mut edits: Vec<(Range<usize>, String)>) -> String {
+    edits.sort_by_key(|(range, _)| range.start);
     let mut out = String::with_capacity(body.len());
-    let mut rest = body;
-    while let Some(at) = rest.find(OPENER) {
-        out.push_str(&rest[..at]);
-        let after = &rest[at + OPENER.len()..];
-        let id: String = after
-            .chars()
-            .take_while(char::is_ascii_alphanumeric)
-            .collect();
-        let tail = &after[id.len()..];
-        match index.resolve(&id).map(str::to_string) {
-            Some(note_id) if tail.starts_with(')') => {
-                stats.resolved += 1;
-                out.push_str(&format!("]({})", note_href(&note_id)));
-                rest = &tail[1..];
+    let mut done = 0usize;
+    for (range, text) in edits {
+        out.push_str(&body[done..range.start]);
+        out.push_str(&text);
+        done = range.end;
+    }
+    out.push_str(&body[done..]);
+    out
+}
+
+/// Parse a link from after its `](`. Returns the target's range, `<…>`
+/// included, and the end of the link.
+fn parse_target(body: &str, from: usize) -> Option<(Range<usize>, usize)> {
+    let start = skip_whitespace(body, from)?;
+    enclosed_target(body, start)
+        .or_else(|| bare_target(body, start, true))
+        // No `)` closes a `(` in the target, as in `[x](a (b.png)`.
+        .or_else(|| bare_target(body, start, false))
+}
+
+fn enclosed_target(body: &str, start: usize) -> Option<(Range<usize>, usize)> {
+    let bytes = body.as_bytes();
+    if bytes.get(start) != Some(&b'<') {
+        return None;
+    }
+    let mut i = start + 1;
+    loop {
+        match bytes.get(i)? {
+            b'\\' => i += 1,
+            b'\n' | b'<' => return None,
+            b'>' => return Some((start..i + 1, link_end(body, i + 1, true)?)),
+            _ => {}
+        }
+        i += 1;
+    }
+}
+
+fn bare_target(body: &str, start: usize, balanced: bool) -> Option<(Range<usize>, usize)> {
+    let bytes = body.as_bytes();
+    let mut depth = 0usize;
+    let mut has_space = false;
+    let mut i = start;
+    loop {
+        match bytes.get(i)? {
+            b'\\' if bytes.get(i + 1).is_some_and(u8::is_ascii_punctuation) => i += 1,
+            b'(' if balanced => depth += 1,
+            b')' if depth > 0 => depth -= 1,
+            b')' => return Some((start..i, i + 1)),
+            // Code binds more tightly than a target that breaks CommonMark.
+            b'`' if has_space => return None,
+            byte if byte.is_ascii_whitespace() => {
+                // After a space, `(2)` is part of a name: `Plan v1 (2)`.
+                if let Some(end) = link_end(body, i, !has_space) {
+                    return Some((start..i, end));
+                }
+                if *byte == b'\n' {
+                    return None;
+                }
+                has_space = true;
             }
-            _ => {
-                out.push_str(&rest[at..at + OPENER.len()]);
-                rest = after;
+            _ => {}
+        }
+        i += 1;
+    }
+}
+
+/// The end of the link whose target ends at `at`: past an optional title and
+/// the `)`.
+fn link_end(body: &str, at: usize, parenthesised_title: bool) -> Option<usize> {
+    let bytes = body.as_bytes();
+    let title = skip_whitespace(body, at)?;
+    let close = match bytes.get(title)? {
+        b')' => title,
+        _ if title == at => return None,
+        b'(' if !parenthesised_title => return None,
+        quote @ (b'"' | b'\'' | b'(') => {
+            let quote = if *quote == b'(' { b')' } else { *quote };
+            let mut i = title + 1;
+            while *bytes.get(i)? != quote {
+                if bytes[i] == b'\n' && skip_whitespace(body, i).is_none() {
+                    return None;
+                }
+                i += if bytes[i] == b'\\' { 2 } else { 1 };
             }
+            skip_whitespace(body, i + 1)?
+        }
+        _ => return None,
+    };
+    (bytes.get(close) == Some(&b')')).then_some(close + 1)
+}
+
+/// The next byte that is not whitespace, or `None` past a blank line, which
+/// ends the paragraph.
+fn skip_whitespace(body: &str, from: usize) -> Option<usize> {
+    let bytes = body.as_bytes();
+    let mut line_breaks = 0;
+    let mut i = from;
+    while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
+        line_breaks += usize::from(bytes[i] == b'\n');
+        i += 1;
+    }
+    (line_breaks < 2).then_some(i)
+}
+
+fn strip_angle_brackets(target: &str) -> &str {
+    target
+        .strip_prefix('<')
+        .and_then(|inner| inner.strip_suffix('>'))
+        .unwrap_or(target)
+}
+
+/// The paths a Markdown link's target can mean, likeliest first.
+///
+/// A target is percent-encoded and can end in `#heading`, but vaults also
+/// hold names written as they are, such as `100%.png`, `a%20b.png` and
+/// `C#.md`.
+pub(crate) fn target_spellings(target: &str) -> Vec<String> {
+    let literal = unescape(target);
+    let path = literal.split('#').next().unwrap_or_default();
+    let mut spellings: Vec<String> = Vec::new();
+    for spelling in [
+        percent_decode(&literal),
+        literal.clone(),
+        percent_decode(path),
+        path.to_string(),
+    ] {
+        if !spelling.is_empty() && !spellings.contains(&spelling) {
+            spellings.push(spelling);
         }
     }
-    out.push_str(rest);
+    spellings
+}
+
+/// Drop the backslashes that make punctuation literal.
+fn unescape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match chars.peek() {
+            Some(next) if ch == '\\' && next.is_ascii_punctuation() => {}
+            _ => {
+                out.push(ch);
+                continue;
+            }
+        }
+        out.extend(chars.next());
+    }
+    out
+}
+
+/// A file's path as a link target that every Markdown parser reads back.
+pub(crate) fn encode_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for ch in path.chars() {
+        if ch.is_ascii() && !ch.is_ascii_alphanumeric() && !matches!(ch, '/' | '-' | '_' | '.') {
+            out.push_str(&format!("%{:02X}", ch as u32));
+        } else {
+            out.push(ch);
+        }
+    }
     out
 }
 
@@ -497,6 +764,13 @@ fn rewrite_wikilinks(
             continue;
         }
         let display = alias.unwrap_or(target);
+        // A file is not a note to create, and an embed's alias is its width.
+        if !keep_unresolved && mime::is_attachment(target) && index.resolve(target).is_none() {
+            stats.missing_files.push(target.to_string());
+            out.push_str(if is_embed { target } else { display });
+            i = open + 2 + close_rel + 2;
+            continue;
+        }
         match index.resolve_or_intern(target, target) {
             Some(note_id) => {
                 stats.resolved += 1;
@@ -523,10 +797,7 @@ fn rewrite_wikilinks(
 /// Split `Target#heading|Alias` into its target and display text. The anchor
 /// is dropped: Mindstream links address a note, not a position inside it.
 fn split_wikilink(inner: &str) -> (&str, Option<&str>) {
-    let (target_part, alias) = match inner.split_once('|') {
-        Some((t, a)) => (t, Some(a.trim())),
-        None => (inner, None),
-    };
+    let (target_part, alias) = split_wikilink_alias(inner);
     let target = target_part
         .split(['#', '^'])
         .next()
@@ -535,63 +806,24 @@ fn split_wikilink(inner: &str) -> (&str, Option<&str>) {
     // `[[Note#Section]]` with no alias reads better as "Note#Section" than as
     // a bare "Note", so keep the original text when we dropped an anchor.
     let display = alias.or({
-        if target_part.trim() == target {
+        if target_part == target {
             None
         } else {
-            Some(target_part.trim())
+            Some(target_part)
         }
     });
     (target, display)
 }
 
-/// `[text](evernote:///view/<user>/<shard>/<guid>/<guid>/)`.
-///
-/// The guid is tried first, but most exports omit the `<guid>` element on the
-/// notes themselves, so there is usually nothing for it to match. The fallback
-/// is the anchor text, which Evernote fills in with the target note's title —
-/// imprecise where two notes share a title, and still far better than dropping
-/// the link.
-fn rewrite_evernote_links(body: &str, index: &mut LinkIndex, stats: &mut RewriteStats) -> String {
-    const SCHEME: &str = "](evernote:";
-    let mut out = String::with_capacity(body.len());
-    let mut rest = body;
-    while let Some(at) = rest.find(SCHEME) {
-        let Some(close) = rest[at..].find(')').map(|idx| idx + at) else {
-            out.push_str(rest);
-            return out;
-        };
-        let url = &rest[at + 2..close];
-        // The link text is what precedes the `](`, back to its unescaped `[`.
-        let text_start = match rest[..at].rfind('[') {
-            Some(idx) => idx,
-            None => {
-                out.push_str(&rest[..close + 1]);
-                rest = &rest[close + 1..];
-                continue;
-            }
-        };
-        let text = &rest[text_start + 1..at];
-        let resolved = evernote_guid(url)
-            .and_then(|guid| index.resolve(&guid).map(str::to_string))
-            .or_else(|| index.resolve(text).map(str::to_string));
-
-        out.push_str(&rest[..text_start]);
-        match resolved {
-            Some(note_id) => {
-                stats.resolved += 1;
-                out.push_str(&format!("[{text}]({})", note_href(&note_id)));
-            }
-            None => {
-                stats.unresolved += 1;
-                // Drop the dead scheme but keep the words: an
-                // `evernote:///view/...` href is useless outside Evernote.
-                out.push_str(text);
-            }
-        }
-        rest = &rest[close + 1..];
+/// Split what a wikilink holds at its pipe, which a table writes as `\|`.
+pub(crate) fn split_wikilink_alias(inner: &str) -> (&str, Option<&str>) {
+    match inner.split_once('|') {
+        Some((target, alias)) => (
+            target.strip_suffix('\\').unwrap_or(target).trim(),
+            Some(alias.trim()),
+        ),
+        None => (inner.trim(), None),
     }
-    out.push_str(rest);
-    out
 }
 
 /// Pull the note guid out of an `evernote:///view/<user>/<shard>/<guid>/...`
@@ -602,135 +834,117 @@ fn evernote_guid(url: &str) -> Option<String> {
     segments.get(2).map(|guid| guid.to_string())
 }
 
-/// `[text](relative/path.md)` — the GFM way of linking between files.
+/// Rewrite the `[text](target)` links that reach a note, in whichever of the
+/// source's forms:
+///
+/// - `[text](relative/path.md)`, the GFM way of linking between files.
+/// - `[text](:/<32-hex-id>)`, Joplin's internal form. An id that names a
+///   *resource* rather than a note stays: the source reports it as an
+///   attachment, and the writer swaps it for an asset URL once the bytes are
+///   stored.
+/// - `[text](evernote:///view/<user>/<shard>/<guid>/<guid>/)`. The guid is
+///   tried first, but most exports omit the `<guid>` element on the notes
+///   themselves, so there is usually nothing for it to match. The fallback is
+///   the anchor text, which Evernote fills in with the target note's title —
+///   imprecise where two notes share a title, and still far better than
+///   dropping the link.
 ///
 /// Absolute URLs, anchors and anything that doesn't resolve to a known note
 /// are left exactly as they were: a link to `https://example.com` is not ours
 /// to rewrite, and neither is a relative link to a file we didn't import.
-fn rewrite_markdown_links(
+fn rewrite_inline_links(
     body: &str,
-    index: &mut LinkIndex,
-    base_dir: &str,
+    index: &LinkIndex,
+    context: &RewriteContext,
     stats: &mut RewriteStats,
 ) -> String {
-    let mut out = String::with_capacity(body.len());
-    let mut rest = body;
-    while let Some(open) = rest.find('[') {
-        // An image (`![…](…)`) is an attachment reference, never a note link.
-        let is_image = open > 0 && rest.as_bytes()[open - 1] == b'!';
-        out.push_str(&rest[..open + 1]);
-        rest = &rest[open + 1..];
-
-        let Some((text, target, consumed)) = split_inline_link(rest) else {
-            continue;
+    let options = context.options;
+    let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+    for link in inline_links(body) {
+        let resolved = if options.evernote_links && link.target.starts_with("evernote:") {
+            let note_id = evernote_guid(link.target)
+                .and_then(|guid| index.resolve(&guid))
+                .or_else(|| index.resolve(link.text));
+            if note_id.is_none() {
+                stats.unresolved += 1;
+                // Drop the dead scheme but keep the words: an
+                // `evernote:///view/...` href is useless outside Evernote.
+                let text_end = link.text_start + link.text.len();
+                edits.push((link.text_start - 1..link.text_start, String::new()));
+                edits.push((text_end..link.end, String::new()));
+            }
+            note_id
+        } else if let Some(id) = link.target.strip_prefix(":/") {
+            let id = id.split('#').next().unwrap_or_default();
+            options.id_links.then(|| index.resolve(id)).flatten()
+        } else if options.markdown_links && !link.is_image && is_relative_target(link.target) {
+            // Try the link as written and as rebased onto the note's own
+            // directory. Vaults mix both: an exporter may write root-relative
+            // paths while a human writes `../Sibling/note.md`.
+            target_spellings(link.target).iter().find_map(|key| {
+                rebase(&context.base_dir, key)
+                    .and_then(|rebased| index.resolve(&rebased))
+                    .or_else(|| index.resolve(key))
+            })
+        } else {
+            None
         };
-        if is_image || target.is_empty() || !is_relative_target(target) {
+        if let Some(note_id) = resolved {
+            stats.resolved += 1;
+            // A note link has no title, so one after the target goes.
+            edits.push((
+                link.target_range.start..link.end,
+                format!("{})", note_href(note_id)),
+            ));
+        }
+    }
+    apply_edits(body, edits)
+}
+
+/// The files `body` names and that are not in the source: the targets of its
+/// inline links outside `found`, each once.
+pub(crate) fn missing_files(body: &str, found: &HashSet<&str>) -> Vec<String> {
+    let mut missing: Vec<String> = Vec::new();
+    for link in inline_links(body) {
+        if found.contains(link.target) {
             continue;
         }
-        // Try the link as written and as rebased onto the note's own
-        // directory. Vaults mix both: an exporter may write root-relative
-        // paths while a human writes `../Sibling/note.md`.
-        let key = strip_anchor(&percent_decode(target));
-        let rebased = rebase(base_dir, &key);
-        let resolved = rebased
-            .as_deref()
-            .and_then(|k| index.resolve(k))
-            .or_else(|| index.resolve(&key))
-            .map(str::to_string);
-        match resolved {
-            Some(note_id) => {
-                stats.resolved += 1;
-                // The '[' is already on `out`; finish the link ourselves.
-                out.push_str(text);
-                out.push_str(&format!("]({})", note_href(&note_id)));
-                rest = &rest[consumed..];
-            }
-            None => continue,
+        let names_a_file = if link.target.starts_with(":/") {
+            // A Joplin id does not say what it names. A link to a file has
+            // the file's name as its text.
+            link.is_image || mime::is_attachment(link.text)
+        } else {
+            let path = percent_decode(link.target.split('#').next().unwrap_or_default());
+            !has_scheme(link.target)
+                && !link.target.starts_with("//")
+                && !path.is_empty()
+                && !mime::is_markdown(&path)
+                && (link.is_image || mime::is_attachment(&path))
+        };
+        let name = percent_decode(link.target);
+        if names_a_file && !missing.contains(&name) {
+            missing.push(name);
         }
     }
-    out.push_str(rest);
-    out
-}
-
-/// Every inline-link target in `body`, exactly as written.
-///
-/// Sources use this to spot the targets that point at files they can supply
-/// bytes for. The raw (still percent-encoded) form comes back because the
-/// caller has to substring-replace it in the body afterwards.
-pub fn inline_link_targets(body: &str) -> Vec<String> {
-    let mut targets = Vec::new();
-    let _ = rewrite_outside_code(body, |plain| {
-        collect_inline_link_targets(plain, &mut targets);
-        plain.to_string()
-    });
-    targets
-}
-
-fn collect_inline_link_targets(body: &str, targets: &mut Vec<String>) {
-    let mut rest = body;
-    while let Some(open) = rest.find('[') {
-        rest = &rest[open + 1..];
-        if let Some((_, target, consumed)) = split_inline_link(rest) {
-            if !target.is_empty() {
-                targets.push(target.to_string());
-            }
-            rest = &rest[consumed.min(rest.len())..];
-        }
-    }
-}
-
-/// Parse `text](target)` starting just after the opening bracket. Returns the
-/// text, the target, and how many bytes the whole `text](target)` tail spans.
-fn split_inline_link(rest: &str) -> Option<(&str, &str, usize)> {
-    // Bracket depth, so `[![img](a.png)](b.md)` finds the right closer.
-    let bytes = rest.as_bytes();
-    let mut depth = 0usize;
-    let mut close = None;
-    for (idx, byte) in bytes.iter().enumerate() {
-        match byte {
-            b'[' => depth += 1,
-            b']' => {
-                if depth == 0 {
-                    close = Some(idx);
-                    break;
-                }
-                depth -= 1;
-            }
-            b'\n' => break,
-            _ => {}
-        }
-    }
-    let close = close?;
-    if rest.as_bytes().get(close + 1) != Some(&b'(') {
-        return None;
-    }
-    let target_end = rest[close + 2..].find(')')? + close + 2;
-    let target = rest[close + 2..target_end].trim();
-    // A title (`(path.md "Title")`) is not part of the target.
-    let target = target.split_whitespace().next().unwrap_or(target);
-    Some((&rest[..close], target, target_end + 1))
+    missing
 }
 
 /// Is this a path inside the vault, rather than a URL or a bare anchor?
 fn is_relative_target(target: &str) -> bool {
-    if target.starts_with('#') || target.starts_with('/') {
-        return false;
-    }
-    // A scheme (`https:`, `mailto:`, `mindstream:`) means it isn't ours.
-    match target.find(':') {
-        Some(idx) => {
-            // `C:/…` is a Windows path, not a scheme.
-            idx == 1 && target.as_bytes()[0].is_ascii_alphabetic()
-        }
-        None => true,
-    }
+    !target.starts_with(['#', '/']) && !has_scheme(target)
 }
 
-fn strip_anchor(target: &str) -> String {
-    match target.split_once('#') {
-        Some((path, _)) => path.to_string(),
-        None => target.to_string(),
-    }
+/// Does the target open with a scheme, as `https:`, `mailto:` and
+/// `mindstream:` do? `C:/…` is a Windows path, and in `Shot 12:30.png` the
+/// colon is part of the name.
+pub(crate) fn has_scheme(target: &str) -> bool {
+    target.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.len() > 1
+            && scheme.starts_with(|ch: char| ch.is_ascii_alphabetic())
+            && scheme
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+    })
 }
 
 /// Minimal percent-decoding for link targets. Vault links commonly encode
@@ -738,6 +952,6 @@ fn strip_anchor(target: &str) -> String {
 pub use crate::note_links::percent_decode;
 
 /// Keep display text from breaking out of the `[…]` it now lives in.
-fn escape_link_text(text: &str) -> String {
+pub(crate) fn escape_link_text(text: &str) -> String {
     text.replace('[', "\\[").replace(']', "\\]")
 }
