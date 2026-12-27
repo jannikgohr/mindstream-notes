@@ -12,7 +12,7 @@
    * subscribe to that bus, so a single dialog drives both. On mobile the
    * dialog goes edge-to-edge; on desktop it sits centred at the top.
    */
-  import { onDestroy, tick } from 'svelte';
+  import { flushSync, onDestroy, tick, untrack } from 'svelte';
   import { Dialog } from 'bits-ui';
   import {
     Folder,
@@ -61,6 +61,9 @@
 
   const RECENT_LIMIT = 20;
   const SUGGESTION_LIMIT = 50;
+  /** Has to overflow the list, or it could not scroll to draw more: it is
+   *  640 px high at most, a result 36 at least. */
+  const ROWS_AT_A_TIME = 30;
   const BUILT_IN_KINDS: string[] = Object.values(NoteKindEnum);
 
   let query = $state('');
@@ -68,6 +71,7 @@
   let hits = $state<SearchHit[]>([]);
   let loading = $state(false);
   let selectedIndex = $state(0);
+  let drawnRows = $state(ROWS_AT_A_TIME);
   let inputEl: HTMLInputElement | null = $state(null);
   let listEl: HTMLDivElement | null = $state(null);
   let filters = $state<NoteSearchFilters>({ ...EMPTY_NOTE_SEARCH_FILTERS });
@@ -169,7 +173,22 @@
 
   function setFilters(patch: Partial<NoteSearchFilters>) {
     filters = { ...filters, ...patch };
+    selectFirst();
+  }
+
+  /** For a new list. One that is scrolled down keeps its place, and so the
+   *  rows it takes to get there. The first ones cover half a screen more. */
+  function selectFirst() {
     selectedIndex = 0;
+    if (!listEl || listEl.scrollTop <= listEl.clientHeight / 2)
+      drawnRows = ROWS_AT_A_TIME;
+  }
+
+  function drawMoreNearEnd() {
+    if (!listEl) return;
+    const { scrollHeight, scrollTop, clientHeight } = listEl;
+    if (scrollHeight - scrollTop < 2 * clientHeight)
+      drawnRows = Math.min(drawnRows, rows.length) + ROWS_AT_A_TIME;
   }
 
   function syncCaret() {
@@ -260,7 +279,7 @@
     if (!q) {
       hits = [];
       loading = false;
-      selectedIndex = 0;
+      untrack(selectFirst);
       return;
     }
     const mine = inflightSeq;
@@ -270,7 +289,7 @@
     const show = (batch: SearchHit[]) => {
       if (mine !== inflightSeq) return;
       hits = first ? batch : [...hits, ...batch];
-      if (first) selectedIndex = 0;
+      if (first) selectFirst();
       first = false;
     };
     searchNotes(q, wanted, show)
@@ -302,6 +321,7 @@
     debouncedQuery = '';
     hits = [];
     selectedIndex = 0;
+    drawnRows = ROWS_AT_A_TIME;
     filters = { ...EMPTY_NOTE_SEARCH_FILTERS };
     openedAt = Date.now();
     caret = 0;
@@ -326,7 +346,16 @@
   function moveSelection(delta: number) {
     if (rows.length === 0) return;
     selectedIndex = (selectedIndex + delta + rows.length) % rows.length;
+    if (selectedIndex >= drawnRows)
+      flushSync(() => (drawnRows = selectedIndex + ROWS_AT_A_TIME));
     scrollSelectedIntoView();
+  }
+
+  /** Before the browser scrolls to the last row or the dialog focuses it. */
+  function drawAllForLastRow(e: KeyboardEvent) {
+    const inList = listEl?.contains(e.target as Node);
+    if (inList ? e.key === 'End' : e.key === 'Tab' && e.shiftKey)
+      flushSync(() => (drawnRows = Math.max(drawnRows, rows.length)));
   }
 
   function scrollSelectedIntoView() {
@@ -420,6 +449,7 @@
     />
     <Dialog.Content
       onkeydown={onKeydown}
+      onkeydowncapture={drawAllForLastRow}
       onEscapeKeydown={onEscape}
       onOpenAutoFocus={handleOpenAutoFocus}
       class="filter-chips-touch fixed left-1/2 top-[8vh] z-350 flex max-h-[min(72vh,640px)] w-[min(720px,94vw)] -translate-x-1/2 flex-col overflow-hidden rounded-lg border border-border bg-background text-foreground shadow-xl focus:outline-none"
@@ -539,7 +569,11 @@
         />
       {/if}
 
-      <div bind:this={listEl} class="min-h-0 flex-1 overflow-y-auto">
+      <div
+        bind:this={listEl}
+        class="min-h-0 flex-1 overflow-y-auto"
+        onscroll={drawMoreNearEnd}
+      >
         {#if token}
           <SearchSuggestions
             filterKey={token.key}
@@ -571,7 +605,7 @@
             </h3>
           {/if}
           <ul class="flex flex-col py-1">
-            {#each rows as hit, i (hit.note.id)}
+            {#each rows.slice(0, drawnRows) as hit, i (hit.note.id)}
               {@const isActive = i === selectedIndex}
               {@const path = pathLabel(hit.note.parent_collection_id)}
               {@const titleParts = splitByRanges(
@@ -582,7 +616,7 @@
                 hit.snippet,
                 hit.snippet_matches
               )}
-              <li>
+              <li aria-setsize={rows.length} aria-posinset={i + 1}>
                 <button
                   type="button"
                   data-result-index={i}
