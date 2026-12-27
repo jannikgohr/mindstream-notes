@@ -74,10 +74,12 @@ Each version records its `origin`, `local` or `remote`. A pull records what it
 changed as a `remote` version (`history::before_pull`/`after_pull`), in the
 commit that writes the note, but only when the note had nothing saved since its
 last version, nor while the pull was under way (`change_seq`); otherwise the
-editor's next capture takes the change along as `local`. A version that cannot
-be written does not keep the note out: the pull writes it without one. Editors mark a capture
-`remote` only when every change since the last one came from a peer or a
-sync merge. Drawing canvases take live peer edits through Excalidraw's own
+editor's next capture takes the change along as `local`. Pulls less than 30
+seconds after such a version go into it, since a device someone types on sends
+every few seconds and each note keeps 200 versions. A version that cannot be
+written does not keep the note out: the pull writes it without one. Editors
+mark a capture `remote` only when every change since the last one came from a
+peer or a sync merge. Drawing canvases take live peer edits through Excalidraw's own
 scene, which reaches the Yjs doc as a local write, so those count as `local`.
 
 ### The "Undo restore" affordance is local and ephemeral — _by design_
