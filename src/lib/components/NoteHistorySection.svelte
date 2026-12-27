@@ -59,19 +59,18 @@
   const visibleVersions = $derived(
     showAllVersions ? versions : versions.slice(0, COLLAPSED_COUNT)
   );
-  // Mobile inspects a version in an inline detail view; desktop opens a modal.
-  let detail = $state<{
+  /** An older version next to the note as it was when it was compared. */
+  interface Comparison {
     summary: VersionSummary;
     body: string;
     current: string;
-  } | null>(null);
-  // Desktop modal state (markdown only: the version being inspected + both
-  // markdown texts).
-  let modal = $state<{
-    summary: VersionSummary;
-    oldMarkdown: string;
-    currentMarkdown: string;
-  } | null>(null);
+    /** The note changed meanwhile, and `current` was taken anew. */
+    renewed?: boolean;
+  }
+  // Mobile inspects a version in an inline detail view; desktop opens a modal
+  // (markdown only).
+  let detail = $state<Comparison | null>(null);
+  let modal = $state<Comparison | null>(null);
 
   // A live editor must be open to apply a restore (it flows through the Yjs
   // doc as collaborative ops). Reactive so the button enables/disables as the
@@ -169,17 +168,18 @@
   }
 
   async function open(summary: VersionSummary) {
+    const id = noteId;
     try {
-      const full = await loadNoteVersion(summary.id);
+      const { body } = await loadNoteVersion(summary.id);
+      const current = noteKind === 'markdown' ? await currentSnapshot() : '';
+      // The panel shows another note by now, which this must not restore into.
+      if (noteId !== id) return;
       // Desktop markdown: rich modal (current / diff / old tabs). Mobile and
       // non-markdown kinds: inline detail.
-      if (noteKind !== 'markdown') {
-        detail = { summary, body: full.body, current: '' };
-      } else if (isMobile()) {
-        detail = { summary, body: full.body, current: await currentSnapshot() };
+      if (noteKind === 'markdown' && !isMobile()) {
+        modal = { summary, body, current };
       } else {
-        const current = await currentSnapshot();
-        modal = { summary, oldMarkdown: full.body, currentMarkdown: current };
+        detail = { summary, body, current };
       }
     } catch (err) {
       console.warn('[history] open version failed', err);
@@ -219,15 +219,21 @@
 
   /**
    * Put `body` in place of the note and return what it held until then, which
-   * the history has. `null` when that could not be kept, see
-   * `captureCheckpoint`. `kept` is false when the history lacks what came in
-   * at the last moment: only an Undo offer can bring that back then.
+   * the history has. `null` when the note stays as it is: that could not be
+   * kept, see `captureCheckpoint`, or `shown` had to be renewed. `kept` is
+   * false when the history lacks what came in at the last moment: only an
+   * Undo offer can bring that back then.
    */
-  async function replaceNote(bridge: NoteHistoryApi, body: string) {
+  async function replaceNote(
+    bridge: NoteHistoryApi,
+    body: string,
+    shown?: Comparison
+  ) {
     const checkpoint = await captureCheckpoint(bridge);
     if (!checkpoint) return null;
     // A sync or a peer can add to the note while the checkpoint is stored.
     const last = await bridge.currentSnapshot();
+    if (shown && renewComparison(shown, bridge, last)) return null;
     await bridge.restoreSnapshot(body);
     if (last === checkpoint.body) return { ...checkpoint, kept: true };
     try {
@@ -256,7 +262,27 @@
   }
 
   /**
-   * Apply a restore, identically for every note kind. `body` is the version
+   * Show the comparison anew if the note, now `current`, changed since it was
+   * made, instead of restoring over text it never showed. While others type,
+   * that happens once: the prompt about them comes next, and waiting for a
+   * pause in their typing would keep the restore out of reach.
+   */
+  function renewComparison(
+    shown: Comparison,
+    bridge: NoteHistoryApi,
+    current: string
+  ): boolean {
+    // The other kinds show no comparison.
+    if (noteKind !== 'markdown') return false;
+    if (shown.renewed && (bridge.peerCount?.() ?? 0) > 0) return false;
+    if (current === shown.current) return false;
+    shown.current = current;
+    shown.renewed = true;
+    return true;
+  }
+
+  /**
+   * Apply a restore, identically for every note kind. The body is the version
    * as it was shown: a sync may have added to it since.
    *   1. capture the live pre-restore state as a version (so it's never lost),
    *   2. replace the live doc with the target version via the editor bridge,
@@ -264,12 +290,12 @@
    *   4. record a 'reverted' version pointing at the target.
    * Returns whether it ran.
    */
-  async function applyRestore(
-    target: VersionSummary,
-    body: string
-  ): Promise<boolean> {
+  async function applyRestore(shown: Comparison): Promise<boolean> {
+    const { summary: target, body } = shown;
     const bridge = getNoteHistory(noteId);
     if (!bridge || restoring) return false;
+    if (renewComparison(shown, bridge, await bridge.currentSnapshot()))
+      return false;
     // A restore propagates live to everyone in the room. If others are editing
     // right now, make overwriting their view a deliberate, acknowledged choice.
     if ((bridge.peerCount?.() ?? 0) > 0) {
@@ -284,7 +310,7 @@
     }
     restoring = true;
     try {
-      const replaced = await replaceNote(bridge, body);
+      const replaced = await replaceNote(bridge, body, shown);
       if (!replaced) return false;
       setRestoreUndo(noteId, replaced);
       await captureReverted(bridge, target.id);
@@ -351,14 +377,14 @@
       cancelLabel: tUi('history.restoreConfirmCancel')
     });
     if (!ok) return;
-    if (await applyRestore(target.summary, target.body)) detail = null;
+    if (await applyRestore(target)) detail = null;
   }
 
   // Modal (desktop) restore — the modal's Restore button is the confirmation.
   async function modalRestore() {
     const target = modal;
     if (!target) return;
-    if (await applyRestore(target.summary, target.oldMarkdown)) modal = null;
+    if (await applyRestore(target)) modal = null;
   }
 
   function actionIcon(action: string) {
@@ -472,6 +498,18 @@
       </span>
     </div>
 
+    {#if d.renewed}
+      {#key d.current}
+        <p
+          class="mb-2 rounded-md border border-border bg-muted/50 px-2.5 py-1.5 text-xs text-muted-foreground outline-none"
+          role="status"
+          tabindex="-1"
+          {@attach (notice) => notice.focus()}
+        >
+          {tUi('history.comparisonRenewed')}
+        </p>
+      {/key}
+    {/if}
     {#if noteKind === 'markdown'}
       <MarkdownDiff fromText={d.current} toText={d.body} />
     {:else}
@@ -549,8 +587,9 @@
 {#if modal}
   <NoteHistoryModal
     created={modal.summary.created}
-    oldMarkdown={modal.oldMarkdown}
-    currentMarkdown={modal.currentMarkdown}
+    oldMarkdown={modal.body}
+    currentMarkdown={modal.current}
+    renewed={modal.renewed}
     {restoring}
     onClose={() => (modal = null)}
     onRestore={() => void modalRestore()}
