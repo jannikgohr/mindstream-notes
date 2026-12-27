@@ -27,7 +27,10 @@
 
 use super::*;
 
+use std::collections::VecDeque;
+
 use etebase::PrefetchOption;
+use mindstream_storage_core::asset_links::AssetLinks;
 
 use super::quarantine::{self, Body};
 use crate::error::from_server;
@@ -114,9 +117,9 @@ impl ItemKind {
         }
     }
 
-    /// How many items to ask for in one request when fetching content. The
-    /// answer is not cut to a size by the server, so the kinds that can be
-    /// large go a few at a time.
+    /// How many items to ask for at first in one request when fetching
+    /// content. The kinds that can be large go a few at a time. A pull asks
+    /// for more once it has seen how large they are, see [`FetchRoom`].
     pub(super) fn batch(self) -> usize {
         match self {
             ItemKind::Folder => 200,
@@ -125,6 +128,88 @@ impl ItemKind {
             ItemKind::Signature => 20,
             ItemKind::Favourite => 200,
         }
+    }
+}
+
+/// How many items, and how much content, a pull writes in one commit at most.
+/// The commit itself cannot be cut short for an edit that waits, and the more
+/// it holds the longer it takes.
+const COMMIT_ITEMS: usize = 20;
+const COMMIT_BYTES: usize = 4 * 1024 * 1024;
+
+/// How many items of a kind the next request of a pull asks for.
+///
+/// A request has 30 seconds for its whole answer, so what is large goes a
+/// few at a time and what is small many. Nothing but the content itself says
+/// how large it is, so this follows what came last.
+pub(super) struct FetchRoom {
+    pub(super) most: usize,
+    least: usize,
+    ceiling: usize,
+    /// What came since `most` was last worked out, and what it held.
+    came: usize,
+    bytes: usize,
+}
+
+impl FetchRoom {
+    /// What an answer should bring at most.
+    const BYTES: usize = 4 * 1024 * 1024;
+    const MOST: usize = 500;
+
+    pub(super) fn new(kind: ItemKind) -> Self {
+        let least = kind.batch();
+        FetchRoom {
+            most: least,
+            least,
+            // The browser's worker answers nothing else while it writes what
+            // one request brought.
+            ceiling: if cfg!(target_arch = "wasm32") {
+                least
+            } else {
+                Self::MOST
+            },
+            came: 0,
+            bytes: 0,
+        }
+    }
+
+    /// Items came with their content.
+    pub(super) fn came(&mut self, items: usize) {
+        self.came += items;
+    }
+
+    /// Content of `bytes` was written.
+    pub(super) fn wrote(&mut self, bytes: usize) {
+        self.bytes += bytes;
+    }
+
+    /// All that came is written: work out `most` from it.
+    pub(super) fn settle(&mut self) {
+        let (came, bytes) = (
+            std::mem::take(&mut self.came),
+            std::mem::take(&mut self.bytes),
+        );
+        if came > 0 {
+            let fit = came * Self::BYTES / bytes.max(1);
+            self.most = fit.min(came * 4).max(self.least).min(self.ceiling);
+        }
+    }
+
+    /// How many to ask for after a request for `asked` items failed, when
+    /// asking for fewer may get through. No later request asks for more.
+    pub(super) fn after(&mut self, error: &EtebaseError, asked: usize) -> Option<usize> {
+        let fewer = match error {
+            EtebaseError::Refused { code, .. } if code == etebase::refusal::TOO_MUCH_AT_ONCE => {
+                asked / 2
+            }
+            EtebaseError::Connection(_) if asked > self.least => self.least,
+            _ => 0,
+        };
+        (fewer > 0).then(|| {
+            self.ceiling = fewer;
+            self.most = fewer;
+            fewer
+        })
     }
 }
 
@@ -213,18 +298,11 @@ pub(super) fn settle_held(
                 .map(|(id, owned)| ShareTop { id, owned: *owned }),
             seal: None,
         };
-        let mut applier = Applier {
-            db,
-            space: &pull,
-            delta: &mut *delta,
-            folders: Vec::new(),
-            refused: Vec::new(),
-            reads_again: false,
-        };
+        let mut applier = Applier::new(db, &pull, delta);
         for kind in ItemKind::IN_ORDER {
-            for (_, item) in space.items.iter().filter(|(of, _)| *of == kind) {
-                applier.apply(kind, item)?;
-            }
+            let of_kind = space.items.iter().filter(|(of, _)| *of == kind);
+            let items: Vec<Item> = of_kind.map(|(_, item)| item.clone()).collect();
+            applier.apply(kind, &items)?;
             applier.after(kind)?;
         }
         if let (Some(scope), Some(root)) = (pull.scope, pull.root) {
@@ -364,14 +442,7 @@ async fn pull_space_once(
     #[cfg(test)]
     super::tests::pulling(spaces::id(space.scope))?;
     let unfiled_before = delta.unfiled.len();
-    let mut applier = Applier {
-        db,
-        space,
-        delta,
-        folders: Vec::new(),
-        refused: Vec::new(),
-        reads_again: false,
-    };
+    let mut applier = Applier::new(db, space, delta);
 
     // Nothing pulled yet: what an earlier pull set aside is found again if
     // it is still there.
@@ -483,59 +554,208 @@ struct Applier<'a> {
     refused: Vec<(ItemKind, Item)>,
     /// An item set aside before reads now.
     reads_again: bool,
+    links: AssetLinks,
 }
 
-impl Applier<'_> {
-    /// Fetch these items of one kind with their content and apply them.
+/// A pulled item read, with what its write needs that is worked out off the
+/// lock.
+struct Ready<'i> {
+    item: &'i Item,
+    kind: ItemKind,
+    read: Result<(ItemMeta, Body), quarantine::Unreadable>,
+    /// Of a note, see [`history_before`].
+    history: Option<crate::history::BeforePull>,
+    /// Of an attachment.
+    content_hash: String,
+}
+
+impl Ready<'_> {
+    fn look_up_history(&mut self, db: &Db) {
+        if let Ok((_, Body::Note(note))) = &self.read {
+            self.history = history_before(db, note);
+        }
+    }
+
+    /// How much content it writes.
+    fn bytes(&self) -> usize {
+        match &self.read {
+            Ok((_, Body::Note(note))) => note.body.len() + note.yrs_state.len(),
+            Ok((_, Body::Asset(asset))) => asset.bytes.len(),
+            Ok((_, Body::Signature(signature))) => signature.data.len(),
+            _ => 0,
+        }
+    }
+}
+
+/// What the items of one commit changed, taken over once it is through.
+#[derive(Default)]
+struct Outcome {
+    report: SyncReport,
+    folders: Vec<FolderPayload>,
+    refused: Vec<(ItemKind, Item)>,
+    unfiled: Vec<Unfiled>,
+    /// Note, key, item and revision.
+    room_keys: Vec<(String, Vec<u8>, String, String)>,
+    notes: Vec<String>,
+    assets: Vec<String>,
+    reads_again: bool,
+}
+
+impl<'a> Applier<'a> {
+    fn new(db: &'a Db, space: &'a SpacePull<'a>, delta: &'a mut SyncDelta) -> Self {
+        Applier {
+            db,
+            space,
+            delta,
+            folders: Vec::new(),
+            refused: Vec::new(),
+            reads_again: false,
+            links: AssetLinks::default(),
+        }
+    }
+
+    /// Apply the items of one kind in the order listed, fetching the content
+    /// of what changed on the way.
     ///
-    /// The server answers with content for as many as fit its size limit,
-    /// from the first, and the rest as the uids of their chunks. Those are
-    /// asked for again, which puts one of them first. An item that comes
-    /// back first and still without content is too large for any answer.
+    /// A delete waits for what came before it: a subfolder moved out of a
+    /// folder before the folder's delete is out by then, and a note's delete
+    /// comes before its attachment's, which asks whether a note still shows
+    /// it. What came after it can be fetched before, and waits here.
     #[maybe_async::maybe_async]
-    async fn apply_fetched(
+    async fn pull_kind(
         &mut self,
         im: &ItemManager,
         kind: ItemKind,
-        uids: &[String],
+        listed: Vec<Listed>,
     ) -> AppResult<()> {
-        let mut waiting = vec![uids.to_vec()];
-        while let Some(wanted) = waiting.pop() {
-            let fetched = match im
+        let mut listed = VecDeque::from(listed);
+        let mut fetched = HashMap::<String, Option<Item>>::new();
+        let mut skipped = Vec::new();
+        let mut room = FetchRoom::new(kind);
+        loop {
+            let mut ready = Vec::new();
+            while let Some(entry) = listed.pop_front() {
+                let (uid, etag) = match entry {
+                    Listed::Deleted(item) => {
+                        ready.push(item);
+                        continue;
+                    }
+                    Listed::Changed(uid, etag) => (uid, etag),
+                };
+                if let Some(answer) = fetched.remove(&uid) {
+                    ready.extend(answer);
+                    continue;
+                }
+                // Asked only now: what was applied before may have taken a
+                // row off the revision it had, a folder's delete its notes.
+                if ready.iter().any(Item::is_deleted) {
+                    room.wrote(self.apply(kind, &std::mem::take(&mut ready))?);
+                }
+                if self.holds(kind, &uid, &etag)? {
+                    skipped.push((uid, etag));
+                    continue;
+                }
+                listed.push_front(Listed::Changed(uid, etag));
+                break;
+            }
+            room.wrote(self.apply(kind, &ready)?);
+            drop(ready);
+            if listed.is_empty() {
+                // A later delete may have taken the row of one skipped: a
+                // subfolder put into a folder another device deleted unseen.
+                for (uid, etag) in std::mem::take(&mut skipped) {
+                    if self.live_row(&uid, &etag)?.is_none() {
+                        listed.push_back(Listed::Changed(uid, etag));
+                    }
+                }
+                if listed.is_empty() {
+                    return Ok(());
+                }
+            }
+            // The first has not come. When later ones have, it changed since
+            // the listing and is behind them in every answer: it is asked for
+            // alone, so that no more than one answer is ever kept.
+            let most = if fetched.values().any(Option::is_some) {
+                1
+            } else {
+                room.settle();
+                room.most
+            };
+            let mut wanted = Vec::new();
+            for entry in &listed {
+                if wanted.len() == most {
+                    break;
+                }
+                if let Listed::Changed(uid, etag) = entry {
+                    let more = !fetched.contains_key(uid) && !self.holds(kind, uid, etag)?;
+                    if wanted.is_empty() || more {
+                        wanted.push(uid.clone());
+                    }
+                }
+            }
+            self.fetch(im, kind, wanted, &mut room, &mut fetched)
+                .await?;
+        }
+    }
+
+    /// Fetch items of one kind with their content into `fetched`: an item,
+    /// or `None` for one that is not to be applied.
+    ///
+    /// The server answers with content for as many as fit its size limit,
+    /// from the first, and the rest as the uids of their chunks. Those are
+    /// left out, to be asked for again, which puts one of them first. An item
+    /// that comes back first and still without content is too large for any
+    /// answer.
+    #[maybe_async::maybe_async]
+    async fn fetch(
+        &mut self,
+        im: &ItemManager,
+        kind: ItemKind,
+        mut wanted: Vec<String>,
+        room: &mut FetchRoom,
+        fetched: &mut HashMap<String, Option<Item>>,
+    ) -> AppResult<()> {
+        let answer = loop {
+            #[cfg(test)]
+            tests::fetching();
+            let error = match im
                 .fetch_multi(wanted.iter().map(String::as_str), None)
                 .await
             {
-                Ok(fetched) => fetched,
-                Err(e) => match in_two_turns(&e, &wanted) {
-                    Some(turns) => {
-                        waiting.extend(turns);
-                        continue;
-                    }
-                    None => {
-                        let what = spaces::id(self.space.scope);
-                        return Err(from_server(format_args!("fetch {what} items"), e));
-                    }
-                },
+                Ok(answer) => break answer,
+                Err(error) => error,
             };
-            self.set_aside_unreadable(fetched.unreadable())?;
-            let mut again = Vec::new();
-            for (place, item) in fetched.data().iter().enumerate() {
-                // Changed again since the listing, into something else or
-                // into nothing: the next pull brings it.
-                if quarantine::kind_of(item).ok().map(|(of, _)| of) != Some(kind) {
+            let Some(fewer) = room.after(&error, wanted.len()) else {
+                let what = spaces::id(self.space.scope);
+                return Err(from_server(format_args!("fetch {what} items"), error));
+            };
+            wanted.truncate(fewer);
+        };
+        self.set_aside_unreadable(answer.unreadable())?;
+        let mut later = HashSet::new();
+        for (place, item) in answer.data().iter().enumerate() {
+            // Changed again since the listing, into something else or into
+            // nothing: the next pull brings it.
+            if quarantine::kind_of(item).ok().map(|(of, _)| of) != Some(kind) {
+                continue;
+            }
+            let arrived = Arrived::at(place, held_back(item));
+            #[cfg(test)]
+            tests::content_pulled(usize::from(arrived != Arrived::Later));
+            let item = match arrived {
+                Arrived::Whole => item.clone(),
+                Arrived::TooLarge => whole(im, item).await?,
+                Arrived::Later => {
+                    later.insert(item.uid());
                     continue;
                 }
-                let arrived = Arrived::at(place, held_back(item));
-                #[cfg(test)]
-                tests::content_pulled(usize::from(arrived != Arrived::Later));
-                match arrived {
-                    Arrived::Whole => self.apply(kind, item)?,
-                    Arrived::TooLarge => self.apply(kind, &whole(im, item).await?)?,
-                    Arrived::Later => again.push(item.uid().to_string()),
-                }
-            }
-            if !again.is_empty() {
-                waiting.push(again);
+            };
+            room.came(1);
+            fetched.insert(item.uid().to_string(), Some(item));
+        }
+        for uid in wanted {
+            if !later.contains(uid.as_str()) {
+                fetched.entry(uid).or_insert(None);
             }
         }
         Ok(())
@@ -580,39 +800,8 @@ impl Applier<'_> {
 
         self.note_deletes(&listed)?;
         for kind in ItemKind::IN_ORDER {
-            // In the order listed, after every kind before it. A delete
-            // waits for what came before it: a subfolder moved out of a
-            // folder before the folder's delete is out by then, and a note's
-            // delete comes before its attachment's, which asks whether a
-            // note still shows it.
-            let mut uids = Vec::new();
-            let mut skipped = Vec::new();
-            for entry in std::mem::take(&mut listed[kind as usize]) {
-                match entry {
-                    // Asked only now: what was applied before may have taken
-                    // a row off the revision it had, a folder's delete its
-                    // notes.
-                    Listed::Changed(uid, etag) => {
-                        if self.holds(kind, &uid, &etag)? {
-                            skipped.push((uid, etag));
-                        } else {
-                            uids.push(uid);
-                        }
-                    }
-                    Listed::Deleted(item) => {
-                        self.fetch_and_apply(im, kind, &mut uids).await?;
-                        self.apply(kind, &item)?;
-                    }
-                }
-            }
-            // A later delete may have taken the row of one skipped: a
-            // subfolder put into a folder another device deleted unseen.
-            for (uid, etag) in skipped {
-                if self.live_row(&uid, &etag)?.is_none() {
-                    uids.push(uid);
-                }
-            }
-            self.fetch_and_apply(im, kind, &mut uids).await?;
+            let listed = std::mem::take(&mut listed[kind as usize]);
+            self.pull_kind(im, kind, listed).await?;
             self.after(kind)?;
         }
         // What is left was written over or deleted since: it does not come.
@@ -713,20 +902,6 @@ impl Applier<'_> {
         })
     }
 
-    #[maybe_async::maybe_async]
-    async fn fetch_and_apply(
-        &mut self,
-        im: &ItemManager,
-        kind: ItemKind,
-        uids: &mut Vec<String>,
-    ) -> AppResult<()> {
-        for batch in uids.chunks(kind.batch()) {
-            self.apply_fetched(im, kind, batch).await?;
-        }
-        uids.clear();
-        Ok(())
-    }
-
     /// What has to happen once every item of a kind has been applied.
     fn after(&mut self, kind: ItemKind) -> AppResult<()> {
         if kind == ItemKind::Folder {
@@ -751,37 +926,12 @@ impl Applier<'_> {
         match quarantine::kind_of(item) {
             Ok((kind, _)) => Ok(Some(kind)),
             Err(why) => {
-                self.set_aside(item, None, why)?;
+                let (space, report) = (self.space, &mut self.delta.report);
+                self.db
+                    .with_conn(|c| set_aside(c, space, item, None, why, report))?;
                 Ok(None)
             }
         }
-    }
-
-    fn set_aside(
-        &mut self,
-        item: &impl quarantine::Remote,
-        kind: Option<ItemKind>,
-        why: quarantine::Unreadable,
-    ) -> AppResult<()> {
-        log::warn!(
-            "[sync] {}: item {} (revision {}) does not read ({}); set aside",
-            spaces::id(self.space.scope),
-            item.uid(),
-            item.etag(),
-            why.code()
-        );
-        self.delta.report.set_aside += 1;
-        self.db.with_conn(|c| {
-            quarantine::set_aside(
-                c,
-                self.space.scope,
-                item.uid(),
-                item.etag(),
-                why,
-                kind,
-                item.is_deleted(),
-            )
-        })
     }
 
     /// Items whose own key does not open. Nothing of them can be read.
@@ -809,130 +959,298 @@ impl Applier<'_> {
         Ok(())
     }
 
-    fn apply(&mut self, kind: ItemKind, item: &Item) -> AppResult<()> {
-        let scope = self.space.scope;
-        // Signatures and favourites are the account's own. A shared folder
-        // has none.
-        if matches!(kind, ItemKind::Signature | ItemKind::Favourite) && scope.is_some() {
-            return Ok(());
+    /// Apply these items in order, many in one commit: a first sync brings
+    /// thousands, and each commit waits on the disk.
+    ///
+    /// When one item fails, or the commit does, nothing of that commit stays,
+    /// and its items are applied one by one: a commit that fails for one item
+    /// costs no other. Returns how much content was written.
+    fn apply(&mut self, kind: ItemKind, items: &[Item]) -> AppResult<usize> {
+        let mut written = 0;
+        let mut items = items.iter();
+        loop {
+            // Read with the lock let go.
+            let mut ready = VecDeque::new();
+            let mut bytes = 0;
+            while ready.len() < COMMIT_ITEMS && bytes < COMMIT_BYTES {
+                let Some(item) = items.next() else {
+                    break;
+                };
+                let read = self.read(kind, item);
+                bytes += read.bytes();
+                ready.push_back(read);
+            }
+            if ready.is_empty() {
+                return Ok(written);
+            }
+            written += bytes;
+            while !ready.is_empty() {
+                let left: Vec<&Item> = ready.iter().map(|ready| ready.item).collect();
+                let Err(e) = self.commit(&mut ready) else {
+                    // Whoever waited may have written one of the others.
+                    for later in &mut ready {
+                        later.look_up_history(self.db);
+                    }
+                    continue;
+                };
+                if left.len() == 1 {
+                    return Err(e);
+                }
+                log::warn!(
+                    "[sync] {}: {} items not applied together, trying each: {e}",
+                    spaces::id(self.space.scope),
+                    left.len()
+                );
+                for item in left {
+                    let read = self.read(kind, item);
+                    self.commit(&mut VecDeque::from([read]))?;
+                }
+                break;
+            }
         }
-        let (kind, meta, body) = match quarantine::read(item) {
-            Ok(read) => read,
-            Err((read_kind, why)) => return self.set_aside(item, read_kind.or(Some(kind)), why),
+    }
+
+    fn read<'i>(&self, kind: ItemKind, item: &'i Item) -> Ready<'i> {
+        let (kind, read) = match quarantine::read(item) {
+            Ok((kind, meta, body)) => (kind, Ok((meta, body))),
+            Err((read_kind, why)) => (read_kind.unwrap_or(kind), Err(why)),
         };
-        let preserve = self.space.preserve_local_edits;
-        let uid = item.uid();
-        let etag = item.etag();
-        let db = self.db;
-        let report = &mut self.delta.report;
-        // An attachment of a note that waits has to wait with it. Passed
-        // over now, nothing would bring it again once the note is applied.
+        let content_hash = match &read {
+            Ok((_, Body::Asset(asset))) => crate::assets::content_hash(&asset.bytes),
+            _ => String::new(),
+        };
+        let mut ready = Ready {
+            item,
+            kind,
+            read,
+            history: None,
+            content_hash,
+        };
+        ready.look_up_history(self.db);
+        ready
+    }
+
+    /// Write these items in one commit, or as many of them as come before
+    /// somebody waits for the lock: an edit made here waits for one item and
+    /// the commit. One alone is written without a transaction around it, so
+    /// that a note can be tried again without its history
+    /// (`claim_note_then`).
+    fn commit(&mut self, items: &mut VecDeque<Ready>) -> AppResult<()> {
+        let mut out = Outcome {
+            report: self.delta.report.clone(),
+            ..Outcome::default()
+        };
+        let (db, space, links) = (self.db, self.space, &mut self.links);
         let note_waits = self.refused.iter().any(|(of, _)| *of == ItemKind::Note);
-        let refused = &mut self.refused;
-        let mut refuse = || refused.push((kind, item.clone()));
-        if let Body::Deleted = body {
-            let fate = Fate::of(&meta);
-            match kind {
-                ItemKind::Folder => {
-                    db.with_conn(|c| apply_remote_delete(c, "collections", uid, scope, &fate))?
-                }
-                ItemKind::Note => {
-                    db.with_conn(|c| apply_remote_delete(c, "notes", uid, scope, &fate))?
-                }
-                ItemKind::Asset => {
-                    db.with_conn(|c| apply_remote_delete(c, "assets", uid, scope, &fate))?
-                }
-                ItemKind::Signature => db.with_conn(|c| delete_signature(c, uid))?,
-                ItemKind::Favourite => db.with_conn(|c| delete_favourite(c, uid))?,
+        let mut deletes = AssetDeletes::default();
+        for ready in items.iter().filter(|ready| ready.kind == ItemKind::Asset) {
+            if let Ok((_, Body::Deleted)) = ready.read {
+                deletes.uids.push(ready.item.uid().to_string());
             }
         }
-        match body {
-            // Counted once every space is pulled, see `count_deleted`.
-            Body::Deleted => {}
-            Body::Missing => match kind {
-                ItemKind::Folder => report.folders_pulled += 1,
-                ItemKind::Note => report.notes_pulled += 1,
-                ItemKind::Asset | ItemKind::Signature | ItemKind::Favourite => {}
-            },
-            Body::Folder(payload) => {
-                match claim_folder_in(db, payload, uid, etag, scope, self.space.root, preserve)? {
-                    Pulled::Done(payload) => {
-                        if let Some(payload) = &payload {
-                            let unfiled = Unfiled::of(
-                                db,
-                                "collections",
-                                &payload.id,
-                                &payload.parent_folder_id,
-                            )?;
-                            self.delta.unfiled.extend(unfiled);
-                        }
-                        self.folders.extend(payload);
-                        report.folders_pulled += 1;
-                    }
-                    Pulled::Refused => refuse(),
+        let done = db.with_conn(|c| {
+            if items.len() == 1 {
+                #[cfg(test)]
+                tests::wrote(1);
+                return match items.pop_front() {
+                    Some(item) => write(c, space, item, note_waits, links, &mut deletes, &mut out),
+                    None => Ok(()),
+                };
+            }
+            let tx = c.unchecked_transaction()?;
+            #[cfg(test)]
+            let all = items.len();
+            while let Some(item) = items.pop_front() {
+                write(&tx, space, item, note_waits, links, &mut deletes, &mut out)?;
+                // A full disk can end the whole transaction under a write
+                // whose failure was passed over. The next would stand alone.
+                if tx.is_autocommit() {
+                    return Err(AppError::InvalidArg("the transaction ended early".into()));
+                }
+                if db.wanted() {
+                    break;
                 }
             }
-            Body::Note(payload) => {
-                match claim_pulled_note(db, &payload, uid, etag, scope, preserve)? {
-                    Pulled::Done(written) => {
-                        let unfiled =
-                            Unfiled::of(db, "notes", &payload.id, &payload.parent_folder_id)?;
-                        self.delta.unfiled.extend(unfiled);
-                        if let Some(Written { id, changed }) = written {
-                            self.delta
-                                .room_keys
-                                .note(&id, &payload.crypto_key, uid, etag);
-                            if changed {
-                                self.delta.notes_pulled_ids.push(id);
-                            }
-                        }
-                        report.notes_pulled += 1;
-                    }
-                    Pulled::Refused => refuse(),
-                }
-            }
-            Body::Asset(payload) => {
-                match apply_asset_payload(db, &payload, uid, etag, scope)? {
-                    ApplyAssetOutcome::Applied(id) => {
-                        report.assets_pulled += 1;
-                        self.delta.assets_pulled_ids.push(id);
-                    }
-                    ApplyAssetOutcome::Orphaned if note_waits => refuse(),
-                    // Its note is not in this space, or could not be read. The
-                    // note was applied before it if it was coming at all, so
-                    // waiting would not help.
-                    ApplyAssetOutcome::Orphaned => {
-                        log::warn!("[sync] asset item {uid} has no note here; skipped")
-                    }
-                    ApplyAssetOutcome::Skipped => {}
-                }
-            }
-            Body::Signature(payload) => {
-                if db.with_conn_mut(|c| apply_signature_payload(c, &payload, uid, etag))? {
-                    report.signatures_pulled += 1;
-                }
-            }
-            Body::Favourite(payload) => {
-                if db.with_conn_mut(|c| apply_favourite_payload(c, &payload, uid, etag))? {
-                    report.favourites_pulled += 1;
-                }
-            }
+            #[cfg(test)]
+            tests::wrote(all - items.len());
+            Ok(tx.commit()?)
+        });
+        if done.is_err() {
+            // What it read may have been rolled back.
+            self.links = AssetLinks::default();
+            return done;
         }
-        // The cursor goes back before the entry goes, so a pull that fails
-        // after this still starts over.
-        if !self.reads_again
-            && db.with_conn(|c| {
-                Ok(c.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM quarantine WHERE space_id = ?1 AND uid = ?2)",
-                    params![spaces::id(scope), uid],
-                    |r| r.get(0),
-                )?)
-            })?
-        {
-            save_cursor(db, scope, None)?;
-            self.reads_again = true;
+        self.delta.report = out.report;
+        self.delta.unfiled.extend(out.unfiled);
+        self.delta.notes_pulled_ids.extend(out.notes);
+        self.delta.assets_pulled_ids.extend(out.assets);
+        for (id, key, uid, etag) in out.room_keys {
+            self.delta.room_keys.note(&id, &key, &uid, &etag);
         }
-        db.with_conn(|c| quarantine::clear(c, scope, uid))?;
+        self.folders.extend(out.folders);
+        self.refused.extend(out.refused);
+        self.reads_again |= out.reads_again;
         Ok(())
     }
+}
+
+/// Write one pulled item. `note_waits` says that a note of the space was
+/// refused before.
+fn write(
+    c: &Connection,
+    space: &SpacePull<'_>,
+    ready: Ready<'_>,
+    note_waits: bool,
+    links: &mut AssetLinks,
+    deletes: &mut AssetDeletes,
+    out: &mut Outcome,
+) -> AppResult<()> {
+    let Ready {
+        item,
+        kind,
+        read,
+        history,
+        content_hash,
+    } = ready;
+    let scope = space.scope;
+    // Signatures and favourites are the account's own. A shared folder
+    // has none.
+    if matches!(kind, ItemKind::Signature | ItemKind::Favourite) && scope.is_some() {
+        return Ok(());
+    }
+    let (meta, body) = match read {
+        Ok(read) => read,
+        Err(why) => return set_aside(c, space, item, Some(kind), why, &mut out.report),
+    };
+    let preserve = space.preserve_local_edits;
+    let uid = item.uid();
+    let etag = item.etag();
+    let report = &mut out.report;
+    // An attachment of a note that waits has to wait with it. Passed
+    // over now, nothing would bring it again once the note is applied.
+    let note_waits = note_waits || out.refused.iter().any(|(of, _)| *of == ItemKind::Note);
+    let refused = &mut out.refused;
+    let mut refuse = || refused.push((kind, item.clone()));
+    match body {
+        // Counted once every space is pulled, see `count_deleted`.
+        Body::Deleted => {
+            let fate = Fate::of(&meta);
+            match kind {
+                ItemKind::Folder => apply_remote_delete(c, "collections", uid, scope, &fate)?,
+                ItemKind::Note => apply_remote_delete(c, "notes", uid, scope, &fate)?,
+                ItemKind::Asset => delete_asset(c, uid, scope, deletes)?,
+                ItemKind::Signature => delete_signature(c, uid)?,
+                ItemKind::Favourite => delete_favourite(c, uid)?,
+            }
+        }
+        Body::Missing => match kind {
+            ItemKind::Folder => report.folders_pulled += 1,
+            ItemKind::Note => report.notes_pulled += 1,
+            ItemKind::Asset | ItemKind::Signature | ItemKind::Favourite => {}
+        },
+        Body::Folder(payload) => {
+            match claim_folder_in(c, payload, uid, etag, scope, space.root, preserve)? {
+                Pulled::Done(payload) => {
+                    if let Some(payload) = &payload {
+                        let unfiled =
+                            Unfiled::of(c, "collections", &payload.id, &payload.parent_folder_id)?;
+                        out.unfiled.extend(unfiled);
+                    }
+                    out.folders.extend(payload);
+                    report.folders_pulled += 1;
+                }
+                Pulled::Refused => refuse(),
+            }
+        }
+        Body::Note(payload) => {
+            match claim_note_then(c, &payload, uid, etag, scope, preserve, history)? {
+                Pulled::Done(written) => {
+                    let unfiled = Unfiled::of(c, "notes", &payload.id, &payload.parent_folder_id)?;
+                    out.unfiled.extend(unfiled);
+                    if let Some(Written { id, changed }) = written {
+                        out.room_keys.push((
+                            id.clone(),
+                            payload.crypto_key,
+                            uid.to_string(),
+                            etag.to_string(),
+                        ));
+                        if changed {
+                            out.notes.push(id);
+                        }
+                    }
+                    report.notes_pulled += 1;
+                }
+                Pulled::Refused => refuse(),
+            }
+        }
+        Body::Asset(payload) => {
+            match write_asset(c, &payload, &content_hash, uid, etag, scope, links)? {
+                ApplyAssetOutcome::Applied(id) => {
+                    report.assets_pulled += 1;
+                    out.assets.push(id);
+                }
+                ApplyAssetOutcome::Orphaned if note_waits => refuse(),
+                // Its note is not in this space, or could not be read. The
+                // note was applied before it if it was coming at all, so
+                // waiting would not help.
+                ApplyAssetOutcome::Orphaned => {
+                    log::warn!("[sync] asset item {uid} has no note here; skipped")
+                }
+                ApplyAssetOutcome::Skipped => {}
+            }
+        }
+        Body::Signature(payload) => {
+            if apply_signature_payload(c, &payload, uid, etag)? {
+                report.signatures_pulled += 1;
+            }
+        }
+        Body::Favourite(payload) => {
+            if apply_favourite_payload(c, &payload, uid, etag)? {
+                report.favourites_pulled += 1;
+            }
+        }
+    }
+    // It reads now. The cursor goes back before the entry goes, so a pull
+    // that fails after this still starts over.
+    let was_aside: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM quarantine WHERE space_id = ?1 AND uid = ?2)",
+        params![spaces::id(scope), uid],
+        |r| r.get(0),
+    )?;
+    if was_aside {
+        c.execute(
+            "UPDATE spaces SET stoken = NULL WHERE id = ?1",
+            params![spaces::id(scope)],
+        )?;
+        out.reads_again = true;
+        quarantine::clear(c, scope, uid)?;
+    }
+    Ok(())
+}
+
+fn set_aside(
+    c: &Connection,
+    space: &SpacePull<'_>,
+    item: &impl quarantine::Remote,
+    kind: Option<ItemKind>,
+    why: quarantine::Unreadable,
+    report: &mut SyncReport,
+) -> AppResult<()> {
+    log::warn!(
+        "[sync] {}: item {} (revision {}) does not read ({}); set aside",
+        spaces::id(space.scope),
+        item.uid(),
+        item.etag(),
+        why.code()
+    );
+    report.set_aside += 1;
+    quarantine::set_aside(
+        c,
+        space.scope,
+        item.uid(),
+        item.etag(),
+        why,
+        kind,
+        item.is_deleted(),
+    )
 }

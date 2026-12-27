@@ -1,5 +1,6 @@
 //! Storage code shared by the Tauri app and the browser SQLite proof.
 pub mod asset_hash;
+pub mod asset_links;
 pub mod assets;
 pub mod backup;
 pub mod collections;

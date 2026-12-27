@@ -1866,7 +1866,7 @@ async fn drain_pass(
                         .find(|(queued_uid, ..)| *queued_uid == uid)
                         .and_then(|(_, _, row_id, _)| row_id.as_deref());
                     if let Some(payload) = payload.filter(|p| Some(p.id.as_str()) == moved) {
-                        if absorb_unseen_note(db, &payload, &uid)? {
+                        if db.with_conn(|c| absorb_unseen_note(c, &payload, &uid))? {
                             log::info!(
                                 "[sync] note item {uid}: took a revision this device had not seen into the moved note"
                             );

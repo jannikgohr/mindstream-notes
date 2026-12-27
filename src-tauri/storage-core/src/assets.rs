@@ -1441,6 +1441,43 @@ mod tests {
     }
 
     #[test]
+    fn a_note_that_left_a_space_brings_its_attachments_in_one_read_of_it() {
+        let db = open_memory_for_tests();
+        let mut conn = db.lock();
+        conn.execute_batch(
+            "INSERT INTO spaces (id, kind, collection_uid) VALUES ('s', 'shared', 's')",
+        )
+        .unwrap();
+        for id in ["left", "stays"] {
+            note(&conn, id, None);
+        }
+        for id in ["asset_1", "asset_2", "asset_3"] {
+            attachment(&conn, id, "left");
+        }
+        shows(&conn, "stays", "asset_2");
+        conn.execute("UPDATE notes SET space_id = 's' WHERE id = 'left'", [])
+            .unwrap();
+
+        let ran = statements_of(&mut conn, |conn| {
+            crate::sharing::bring_shown_assets(conn, "left", crate::spaces::VAULT).unwrap()
+        });
+
+        assert_eq!(vault_reads(&ran), 1);
+        let brought: Vec<String> = attachments(&conn)
+            .into_iter()
+            .filter(|row| row.starts_with("shared/"))
+            .collect();
+        assert_eq!(
+            brought,
+            [
+                "shared/asset_1: left, left",
+                "shared/asset_2: left, left stays",
+                "shared/asset_3: left, left",
+            ]
+        );
+    }
+
+    #[test]
     fn an_id_is_found_wherever_it_overlaps_the_start_of_another() {
         let ids = HashSet::from(["aaaaaaab".to_string(), "x".into(), "asset_1".into()]);
         let mut found = HashSet::new();

@@ -8,6 +8,7 @@
 //! them before push gets a chance to send them.
 
 use super::*;
+use crate::history::BeforePull;
 use mindstream_storage_core::moves::{read_key, MoveKey, KEY_COLUMNS};
 use mindstream_storage_core::note_schema;
 use std::collections::BTreeSet;
@@ -45,22 +46,35 @@ pub(in crate::sync) fn claim_note(
     scope: Option<&str>,
     preserve_local_edits: bool,
 ) -> AppResult<Pulled<Option<Written>>> {
-    claim_note_then(db, payload, uid, etag, scope, preserve_local_edits, None)
+    db.with_conn(|c| claim_note_then(c, payload, uid, etag, scope, preserve_local_edits, None))
 }
 
 /// [`claim_note`], keeping in the note's history what the pull changed when
 /// `before` is given, in the same commit.
-fn claim_note_then(
-    db: &Db,
+pub(in crate::sync) fn claim_note_then(
+    conn: &Connection,
     payload: &NotePayload,
     uid: &str,
     etag: &str,
     scope: Option<&str>,
     preserve_local_edits: bool,
-    before: Option<crate::history::BeforePull>,
+    before: Option<BeforePull>,
 ) -> AppResult<Pulled<Option<Written>>> {
-    let write = |before| write_claimed(db, payload, uid, etag, scope, preserve_local_edits, before);
+    let write = |before| {
+        write_claimed(
+            conn,
+            payload,
+            uid,
+            etag,
+            scope,
+            preserve_local_edits,
+            before,
+        )
+    };
     let claimed = match before {
+        // Part of a larger commit, that commit is given up and the note
+        // comes here again on its own.
+        Some(before) if !conn.is_autocommit() => write(Some(before))?,
         Some(before) => write(Some(before)).or_else(|e| {
             // The version can be what fails the commit, on a full disk say.
             // The note does not wait for its history.
@@ -75,7 +89,7 @@ fn claim_note_then(
     match claimed {
         None => Ok(Pulled::Refused),
         Some(None) => {
-            absorb_retired_note(db, payload, uid, etag, scope)?;
+            absorb_retired_note(conn, payload, uid, etag, scope)?;
             Ok(Pulled::Done(None))
         }
         Some(Some(written)) => Ok(Pulled::Done(Some(written))),
@@ -85,20 +99,18 @@ fn claim_note_then(
 /// The transaction of [`claim_note_then`]: `None` when refused, `Some(None)`
 /// when retired.
 fn write_claimed(
-    db: &Db,
+    conn: &Connection,
     payload: &NotePayload,
     uid: &str,
     etag: &str,
     scope: Option<&str>,
     preserve_local_edits: bool,
-    before: Option<crate::history::BeforePull>,
+    before: Option<BeforePull>,
 ) -> AppResult<Option<Option<Written>>> {
+    let alone = conn.is_autocommit();
     // Decided and written under one lock: a move made here in between would
-    // be written over by a decision that no longer holds. One commit, as a
-    // first sync makes one per note and each waits on the disk.
-    db.with_conn_mut(|c| {
-        let tx = c.transaction()?;
-        let c = &tx;
+    // be written over by a decision that no longer holds.
+    in_transaction(conn, |c| {
         let parent = payload.parent_folder_id.as_deref();
         restored_elsewhere(c, &payload.id, parent, payload.trashed_at.is_some())?;
         let claim = may_write(
@@ -123,23 +135,41 @@ fn write_claimed(
                 };
                 // History is a side record: failing to keep one never stops
                 // the pull.
+                let clean = matches!(before, Some(BeforePull::Clean { .. }));
                 let before = before.and_then(|before| {
                     before
                         .recheck(c, &payload.id)
                         .inspect_err(|e| log::warn!("[sync] history of {}: {e}", payload.id))
                         .ok()
                 });
+                // What changed or deleted it can be an item before it in the
+                // same commit, which is no edit made here. On its own the
+                // note is looked at again.
+                if !alone
+                    && matches!(before, Some(BeforePull::Edited))
+                    && (clean || crate::assets::note_space(c, &payload.id)?.is_none())
+                {
+                    return Err(AppError::InvalidArg(format!(
+                        "note {} changed since its history was read",
+                        payload.id
+                    )));
+                }
                 let written = apply_at(c, payload, home, preserve_local_edits)?;
                 arrived(c, "notes", &payload.id, payload.came_from.as_ref())?;
                 if let Some(before) = before.filter(|_| written.changed) {
-                    if let Err(e) = crate::history::after_pull(c, &payload.id, before) {
-                        log::warn!("[sync] history after pull of {}: {e}", payload.id);
+                    match crate::history::after_pull(c, &payload.id, before) {
+                        Ok(_) => {}
+                        // It may have ended the transaction the note shares
+                        // with others, and what follows would stand alone.
+                        Err(e) if !alone => return Err(e),
+                        Err(e) => {
+                            log::warn!("[sync] history after pull of {}: {e}", payload.id);
+                        }
                     }
                 }
                 Some(Some(written))
             }
         };
-        tx.commit()?;
         Ok(claimed)
     })
 }
@@ -154,10 +184,16 @@ pub(in crate::sync) fn claim_pulled_note(
     scope: Option<&str>,
     preserve_local_edits: bool,
 ) -> AppResult<Pulled<Option<Written>>> {
-    let before = crate::history::before_pull(db, &payload.id)
+    let before = history_before(db, payload);
+    db.with_conn(|c| claim_note_then(c, payload, uid, etag, scope, preserve_local_edits, before))
+}
+
+/// What [`claim_note_then`] needs of the note's history, looked up off the
+/// lock.
+pub(in crate::sync) fn history_before(db: &Db, payload: &NotePayload) -> Option<BeforePull> {
+    crate::history::before_pull(db, &payload.id)
         .inspect_err(|e| log::warn!("[sync] history before pull of {}: {e}", payload.id))
-        .ok();
-    claim_note_then(db, payload, uid, etag, scope, preserve_local_edits, before)
+        .ok()
 }
 
 /// Apply a decoded note payload without asking `may_write`, for tests of
@@ -197,32 +233,28 @@ struct Home<'a> {
 /// revision holds is taken into the note where the move put it, and the
 /// delete now names that revision.
 pub(in crate::sync) fn absorb_retired_note(
-    db: &Db,
+    conn: &Connection,
     payload: &NotePayload,
     uid: &str,
     etag: &str,
     scope: Option<&str>,
 ) -> AppResult<()> {
-    let left_by: Option<Option<String>> = db.with_conn(|c| {
-        Ok(c.query_row(
+    let left_by: Option<Option<String>> = conn
+        .query_row(
             "SELECT row_id FROM sync_items
               WHERE kind = 'note' AND uid = ?1 AND space_id = ?2 AND state = 'retiring'",
             params![uid, spaces::id(scope)],
             |r| r.get(0),
         )
-        .optional()?)
-    })?;
+        .optional()?;
     if left_by.flatten().as_deref() == Some(payload.id.as_str())
-        && absorb_unseen_note(db, payload, uid)?
+        && absorb_unseen_note(conn, payload, uid)?
     {
-        db.with_conn(|c| {
-            c.execute(
-                "UPDATE sync_items SET etag = ?3
-                  WHERE kind = 'note' AND uid = ?1 AND space_id = ?2 AND state = 'retiring'",
-                params![uid, spaces::id(scope), etag],
-            )?;
-            Ok(())
-        })?;
+        conn.execute(
+            "UPDATE sync_items SET etag = ?3
+              WHERE kind = 'note' AND uid = ?1 AND space_id = ?2 AND state = 'retiring'",
+            params![uid, spaces::id(scope), etag],
+        )?;
     }
     Ok(())
 }
@@ -235,13 +267,11 @@ pub(in crate::sync) fn absorb_retired_note(
 /// Returns whether there was such a row. A note that was deleted has none,
 /// and neither has one a pull put back under the same item.
 pub(in crate::sync) fn absorb_unseen_note(
-    db: &Db,
+    conn: &Connection,
     payload: &NotePayload,
     uid: &str,
 ) -> AppResult<bool> {
-    db.with_conn_mut(|c| {
-        let tx = c.transaction()?;
-        let c = &tx;
+    in_transaction(conn, |c| {
         let row_scope: Option<Option<String>> = c
             .query_row(
                 "SELECT space_id FROM notes WHERE id = ?1",
@@ -279,7 +309,6 @@ pub(in crate::sync) fn absorb_unseen_note(
         if let Some(left) = left {
             mindstream_storage_core::sharing::bring_shown_assets(c, &payload.id, &left)?;
         }
-        tx.commit()?;
         Ok(true)
     })
 }
