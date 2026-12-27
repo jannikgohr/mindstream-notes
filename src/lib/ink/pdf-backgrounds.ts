@@ -132,6 +132,7 @@ export function createPdfBackgroundCache(
     { scale: number; canvas: HTMLCanvasElement }
   >();
   const pending = new Set<string>();
+  let revision = 0;
   const previews = new Map<string, HTMLCanvasElement>();
   const wanted = new Set<string>();
   const renders = new Map<string, { cancel(): void }>();
@@ -150,6 +151,10 @@ export function createPdfBackgroundCache(
     } finally {
       bitmap.close();
     }
+  }
+  function requestEnded(key: string) {
+    pending.delete(key);
+    revision++;
   }
   function releaseCanvas(canvas: HTMLCanvasElement) {
     canvas.width = 0;
@@ -180,6 +185,11 @@ export function createPdfBackgroundCache(
     return source;
   };
   return {
+    /**
+     * Goes up when a request ends, whether or not it brought an image. Until
+     * then `get` has nothing new to give; after a failure it asks again.
+     */
+    revision: () => revision,
     beginFrame() {
       wanted.clear();
     },
@@ -235,7 +245,7 @@ export function createPdfBackgroundCache(
             .catch((error) => {
               if (!closed) failed(error);
             })
-            .finally(() => pending.delete(thumbnailAssetId));
+            .finally(() => requestEnded(thumbnailAssetId));
         }
         if (!usePreview && !pending.has(key)) {
           pending.add(key);
@@ -254,7 +264,7 @@ export function createPdfBackgroundCache(
             .catch((error) => {
               if (!closed) failed(error);
             })
-            .finally(() => pending.delete(key));
+            .finally(() => requestEnded(key));
         }
         return (thumbnailAssetId && previews.get(thumbnailAssetId)) || null;
       }
@@ -315,7 +325,7 @@ export function createPdfBackgroundCache(
               failed(error);
           } finally {
             renders.delete(key);
-            pending.delete(key);
+            requestEnded(key);
           }
         })();
       }

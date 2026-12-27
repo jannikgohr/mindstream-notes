@@ -247,6 +247,8 @@ describe('background cache', () => {
     const page = image();
     value.get(page, 1);
     await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce());
+    // The editor asks again only once this has gone up.
+    await vi.waitFor(() => expect(value.revision()).toBe(1));
     value.get(page, 1);
     await vi.waitFor(() => expect(changed).toHaveBeenCalledOnce());
     expect(value.get(page, 1)).not.toBeNull();
