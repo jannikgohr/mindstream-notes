@@ -143,20 +143,6 @@ export function itemFromNode(node: TreeNode): TreeItemRef {
   return { kind: node.kind, id: node.id };
 }
 
-export function visibleSelectionKeys(
-  nodes: TreeNode[],
-  expanded: Record<string, boolean>
-): SelectionKey[] {
-  const keys: SelectionKey[] = [];
-  for (const node of nodes) {
-    keys.push(nodeKey(node) as SelectionKey);
-    if (node.kind === 'folder' && expanded[node.id]) {
-      keys.push(...visibleSelectionKeys(node.children, expanded));
-    }
-  }
-  return keys;
-}
-
 export function updateSelectionForClick(
   current: SelectionKey[],
   clicked: SelectionKey,

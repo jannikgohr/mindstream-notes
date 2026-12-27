@@ -96,6 +96,15 @@ const COMPARATORS: Record<SortStrategy, Comparator> = {
     ) || alphabetical(a, b)
 };
 
+/** Changes whenever `sortTree` would order the same nodes in another way. */
+export function sortOrderKey(
+  strategy: SortStrategy,
+  direction: SortDirection
+): string {
+  const foldersFirst = Boolean(getSettingValue('appearance.foldersFirst'));
+  return `${strategy} ${direction} ${foldersFirst}`;
+}
+
 export function sortTree(
   tree: TreeNode[],
   strategy: SortStrategy,

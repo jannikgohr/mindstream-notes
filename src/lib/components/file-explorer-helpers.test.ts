@@ -16,7 +16,6 @@ import {
   toggleSelection,
   treeDropEffect,
   updateSelectionForClick,
-  visibleSelectionKeys,
   type SelectionKey,
   type TreeItemRef
 } from './file-explorer-helpers';
@@ -111,23 +110,6 @@ describe('selection helpers', () => {
     expect(selectedItemsFromKeys(['f:a', 'n:n'])).toEqual([
       { kind: 'folder', id: 'a' },
       { kind: 'note', id: 'n' }
-    ]);
-  });
-
-  it('flattens only visible tree rows', () => {
-    expect(visibleSelectionKeys(treeNodes, {})).toEqual(['f:a', 'n:root']);
-    expect(visibleSelectionKeys(treeNodes, { a: true })).toEqual([
-      'f:a',
-      'n:a1',
-      'f:b',
-      'n:root'
-    ]);
-    expect(visibleSelectionKeys(treeNodes, { a: true, b: true })).toEqual([
-      'f:a',
-      'n:a1',
-      'f:b',
-      'n:b1',
-      'n:root'
     ]);
   });
 
