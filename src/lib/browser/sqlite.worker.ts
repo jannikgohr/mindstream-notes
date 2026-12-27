@@ -19,6 +19,7 @@ import {
 interface WasmDatabase {
   invoke(requestJson: string, recoveryToken?: string): string;
   remote?(requestJson: string): Promise<unknown>;
+  changed(): boolean;
   receipt(noteId: string): string | undefined;
   search_start(query: string, filtersJson: string): void;
   search_step(onHits: (hits: unknown) => void): boolean;
@@ -644,16 +645,20 @@ async function handle(request: StorageRequest): Promise<unknown> {
   switch (request.method) {
     case 'open':
       return;
-    case 'invoke':
+    case 'invoke': {
       // Match Tauri's JSON arguments: undefined object fields are omitted,
       // while null remains an explicit clear for partial note updates.
-      return database.invoke(
+      const answer = database.invoke(
         JSON.stringify({
           command: request.args.command,
           args: jsonArgs(request.args.args)
         }),
         request.args.recoveryToken
       );
+      // Ahead of the answer: a sync that waited for this request sends it.
+      if (database.changed()) worker.postMessage({ changed: true });
+      return answer;
+    }
     case 'receipt':
       return database.receipt(request.args.id) ?? null;
     case 'search':

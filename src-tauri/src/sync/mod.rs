@@ -76,7 +76,11 @@ pub(crate) fn run_session(
     db.with_conn(|c| Ok(sign_in(c, &info.server_url, &info.username)?))
         .map_err(|e| e.to_string())?;
     let seal = started.room_key_seal();
-    match check_and_run(db, account, info, seal.as_ref()) {
+    let result = check_and_run(db, account, info, seal.as_ref());
+    app.state::<scheduler::SyncScheduler>().set_all_sent(
+        matches!(&result, Ok(delta) if delta.limits.is_empty() && delta.formats.is_empty()),
+    );
+    match result {
         Ok(mut delta) => {
             delta
                 .settle(db, seal.as_ref(), &TREE)

@@ -68,6 +68,12 @@ const notesImportAttempts = new Set<{
   committed?: unknown;
 }>();
 
+let changeListener: (() => void) | undefined;
+/** Hears of every change made in this tab that a sync has to send. */
+export function onBrowserVaultChange(listener: () => void): void {
+  changeListener = listener;
+}
+
 function failedReset(cause?: unknown): StorageError {
   const error = cause ? storageError(cause) : { code: 'refused' as const };
   return {
@@ -274,6 +280,7 @@ async function openVault(): Promise<BrowserStorageClient> {
     throw error;
   }
   client = connection;
+  connection.onChange = () => changeListener?.();
   rememberLastVault();
   askIfCarriedOverReload();
   return connection;

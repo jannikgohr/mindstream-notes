@@ -32,6 +32,8 @@ export class BrowserStorageClient {
   private slowRequests = 0;
   /** Hears a running notes import, which reports between its batches. */
   onProgress?: (progress: ImportProgressMessage) => void;
+  /** Called when a request left something for a sync to send. */
+  onChange?: () => void;
   /** Called once when the worker stops, for whatever reason. */
   onClose?: () => void;
 
@@ -48,6 +50,10 @@ export class BrowserStorageClient {
       if (!response || typeof response !== 'object') return;
       if ('progress' in response) {
         this.onProgress?.(response.progress);
+        return;
+      }
+      if ('changed' in response) {
+        this.onChange?.();
         return;
       }
       const pending = this.pending.get(response.id);

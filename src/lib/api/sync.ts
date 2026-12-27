@@ -44,6 +44,8 @@ export async function syncNow(): Promise<SyncReport> {
 export interface SyncScheduleInput {
   enabled: boolean;
   intervalSecs: number;
+  /** Send a change made here within seconds instead of at the next tick. */
+  live: boolean;
 }
 
 export async function setSyncSchedule(input: SyncScheduleInput): Promise<void> {
@@ -55,7 +57,8 @@ export async function setSyncSchedule(input: SyncScheduleInput): Promise<void> {
   }
   const args = {
     enabled: input.enabled,
-    intervalSecs: input.intervalSecs
+    intervalSecs: input.intervalSecs,
+    live: input.live
   };
   assertVoid(
     await invokeTauri<unknown>(TauriCommandName.SetSyncSchedule, args),

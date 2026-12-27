@@ -155,7 +155,9 @@ export type StorageResponse =
   | { id: number; ok: true; json: string }
   | { id: number; ok: false; error: StorageError }
   | { id: number; partial: unknown }
-  | { id?: undefined; progress: ImportProgressMessage };
+  | { id?: undefined; progress: ImportProgressMessage }
+  /** A request left something in the vault for a sync to send. */
+  | { id?: undefined; changed: true };
 
 const errorCodes = new Set<StorageErrorCode>(ERROR_CODES);
 

@@ -412,7 +412,11 @@
     const seconds = INTERVAL_SECS[interval] ?? 60;
     // No-op fallback when running outside Tauri (browser dev mode) is handled
     // inside the typed API wrapper.
-    void setSyncSchedule({ enabled, intervalSecs: seconds });
+    void setSyncSchedule({
+      enabled,
+      intervalSecs: seconds,
+      live: interval === 'live'
+    });
   });
 </script>
 

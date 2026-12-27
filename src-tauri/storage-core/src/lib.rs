@@ -39,5 +39,6 @@ pub mod trash;
 pub mod trash_retention;
 pub mod tree_batch;
 pub mod tree_change;
+pub mod unsent;
 pub mod vault_api;
 pub mod yrs_doc;

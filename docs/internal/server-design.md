@@ -209,6 +209,17 @@ metadata of a delete.
   carries no data. The client reacts by running a normal sync. The periodic
   tick stays as a fallback, which mobile needs once the app is in the
   background.
+- **A change goes out when the user pauses.** The feed tells the other devices
+  as soon as the server has a change, so the sender's tick was most of the
+  wait. With the schedule on Live, triggers on the app's own connection hear
+  each write that leaves a row to send, and the scheduler syncs two seconds
+  after the last one, at most ten after the first, and at least ten after the
+  previous sync it made for a change. That gap (`CHANGES_GAP` in
+  `scheduler.rs`, `CHANGES_GAP_MS` in the browser's `account.ts`) bounds the
+  extra load on the server. Rows a sync stores have nothing to send, so two
+  devices cannot wake each other. A sync that failed or left something behind
+  goes back to the tick, so an unreachable server is asked no more often than
+  before.
 - **A push fetches what it builds on by the batch.** A push builds the next
   revision of an item on the item as the server has it, and asks for those by
   name, a batch per request. Notes come as their revision alone when the key of
