@@ -729,6 +729,8 @@
 
   const saveScheduler = createSaveScheduler({
     canSave: () => !isReadOnly,
+    // The recovery draft is ahead of `source` while the editor holds input.
+    beforeFlush: () => sourceEditor?.flush(),
     checkpoint: () =>
       checkpointBrowserNote(() =>
         !isReadOnly

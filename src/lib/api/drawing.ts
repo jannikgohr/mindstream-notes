@@ -7,6 +7,7 @@
  * on Android and are silent no-ops on desktop.
  */
 
+import { trackSave } from '$lib/notes/pending-saves';
 import { currentNoteId } from '$lib/notes/replaced-ids';
 import { assertVoid, TauriCommandName, invokeOrFallback } from './core';
 import { mockApi } from './mock-store';
@@ -123,24 +124,26 @@ export function drawingSaveInkState(
   yrsState: number[],
   recoveryToken?: string
 ): Promise<void> {
-  // An editor still open on a note a sync replaced with its copy. The
-  // update merges into the copy's state, which the note's was copied from.
-  noteId = currentNoteId(noteId);
-  return invokeOrFallback<void>(
-    TauriCommandName.DrawingSaveInkState,
-    { noteId, yrsState, ...(recoveryToken ? { recoveryToken } : {}) },
-    async () => {
-      const Y = await import('yjs');
-      const note = await mockApi.loadNote(noteId);
-      const merged = Y.mergeUpdates(
-        [new Uint8Array(note.yrs_state), new Uint8Array(yrsState)].filter(
-          (b) => b.length > 0
-        )
-      );
-      await mockApi.saveNote({ id: noteId, yrs_state: Array.from(merged) });
-    },
-    (value) => assertVoid(value, 'drawing_save_ink_state response')
-  );
+  return trackSave(noteId, () => {
+    // An editor still open on a note a sync replaced with its copy. The
+    // update merges into the copy's state, which the note's was copied from.
+    const id = currentNoteId(noteId);
+    return invokeOrFallback<void>(
+      TauriCommandName.DrawingSaveInkState,
+      { noteId: id, yrsState, ...(recoveryToken ? { recoveryToken } : {}) },
+      async () => {
+        const Y = await import('yjs');
+        const note = await mockApi.loadNote(id);
+        const merged = Y.mergeUpdates(
+          [new Uint8Array(note.yrs_state), new Uint8Array(yrsState)].filter(
+            (b) => b.length > 0
+          )
+        );
+        await mockApi.saveNote({ id, yrs_state: Array.from(merged) });
+      },
+      (value) => assertVoid(value, 'drawing_save_ink_state response')
+    );
+  });
 }
 
 export interface DrawingToolbarSettingsPayload {

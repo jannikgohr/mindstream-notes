@@ -232,6 +232,77 @@ describe('save scheduler', () => {
     expect(persisted).toEqual(['first', 'second']);
   });
 
+  it('takes the edits made while a save waits in one save after it', async () => {
+    const writes = [deferred<void>(), deferred<void>()];
+    let value = '';
+    const saved: string[] = [];
+    const scheduler = createSaveScheduler({
+      canSave: () => true,
+      capture: () => {
+        const captured = value;
+        return () => {
+          saved.push(captured);
+          return writes[saved.length - 1].promise;
+        };
+      }
+    });
+    for (value of ['a', 'ab', 'abc', 'abcd']) {
+      scheduler.schedule();
+      await vi.advanceTimersByTimeAsync(SAVE_DEBOUNCE_MS);
+    }
+    expect(saved).toEqual(['a']);
+    expect(scheduler.pending).toBe(true);
+    writes[0].resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(saved).toEqual(['a', 'abcd']);
+    expect(scheduler.pending).toBe(false);
+    writes[1].resolve();
+    await scheduler.flush();
+    expect(saved).toHaveLength(2);
+  });
+
+  it('still saves the edits made during a save that fails', async () => {
+    const first = deferred<void>();
+    const save = vi
+      .fn()
+      .mockImplementationOnce(() => first.promise)
+      .mockResolvedValue(undefined);
+    const onError = vi.fn();
+    const scheduler = createSaveScheduler({
+      canSave: () => true,
+      capture: () => save,
+      onError
+    });
+    scheduler.schedule();
+    await vi.advanceTimersByTimeAsync(SAVE_DEBOUNCE_MS);
+    scheduler.schedule();
+    await vi.advanceTimersByTimeAsync(SAVE_DEBOUNCE_MS);
+    first.resolve(Promise.reject(new Error('disk full')));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onError).toHaveBeenCalledOnce();
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(scheduler.pending).toBe(false);
+  });
+
+  it('keeps the app open and a reload waiting for an editor that closed', async () => {
+    const write = deferred<void>();
+    const scheduler = createSaveScheduler({
+      canSave: () => true,
+      capture: () => () => write.promise
+    });
+    scheduler.schedule();
+    void scheduler.destroy();
+    const done = vi.fn();
+    const flushes = [flushBeforeAppClose(), flushPendingEditorSaves()].map(
+      (flush) => flush.then(done)
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(done).not.toHaveBeenCalled();
+    write.resolve();
+    await Promise.all(flushes);
+    expect(done).toHaveBeenCalledTimes(2);
+  });
+
   it('saves an explicit history restore without a pending debounce', async () => {
     const save = vi.fn(async () => {});
     const scheduler = createSaveScheduler({

@@ -5,6 +5,7 @@
  * fetches the full note + body on demand. Soft-delete via trash_note.
  */
 
+import { afterSaves, trackSave } from '$lib/notes/pending-saves';
 import { currentNoteId } from '$lib/notes/replaced-ids';
 import { isAndroid } from '$lib/platform';
 import {
@@ -235,11 +236,13 @@ export function listNotes(includeTrashed = false): Promise<NoteSummary[]> {
 
 export function loadNote(id: string): Promise<Note> {
   assertNonEmptyString(id, 'loadNote.id');
-  return invokeOrFallback<Note>(
-    TauriCommandName.LoadNote,
-    { id },
-    () => mockApi.loadNote(id),
-    parseNote
+  return afterSaves(id, () =>
+    invokeOrFallback<Note>(
+      TauriCommandName.LoadNote,
+      { id },
+      () => mockApi.loadNote(id),
+      parseNote
+    )
   );
 }
 
@@ -312,6 +315,13 @@ export function saveNote(
   recoveryToken?: string
 ): Promise<SavedNote> {
   assertUpdateNoteInput(input);
+  return trackSave(input.id, () => sendSave(input, recoveryToken));
+}
+
+function sendSave(
+  input: UpdateNoteInput,
+  recoveryToken?: string
+): Promise<SavedNote> {
   // An editor still open on a note a sync replaced with its copy. The copy
   // has a revision of its own: a state is merged into it whatever the base,
   // and a body alone is applied to it as an edit.

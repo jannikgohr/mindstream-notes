@@ -1,3 +1,4 @@
+import { savesSettled } from '$lib/notes/pending-saves';
 import { assertRequiredString } from '$lib/validation';
 /**
  * Sync bridge. Mirror of src-tauri/src/sync/mod.rs, and of
@@ -36,6 +37,7 @@ export async function syncNow(): Promise<SyncReport> {
     const { browserAccount } = await import('../browser/account');
     return browserAccount.sync();
   }
+  await savesSettled();
   return parseSyncReport(await invokeTauri<unknown>(TauriCommandName.SyncNow));
 }
 

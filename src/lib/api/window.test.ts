@@ -13,10 +13,14 @@ const fixture = vi.hoisted(() => ({
   decorations: vi.fn(),
   existing: vi.fn(),
   emitTo: vi.fn(),
-  saveEditors: vi.fn()
+  saveEditors: vi.fn(),
+  afterSaves: vi.fn()
 }));
 vi.mock('$lib/editor/suspend-flush', () => ({
   flushPendingEditorSaves: fixture.saveEditors
+}));
+vi.mock('$lib/notes/pending-saves', () => ({
+  afterSaves: fixture.afterSaves
 }));
 vi.mock('./core', () => ({ isTauri: () => true }));
 vi.mock('./events', () => ({
@@ -52,6 +56,7 @@ beforeEach(() => {
   fixture.existing.mockResolvedValue(null);
   fixture.decorations.mockResolvedValue(true);
   fixture.saveEditors.mockResolvedValue(undefined);
+  fixture.afterSaves.mockResolvedValue(undefined);
 });
 
 function source() {
@@ -117,6 +122,18 @@ it('saves the docked editor before the popout loads the note', async () => {
   });
   await openNoteWindow('note_one', 'Disposable note', group, api);
   expect(fixture.saveEditors).toHaveBeenCalledTimes(1);
+  expect(fixture.options).toHaveBeenCalledTimes(1);
+});
+
+it('waits for the save of a tab that closed just before', async () => {
+  fixture.afterSaves.mockImplementation(async () => {
+    expect(fixture.options).not.toHaveBeenCalled();
+  });
+  await openNoteWindow('note_one', 'Disposable note', null, null);
+  expect(fixture.afterSaves).toHaveBeenCalledWith(
+    'note_one',
+    expect.any(Function)
+  );
   expect(fixture.options).toHaveBeenCalledTimes(1);
 });
 

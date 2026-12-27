@@ -1,4 +1,4 @@
-import { onAppSuspend } from './suspend-flush';
+import { flushIncludes, onAppSuspend } from './suspend-flush';
 
 export const SAVE_DEBOUNCE_MS = 800;
 
@@ -18,6 +18,7 @@ export function createSaveScheduler(options: {
   let disposed = false;
   let captureVersion = 0;
   let saveTail: Promise<void> = Promise.resolve();
+  let saving = 0;
   function cancel() {
     if (timer !== null) clearTimeout(timer);
     timer = null;
@@ -40,12 +41,16 @@ export function createSaveScheduler(options: {
           throw error;
         }
         if (persist) {
-          const saving = saveTail.catch(() => {}).then(persist);
-          saveTail = saving.catch((error) => {
-            if (!disposed && version === captureVersion) pending = true;
-            options.onError?.(error);
-            throw error;
-          });
+          saving += 1;
+          saveTail = saveTail
+            .catch(() => {})
+            .then(persist)
+            .finally(() => (saving -= 1))
+            .catch((error) => {
+              if (!disposed && version === captureVersion) pending = true;
+              options.onError?.(error);
+              throw error;
+            });
         }
       }
       const waiting = saveTail;
@@ -63,9 +68,17 @@ export function createSaveScheduler(options: {
     } catch (error) {
       options.onError?.(error);
     }
-    timer = setTimeout(() => {
-      void flush().catch(() => {});
-    }, options.delayMs?.() ?? SAVE_DEBOUNCE_MS);
+    timer = setTimeout(autosave, options.delayMs?.() ?? SAVE_DEBOUNCE_MS);
+  }
+  /** While a save waits for the vault, the edits after it stay in the editor
+   *  and go into one save once it is made. */
+  function autosave() {
+    timer = null;
+    if (!saving) return void flush().catch(() => {});
+    void saveTail
+      .catch(() => {})
+      .then(() => (pending ? flush() : undefined))
+      .catch(() => {});
   }
   function saveNow(): Promise<void> {
     if (!disposed && options.canSave()) {
@@ -86,9 +99,10 @@ export function createSaveScheduler(options: {
     subscribeSuspend: () => onAppSuspend(() => flush()),
     destroy() {
       // Start the final capture while the component's document still exists.
-      const saving = flush();
+      const last = flush().catch(() => {});
       disposed = true;
-      return saving.catch(() => {});
+      if (saving) flushIncludes(last);
+      return last;
     }
   };
 }

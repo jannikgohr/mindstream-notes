@@ -17,7 +17,10 @@
   export function setText(value: string): void {
     sourceProbe.text = value;
   }
-  export function flush(): void {}
+  export function flush(): void {
+    if (sourceProbe.held !== null) sourceProbe.type(sourceProbe.held);
+    sourceProbe.held = null;
+  }
   export function focus(): void {}
   export function getView(): null {
     return null;

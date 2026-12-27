@@ -56,6 +56,18 @@ export function flushPendingEditorSaves(): Promise<void> {
   return flushAll(pendingFlushes);
 }
 
+/** Have both kinds of flush wait for the last save of an editor that closed. */
+export function flushIncludes(save: Promise<void>): void {
+  const waiting = () => save;
+  pendingFlushes.add(waiting);
+  const stopClose = onAppClose(waiting);
+  const settled = () => {
+    pendingFlushes.delete(waiting);
+    stopClose();
+  };
+  void save.then(settled, settled);
+}
+
 export function onAppSuspend(flush: SuspendFlush): () => void {
   if (typeof document === 'undefined') return () => {};
   pendingFlushes.add(flush);

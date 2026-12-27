@@ -66,6 +66,7 @@ vi.mock('$lib/editor/source/SourceEditor.svelte', async () => ({
 }));
 
 import { emit, TauriEventName, type TauriEvents } from '$lib/api/events';
+import { flushBeforeAppClose } from '$lib/editor/suspend-flush';
 import typstManifest from '../../../plugins/typst/manifest.json';
 import {
   registerPlugin,
@@ -126,6 +127,25 @@ it('does not put a save back on top of a pull that already holds it', async () =
   expect(savedFrom).toBe(pulledRevision);
   answerSave();
   await settle();
+});
+
+it('saves what was typed right before the app closes', async () => {
+  stored.body = 'Plan\n';
+  stored.revision = 1;
+  const opened = new Promise<void>((resolve) => (loaded = resolve));
+  render(PluginDocumentNoteEditor, {
+    noteId: 'n',
+    noteKind: 'plugin.acme.board.doc'
+  });
+  await opened;
+  await settle();
+
+  sourceProbe.held = 'Plan, last words\n';
+  const closing = flushBeforeAppClose();
+  await settle();
+  expect(stored.body).toBe('Plan, last words\n');
+  answerSave();
+  await closing;
 });
 
 /** plugins-3#5: the Typst compiler could not be downloaded while offline. */

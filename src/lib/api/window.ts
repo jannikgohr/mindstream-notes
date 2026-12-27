@@ -17,6 +17,7 @@ import { getCustomWindowDecorations } from './desktop-settings';
 import { getWorkerBrowserOptions } from './browser-identity';
 import { currentThemeWindowBackground } from '$lib/settings/theme-presets';
 import { flushPendingEditorSaves } from '$lib/editor/suspend-flush';
+import { afterSaves } from '$lib/notes/pending-saves';
 import {
   type DockviewApi,
   type IDockviewGroupPanel,
@@ -192,6 +193,9 @@ export async function openNoteWindow(
       console.error('[openNoteWindow] could not save before moving', id, err);
       return;
     }
+  } else {
+    // A tab of the note that closed just before can still be saving it.
+    await afterSaves(id, async () => {});
   }
 
   const win = new WebviewWindow(noteWindowLabel(id), {
