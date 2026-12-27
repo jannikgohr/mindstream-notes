@@ -282,12 +282,18 @@
       : tUi('mobile.deleteAllPermanently')
   );
 
+  // Made anew with the list, so that it follows the device's time zone.
+  const dayFormat = $derived.by(() => {
+    void visible;
+    return new Intl.DateTimeFormat(dateLocale());
+  });
+
   function previewFor(noteId: string): string {
     void tree.modifiedVersion;
     const n = tree.notesById[noteId];
     if (!n) return '';
     try {
-      return new Date(n.modified).toLocaleDateString(dateLocale());
+      return dayFormat.format(new Date(n.modified));
     } catch {
       return n.modified ?? '';
     }

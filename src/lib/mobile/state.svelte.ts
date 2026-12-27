@@ -49,9 +49,15 @@ export type MobileBatchItem =
   | { kind: 'note'; id: string }
   | { kind: 'folder'; id: string };
 
-interface MobileBatchSelectionState {
-  active: boolean;
-  items: MobileBatchItem[];
+class MobileBatchSelection {
+  active = $state(false);
+  // Raw: assigned as a whole, and a view can select thousands of rows.
+  items = $state.raw<MobileBatchItem[]>([]);
+  #keys = $derived(new Set(this.items.map(mobileBatchKey)));
+
+  has(item: MobileBatchItem): boolean {
+    return this.#keys.has(mobileBatchKey(item));
+  }
 }
 
 interface MobileState {
@@ -89,20 +95,14 @@ export const mobileState = $state<MobileState>({
   fabExpanded: false
 });
 
-export const mobileBatchSelection = $state<MobileBatchSelectionState>({
-  active: false,
-  items: []
-});
+export const mobileBatchSelection = new MobileBatchSelection();
 
 export function mobileBatchKey(item: MobileBatchItem): string {
   return `${item.kind}:${item.id}`;
 }
 
 export function isMobileBatchSelected(item: MobileBatchItem): boolean {
-  const key = mobileBatchKey(item);
-  return mobileBatchSelection.items.some(
-    (selected) => mobileBatchKey(selected) === key
-  );
+  return mobileBatchSelection.has(item);
 }
 
 export function setMobileBatchSelection(items: MobileBatchItem[]) {
