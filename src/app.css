@@ -819,6 +819,22 @@ body.dv-tab-dragging
 
 .milkdown {
   padding: 1.25rem 5px;
+  isolation: isolate;
+}
+/* The blinking caret is a layer of its own and the first child of the note.
+ * Unless it is drawn last, WebKit checks the whole note after it for overlap,
+ * on each key. */
+.ProseMirror .prosemirror-virtual-cursor {
+  z-index: 1;
+}
+/* The rest of Crepe's chrome beside the note has a z-index of its own. */
+.milkdown
+  > :is(
+    .milkdown-block-handle,
+    .milkdown-drop-indicator,
+    .milkdown-latex-inline-edit
+  ) {
+  z-index: 1;
 }
 
 /* Body-level layer that hosts Crepe's slash menu (see
