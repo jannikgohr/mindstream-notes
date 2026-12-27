@@ -20,6 +20,8 @@ use crate::import::model::{
 use crate::import::read_ahead::{read_each, ReadAhead};
 use crate::import::source::{ImportSource, LoadedItem};
 use crate::notes::NoteKind;
+use crate::search::nfc;
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 /// Directories that are never note content. Dot-directories are skipped
@@ -69,6 +71,9 @@ pub struct MarkdownVaultSource {
     /// file's name up front. Built during the index walk, which is already
     /// visiting all of them.
     attachments_by_name: HashMap<String, String>,
+    /// Composed path → path, for each such file whose path is not composed.
+    /// macOS writes the `ü` of a file name as two characters.
+    decomposed_paths: HashMap<String, String>,
     notes: ReadAhead,
 }
 
@@ -79,6 +84,7 @@ impl MarkdownVaultSource {
             flavour,
             folder_ids: HashMap::new(),
             attachments_by_name: HashMap::new(),
+            decomposed_paths: HashMap::new(),
             notes: ReadAhead::default(),
         }
     }
@@ -109,8 +115,11 @@ impl ImportSource for MarkdownVaultSource {
                 // First one wins, so a deterministic sorted walk makes the
                 // choice between same-named files stable across runs.
                 self.attachments_by_name
-                    .entry(file_name(&relative).to_lowercase())
+                    .entry(name_key(&relative))
                     .or_insert_with(|| relative.clone());
+                if let Cow::Owned(composed) = nfc(&relative) {
+                    self.decomposed_paths.insert(composed, relative);
+                }
                 continue;
             }
             notes.push(relative);
@@ -143,12 +152,14 @@ impl ImportSource for MarkdownVaultSource {
             .clone()
             .unwrap_or_else(|| markdown::infer_title(body, &stem));
 
+        let body = links::html_images_to_markdown(body);
+
         // Rewrite `![[file.png]]` into ordinary image syntax BEFORE anything
         // else looks at the body: left alone, the wikilink pass would turn an
         // embedded image into a note link.
         let body = match self.flavour {
-            Flavour::Obsidian => self.expand_file_links(&item.locator, body),
-            Flavour::Gfm | Flavour::JoplinMarkdown => body.to_string(),
+            Flavour::Obsidian => self.expand_file_links(&item.locator, &body),
+            Flavour::Gfm | Flavour::JoplinMarkdown => body,
         };
 
         let mut tags = frontmatter.tags.clone();
@@ -336,8 +347,23 @@ impl MarkdownVaultSource {
         };
         dirs.into_iter()
             .filter_map(|dir| links::rebase(dir, path))
-            .find(|candidate| self.files.is_file(candidate))
+            .find_map(|candidate| self.existing_file(candidate))
             .or_else(|| self.attachment_by_name(path))
+    }
+
+    /// The file at `path`, in whichever Unicode form it is stored.
+    fn existing_file(&self, path: String) -> Option<String> {
+        if self.files.is_file(&path) {
+            return Some(path);
+        }
+        let composed = nfc(&path);
+        self.decomposed_paths
+            .get(composed.as_ref())
+            .cloned()
+            .or_else(|| match composed {
+                Cow::Owned(path) => self.files.is_file(&path).then_some(path),
+                Cow::Borrowed(_) => None,
+            })
     }
 
     /// Obsidian's name-based attachment lookup. Returns `None` for every other
@@ -346,9 +372,7 @@ impl MarkdownVaultSource {
         if self.flavour != Flavour::Obsidian {
             return None;
         }
-        self.attachments_by_name
-            .get(&file_name(target).to_lowercase())
-            .cloned()
+        self.attachments_by_name.get(&name_key(target)).cloned()
     }
 
     /// Find every link in the body that points at a real non-markdown file
@@ -391,6 +415,11 @@ fn parent_dir(relative: &str) -> Option<&str> {
 
 fn file_name(relative: &str) -> String {
     relative.rsplit('/').next().unwrap_or(relative).to_string()
+}
+
+/// What a file is looked up by when only its name is known.
+fn name_key(path: &str) -> String {
+    nfc(&file_name(path)).to_lowercase()
 }
 
 fn file_stem(relative: &str) -> String {

@@ -17,6 +17,7 @@ use std::ops::Range;
 
 use super::mime;
 use super::model::{AliasTier, ItemIndex, UnresolvedLinks};
+use crate::search::nfc;
 
 /// Note ids are `note_<uuid>` — entirely within `[A-Za-z0-9_-]`, which needs
 /// no percent-encoding, so the href can be built by concatenation and
@@ -127,9 +128,11 @@ impl LinkIndex {
 ///
 /// Windows and macOS vaults are case-insensitive, so a link written
 /// `[[readme]]` must find `README.md`. Backslashes fold to forward slashes
-/// because a link authored on Windows can carry either.
+/// because a link authored on Windows can carry either. macOS writes `ü` in a
+/// file name as two characters, a link has one.
 fn normalize_key(raw: &str) -> String {
-    raw.trim()
+    nfc(raw)
+        .trim()
         .trim_start_matches("./")
         .replace('\\', "/")
         .to_lowercase()
@@ -142,7 +145,7 @@ fn normalize_key(raw: &str) -> String {
 pub fn normalize_title(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut last_was_space = true;
-    for ch in raw.chars() {
+    for ch in nfc(raw).chars() {
         let mapped = if ch == '_' || ch == '-' || ch.is_whitespace() {
             ' '
         } else if ch.is_alphanumeric() {
@@ -489,10 +492,12 @@ pub(crate) fn wikilink_length(text: &str) -> Option<usize> {
     Some(inner.lines().next()?.find("]]")? + 4)
 }
 
-/// One `[text](target "title")` in a body's prose.
+/// One `[text](target "title")` in a body's prose, or the definition
+/// `[text]: target "title"` that reference links take their target from.
 pub(crate) struct InlineLink<'a> {
-    /// Written as `![text](target)`.
+    /// Written as `![text](target)`, or defines the target of an image.
     pub is_image: bool,
+    is_definition: bool,
     pub text: &'a str,
     /// The target as the body writes it, without the `<…>` that may enclose
     /// it. [`target_spellings`] has the paths it can mean.
@@ -502,12 +507,12 @@ pub(crate) struct InlineLink<'a> {
     /// From the `(` to the end of the target, neither the `(` nor a title
     /// included.
     target_range: Range<usize>,
-    /// The end of the link, after its `)`.
+    /// The end of the link, after its `)`. For a definition, of its target.
     end: usize,
 }
 
 /// Every inline link in `body`, by where they end, so a picture comes before
-/// the link it is the text of.
+/// the link it is the text of. The definitions follow.
 ///
 /// Links in code and escaped links are left out. Targets follow CommonMark
 /// and also hold what vaults write although CommonMark forbids it: spaces, as
@@ -520,17 +525,28 @@ pub(crate) fn inline_links(body: &str) -> Vec<InlineLink<'_>> {
     }
 
     let mut links = Vec::new();
-    let Some(last_close) = body.rfind(')').filter(|_| body.contains("](")) else {
+    if !body.contains("](") && !body.contains("]:") {
         return links;
-    };
+    }
+    let last_close = body.rfind(')').unwrap_or(0);
     let bytes = body.as_bytes();
-    let mut blocks = code_blocks(body).into_iter().peekable();
+    let blocks = code_blocks(body);
+    let definitions = definitions(body, &blocks);
+    // Each label a reference uses, and whether a picture does.
+    let mut used_labels: HashMap<String, bool> = HashMap::new();
+    let mut next_definitions = definitions.iter().peekable();
+    let mut blocks = blocks.into_iter().peekable();
     let mut openers: Vec<Opener> = Vec::new();
     let mut i = 0usize;
     while i < bytes.len() {
         if let Some(block) = blocks.next_if(|block| block.start <= i) {
             openers.clear();
             i = i.max(block.end);
+            continue;
+        }
+        if let Some(definition) = next_definitions.next_if(|next| next.text_start <= i + 1) {
+            openers.clear();
+            i = i.max(definition.end);
             continue;
         }
         match bytes[i] {
@@ -558,11 +574,17 @@ pub(crate) fn inline_links(body: &str) -> Vec<InlineLink<'_>> {
                 let opener = openers.pop();
                 let target = (bytes.get(i + 1) == Some(&b'(') && i < last_close)
                     .then(|| parse_target(body, i + 2))
-                    .flatten();
-                if let (Some(opener), Some((target, end))) = (opener, target) {
+                    .flatten()
+                    .filter(|(_, end)| {
+                        next_definitions
+                            .peek()
+                            .is_none_or(|next| *end < next.text_start)
+                    });
+                if let (Some(opener), Some((target, end))) = (&opener, target) {
                     if !opener.escaped && !target.is_empty() {
                         links.push(InlineLink {
                             is_image: opener.is_image,
+                            is_definition: false,
                             text: &body[opener.text_start..i],
                             target: strip_angle_brackets(&body[target.clone()]),
                             text_start: opener.text_start,
@@ -573,13 +595,304 @@ pub(crate) fn inline_links(body: &str) -> Vec<InlineLink<'_>> {
                     i = end;
                     continue;
                 }
+                if let Some(opener) = opener.filter(|o| !o.escaped && !definitions.is_empty()) {
+                    // `[text][label]`, `[label][]`, or `[label]` alone.
+                    let label = body[i + 1..]
+                        .strip_prefix('[')
+                        .and_then(|rest| Some(&rest[..rest.find(']')?]))
+                        .filter(|label| !label.is_empty());
+                    if label.is_some() || opener.is_image {
+                        let label = label.unwrap_or(&body[opener.text_start..i]);
+                        *used_labels.entry(normalize_label(label)).or_default() |= opener.is_image;
+                    }
+                }
             }
             b'\n' if is_blank_line(body, i + 1) => openers.clear(),
             _ => {}
         }
         i += 1;
     }
+    for mut definition in definitions {
+        let used = used_labels.get(&normalize_label(definition.text));
+        definition.is_image = used == Some(&true);
+        // CommonMark has no spaces there without `<…>`, so a link has to ask
+        // for it: `[Anna]: I sent plan.pdf` is a line of a chat.
+        let is_plain = body[definition.target_range.clone()].starts_with('<')
+            || !definition.target.contains([' ', '\t']);
+        if is_plain || used.is_some() {
+            links.push(definition);
+        }
+    }
     links
+}
+
+/// The `[label]: target "title"` lines in `body` outside its code `blocks`.
+fn definitions<'a>(body: &'a str, blocks: &[Range<usize>]) -> Vec<InlineLink<'a>> {
+    let mut found = Vec::new();
+    if !body.contains("]:") {
+        return found;
+    }
+    let mut blocks = blocks.iter().peekable();
+    // A definition can't interrupt a paragraph.
+    let mut in_paragraph = false;
+    let mut start = 0usize;
+    while start < body.len() {
+        if let Some(block) = blocks.next_if(|block| block.start <= start) {
+            in_paragraph = false;
+            start = start.max(block.end);
+            continue;
+        }
+        let end = line_end(body, start);
+        let line = Line::parse(&body[start..end]);
+        let text_end = start + body[start..end].trim_end().len();
+        in_paragraph &= line.item_indent.is_none() && !line.text.is_empty();
+        let definition = (!in_paragraph)
+            .then(|| parse_definition(body, text_end - line.text.len()))
+            .flatten();
+        start = match definition {
+            Some(definition) => {
+                let end = line_end(body, definition.end);
+                found.push(definition);
+                end
+            }
+            None => {
+                in_paragraph = !line.text.is_empty() && !ends_paragraph(line.text);
+                end
+            }
+        };
+    }
+    found
+}
+
+/// No path is longer, and a paragraph on one line can be.
+const MAX_DEFINITION: usize = 4096;
+
+fn parse_definition(body: &str, at: usize) -> Option<InlineLink<'_>> {
+    let text_start = at + 1;
+    let line = body[at..line_end(body, at)].strip_prefix('[')?;
+    let text = &line[..line.find("]:")?];
+    if text.trim().is_empty() || text.starts_with('^') || text.contains(['[', ']']) {
+        return None;
+    }
+    let start = skip_whitespace(body, text_start + text.len() + 2)?;
+    let line = body[start..line_end(body, start)].trim_end();
+    if line.contains("](") || line.len() > MAX_DEFINITION {
+        return None;
+    }
+    // With a `)` after it the line ends like an inline link.
+    let closed = format!("{line})");
+    let length = match parse_target(&closed, 0) {
+        Some((target, end)) if end == closed.len() => target.end,
+        _ if line.is_empty() || line.starts_with('<') => return None,
+        _ => line.len(),
+    };
+    let target_range = start..start + length;
+    Some(InlineLink {
+        is_image: false,
+        is_definition: true,
+        text,
+        target: strip_angle_brackets(&body[target_range.clone()]),
+        text_start,
+        end: target_range.end,
+        target_range,
+    })
+}
+
+/// References match a definition whatever its case and spacing.
+fn normalize_label(label: &str) -> String {
+    let words: Vec<&str> = label.split_whitespace().collect();
+    words.join(" ").to_lowercase()
+}
+
+/// Turn each `<img src="…">` that names a local file into `![alt](src)`, as
+/// the rest of the import reads Markdown only. Joplin writes one for every
+/// resized picture. The size is lost.
+pub(crate) fn html_images_to_markdown(body: &str) -> String {
+    let starts_image = |at| {
+        body.get(at..at + 4)
+            .is_some_and(|tag: &str| tag.eq_ignore_ascii_case("<img"))
+    };
+    if !body.match_indices('<').any(|(at, _)| starts_image(at)) {
+        return body.to_string();
+    }
+    let mut edits = Vec::new();
+    let mut blocks = code_blocks(body).into_iter().peekable();
+    let bytes = body.as_bytes();
+    let mut in_html_block = false;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if let Some(block) = blocks.next_if(|block| block.start <= i) {
+            i = i.max(block.end);
+            continue;
+        }
+        if i == 0 || bytes[i - 1] == b'\n' {
+            let text = Line::parse(&body[i..line_end(body, i)]).text;
+            in_html_block = !text.is_empty() && (in_html_block || opens_html_block(text));
+        }
+        match bytes[i] {
+            b'\\' => i += 1,
+            b'`' => {
+                let prose_end = blocks.peek().map_or(body.len(), |block| block.start);
+                i = code_span_end(&body[..prose_end], i).unwrap_or_else(|end| end);
+                continue;
+            }
+            b'<' => {
+                if let Some(image) = parse_html_image(body, i) {
+                    if !image.src.is_empty() && !is_external(&image.src) {
+                        // Markdown in an HTML block is text up to a blank line.
+                        let gap = if in_html_block { "\n\n" } else { "" };
+                        let markdown = image.to_markdown();
+                        edits.push((i..image.end, format!("{gap}{markdown}{gap}")));
+                    }
+                    i = image.end;
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    apply_edits(body, edits)
+}
+
+struct HtmlImage {
+    src: String,
+    alt: String,
+    end: usize,
+}
+
+impl HtmlImage {
+    fn to_markdown(&self) -> String {
+        let escape = |text: &str, special: &[char]| {
+            text.chars().fold(String::new(), |mut out, ch| {
+                if special.contains(&ch) {
+                    out.push('\\');
+                }
+                out.push(ch);
+                out
+            })
+        };
+        let alt = self.alt.split_whitespace().collect::<Vec<_>>().join(" ");
+        let alt = escape(&alt, &['\\', '[', ']', '`']);
+        let src = escape(&self.src, &['\\', '<', '>', '`']);
+        if src.contains([' ', '\t', '(', ')', '\\']) {
+            format!("![{alt}](<{src}>)")
+        } else {
+            format!("![{alt}]({src})")
+        }
+    }
+}
+
+/// Parse the `<img …>` that starts at `at`, if one does.
+fn parse_html_image(body: &str, at: usize) -> Option<HtmlImage> {
+    let bytes = body.as_bytes();
+    let is_image = body.get(at..at + 4)?.eq_ignore_ascii_case("<img")
+        && (bytes.get(at + 4)?.is_ascii_whitespace() || bytes[at + 4] == b'/');
+    if !is_image {
+        return None;
+    }
+    let until = |from: usize, ends: &[u8]| {
+        let is_end = |b: &u8| b.is_ascii_whitespace() || ends.contains(b);
+        Some(from + bytes[from..].iter().position(is_end)?)
+    };
+    let (mut src, mut alt) = (None, None);
+    let mut i = at + 4;
+    loop {
+        i = skip_whitespace(body, i)?;
+        match bytes.get(i)? {
+            b'<' => return None,
+            b'/' => i += 1,
+            b'>' => {
+                let text = |raw: Option<&str>| {
+                    let raw = raw.unwrap_or_default().trim();
+                    quick_xml::escape::unescape(raw)
+                        .map_or_else(|_| raw.to_string(), |text| text.into_owned())
+                };
+                return Some(HtmlImage {
+                    src: text(src).replace(['\n', '\r'], ""),
+                    alt: text(alt),
+                    end: i + 1,
+                });
+            }
+            _ => {
+                let name = &body[i..until(i, b"=>/")?];
+                let equals = skip_whitespace(body, i + name.len())?;
+                if bytes.get(equals) != Some(&b'=') {
+                    i += name.len();
+                    continue;
+                }
+                let start = skip_whitespace(body, equals + 1)?;
+                let value = match bytes.get(start)? {
+                    quote @ (b'"' | b'\'') => {
+                        let rest = &body[start + 1..];
+                        let value = &rest[..rest.find(char::from(*quote))?];
+                        i = start + value.len() + 2;
+                        value
+                    }
+                    _ => {
+                        i = until(start, b">")?;
+                        &body[start..i]
+                    }
+                };
+                if name.eq_ignore_ascii_case("src") {
+                    src.get_or_insert(value);
+                } else if name.eq_ignore_ascii_case("alt") {
+                    alt.get_or_insert(value);
+                }
+            }
+        }
+    }
+}
+
+/// Does CommonMark take this line and those up to a blank one as HTML? A block
+/// element does it anywhere, any other tag when it is all the line has.
+fn opens_html_block(text: &str) -> bool {
+    let Some(tag) = text.strip_prefix('<') else {
+        return false;
+    };
+    let tag = tag.strip_prefix('/').unwrap_or(tag);
+    let name = &tag[..tag
+        .find(|ch: char| !ch.is_ascii_alphanumeric())
+        .unwrap_or(tag.len())];
+    let is_block_element = matches!(
+        name.to_ascii_lowercase().as_str(),
+        "article"
+            | "aside"
+            | "blockquote"
+            | "center"
+            | "dd"
+            | "details"
+            | "div"
+            | "dl"
+            | "dt"
+            | "figcaption"
+            | "figure"
+            | "footer"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "header"
+            | "li"
+            | "main"
+            | "nav"
+            | "ol"
+            | "p"
+            | "section"
+            | "summary"
+            | "table"
+            | "tbody"
+            | "td"
+            | "tfoot"
+            | "th"
+            | "thead"
+            | "tr"
+            | "ul"
+    );
+    let is_alone = !name.is_empty() && tag.find('>') == Some(tag.len() - 1);
+    is_block_element || (is_alone && !name.eq_ignore_ascii_case("img"))
 }
 
 /// Point each inline link at what `replacement` returns for it, and leave the
@@ -927,7 +1240,10 @@ fn rewrite_inline_links(
         if context.files.contains(link.target) {
             continue;
         }
-        let resolved = if options.evernote_links && link.target.starts_with("evernote:") {
+        let resolved = if options.evernote_links
+            && link.target.starts_with("evernote:")
+            && !link.is_definition
+        {
             let note_id = evernote_guid(link.target)
                 .and_then(|guid| index.resolve(&guid))
                 .or_else(|| index.resolve(link.text))
@@ -976,9 +1292,10 @@ fn rewrite_inline_links(
         if let Some(note_id) = resolved {
             stats.resolved += 1;
             // A note link has no title, so one after the target goes.
+            let close = if link.is_definition { "" } else { ")" };
             edits.push((
                 link.target_range.start..link.end,
-                format!("{})", note_href(&note_id)),
+                format!("{}{close}", note_href(&note_id)),
             ));
         }
     }

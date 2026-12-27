@@ -550,6 +550,171 @@ fn a_file_link_reaches_the_file_it_names() {
 }
 
 #[test]
+fn an_html_picture_imports_its_file() {
+    for (html, markdown) in [
+        (
+            "a <img src=\"a b.png\" width=\"300\"> b",
+            "a ![]({Notes/a b.png}) b",
+        ),
+        (
+            "<IMG width=300 alt='My [old] pic' src='a%20b.png'/>",
+            "![My \\[old\\] pic]({Notes/a b.png})",
+        ),
+        ("<img\n  src=c&amp;d.png\n>", "![]({Notes/c&d.png})"),
+        ("| <img src=\"a b.png\"> |", "| ![]({Notes/a b.png}) |"),
+        (
+            "[<img src=\"a b.png\">](c&d.png)",
+            "[![]({Notes/a b.png})]({Notes/c&d.png})",
+        ),
+        // Markdown inside an HTML block is text up to a blank line.
+        (
+            "<p align=\"center\">\n<img src=\"a b.png\">\n</p>",
+            "<p align=\"center\">\n\n\n![]({Notes/a b.png})\n\n\n</p>",
+        ),
+    ] {
+        for kind in [
+            ImportSourceKind::Obsidian,
+            ImportSourceKind::Gfm,
+            ImportSourceKind::JoplinMarkdown,
+        ] {
+            let (body, report) = import_note(kind, html, &["Notes/a b.png", "Notes/c&d.png"]);
+            assert_eq!((body.as_str(), report.attachments_missing), (markdown, 0));
+        }
+    }
+    for untouched in [
+        "`<img src=\"a b.png\">` \\<img src=\"a b.png\">\n\n```html\n<img src=\"a b.png\">\n```",
+        "<img src=\"https://example.com/a%20b.png\" width=\"300\">",
+        "<img alt=\"no source\"> <imgs src=\"a b.png\"> <img src=\"a b.png\"",
+    ] {
+        let (body, report) = import_note(ImportSourceKind::Gfm, untouched, &["Notes/a b.png"]);
+        assert_eq!((body.as_str(), report.attachments_missing), (untouched, 0));
+    }
+    let (_, report) = import_note(ImportSourceKind::Gfm, "<img src=\"gone 1.png\">", &[]);
+    assert_eq!(report.attachments_missing, 1);
+}
+
+#[test]
+fn a_resized_joplin_picture_reaches_its_file() {
+    let body =
+        format!("<img src=\":/{NOTE_B}\" alt=\"scan\" width=\"300\" class=\"jop-noMdConv\">");
+    let item = joplin_item("Note", &body, &[("id", NOTE_A), ("type_", "1")]);
+    let resource = joplin_item(
+        "pic.png",
+        "",
+        &[("id", NOTE_B), ("type_", "4"), ("file_extension", "png")],
+    );
+    let files = MemoryFiles::new(&[
+        (&format!("{NOTE_A}.md"), &item),
+        (&format!("{NOTE_B}.md"), &resource),
+        (&format!("resources/{NOTE_B}.png"), b"bytes"),
+    ]);
+    let store = MemoryStore::new();
+    let report = run(&store, ImportSourceKind::JoplinRaw, Box::new(files), "");
+    assert_eq!(report.attachments_imported, 1);
+    assert_eq!(body_with_files(&store, "Note").trim(), "![scan]({bytes})");
+}
+
+#[test]
+fn a_reference_link_imports_its_file() {
+    let file = "{Notes/a b.png}";
+    for (body, imported) in [
+        (
+            "![x][Pic]\n\n[pic]: a%20b.png",
+            format!("![x][Pic]\n\n[pic]: {file}"),
+        ),
+        (
+            "[pic]: <a b.png> \"Title\"\n![pic]",
+            format!("[pic]: {file} \"Title\"\n![pic]"),
+        ),
+        (
+            "[x][pic]\n\n- [pic]: a b.png 'Title'",
+            format!("[x][pic]\n\n- [pic]: {file} 'Title'"),
+        ),
+        (
+            "![x][]\n\n> [y]: gone.md\n> [x]: a%20b.png",
+            format!("![x][]\n\n> [y]: gone.md\n> [x]: {file}"),
+        ),
+        (
+            "[x]:\n  a%20b.png\n\n![x]",
+            format!("[x]:\n  {file}\n\n![x]"),
+        ),
+    ] {
+        let (body, report) = import_note(ImportSourceKind::Obsidian, body, &["Notes/a b.png"]);
+        assert_eq!(body, imported);
+        assert_eq!(report.attachments_missing, 0);
+    }
+    let (body, _) = import_note(
+        ImportSourceKind::Gfm,
+        "[Anna]: see [x](a b.png)",
+        &["Notes/a b.png"],
+    );
+    assert_eq!(body, format!("[Anna]: see [x]({file})"));
+    for (body, missing) in [
+        ("![x][a] [y][b]\n\n[a]: gone 1\n[b]: <gone 2.pdf>", 2),
+        ("[a]: https://example.com/a%20b.png\n[b]: #a.png", 0),
+        ("`[a]: a b.png`\n\n```\n[a]: a%20b.png\n```", 0),
+        // Not definitions: a paragraph goes on, a footnote, a line of a chat.
+        ("Text\n[a]: a%20b.png", 0),
+        ("[^1]: gone.pdf\n\n[Anna]: I sent plan.pdf", 0),
+    ] {
+        let (after, report) = import_note(ImportSourceKind::Obsidian, body, &["Notes/a b.png"]);
+        assert_eq!(
+            (after.as_str(), report.attachments_missing),
+            (body, missing)
+        );
+    }
+}
+
+#[test]
+fn a_reference_link_reaches_a_note() {
+    let files = MemoryFiles::new(&[
+        ("Note.md", b"[x][o]\n\n[o]: <My other.md> \"Title\""),
+        ("My other.md", b"x"),
+    ]);
+    let store = MemoryStore::new();
+    let report = run(&store, ImportSourceKind::Gfm, Box::new(files), "");
+    let (other, _) = store.note("My other");
+    assert_eq!(
+        store.note("Note").1,
+        format!("[x][o]\n\n[o]: mindstream://note/{other} \"Title\"")
+    );
+    assert_eq!(report.links_resolved, 1);
+}
+
+/// macOS writes a file name's `ü` as `u` and a combining mark.
+#[test]
+fn a_name_is_found_in_either_unicode_form() {
+    let (composed, decomposed) = ("\u{fc}", "u\u{308}");
+    for (written, stored) in [(composed, decomposed), (decomposed, composed)] {
+        let path = format!("files/{stored} 1.png");
+        for (kind, link) in [
+            (ImportSourceKind::Obsidian, format!("![[{written} 1.png]]")),
+            (
+                ImportSourceKind::Obsidian,
+                format!("![x](../files/{written} 1.png)"),
+            ),
+            (
+                ImportSourceKind::Gfm,
+                format!("![x](../files/{written} 1.png)"),
+            ),
+        ] {
+            let (body, report) = import_note(kind, &link, &[&path]);
+            assert_eq!(report.attachments_missing, 0, "{link}");
+            assert!(body.ends_with(&format!("({{{path}}})")), "{body}");
+        }
+
+        let note = format!("[[{written}ber]]");
+        let files = MemoryFiles::new(&[
+            ("Note.md", note.as_bytes()),
+            (&format!("{stored}ber.md"), b"x"),
+        ]);
+        let store = MemoryStore::new();
+        let report = run(&store, ImportSourceKind::Obsidian, Box::new(files), "");
+        assert_eq!(report.links_resolved, 1, "{note}");
+    }
+}
+
+#[test]
 fn a_note_with_a_similar_title_takes_no_link() {
     let files = MemoryFiles::new(&[
         ("Note.md", b"[[foo.pdf]] [x](foo.pdf) [y](Foo#Bar)"),

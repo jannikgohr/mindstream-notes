@@ -408,7 +408,7 @@ fn all_present(terms: &[String], fields: &[&str]) -> bool {
         .all(|t| fields.iter().any(|f| f.contains(t.as_str())))
 }
 
-fn nfc(s: &str) -> Cow<'_, str> {
+pub(crate) fn nfc(s: &str) -> Cow<'_, str> {
     if is_nfc(s) {
         Cow::Borrowed(s)
     } else {

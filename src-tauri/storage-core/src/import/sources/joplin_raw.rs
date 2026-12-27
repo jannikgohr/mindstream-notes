@@ -194,10 +194,12 @@ impl ImportSource for JoplinRawSource {
             .ok_or_else(|| AppError::InvalidArg(format!("unreadable item {}", item.locator)))?;
         let joplin_id = raw.field("id").unwrap_or_default().to_string();
 
+        let body = links::html_images_to_markdown(&raw.body);
+
         // Resource references are `:/<id>` just like note links; which one it
         // is depends purely on whether the id names a resource.
         let mut attachments: Vec<AttachmentRef> = Vec::new();
-        let _ = links::rewrite_outside_code(&raw.body, |prose| {
+        let _ = links::rewrite_outside_code(&body, |prose| {
             for (at, _) in prose.match_indices(":/") {
                 let id: String = prose[at + 2..]
                     .chars()
@@ -223,7 +225,7 @@ impl ImportSource for JoplinRawSource {
                 note_id: item.note_id.clone(),
                 title: item.title.clone(),
                 folder_id: item.folder_id.clone(),
-                body: raw.body.clone(),
+                body,
                 tags: self
                     .tags_by_note
                     .get(&joplin_id)

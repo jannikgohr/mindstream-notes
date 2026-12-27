@@ -105,6 +105,10 @@ its file whether the name is written as it is, as in
 `![](Pasted image 1.png)`, encoded as `Pasted%20image%201.png`, or inside
 `<…>`.
 
+Reference links (`![photo][1]` with `[1]: photo.png` below) and pictures written
+as HTML (`<img src="photo.png">`) bring in their files too. A picture from an
+`<img>` loses its width and height, and so does an Obsidian embed.
+
 If a note names a file that the import can't find or read, the summary counts it
 as **named in a note but not found**, once per note. This covers every picture,
 and links whose name ends in a common file type such as `.pdf`. A web address
