@@ -159,6 +159,14 @@ impl Client {
             .into_result()
     }
 
+    /// Ask what a server tells anyone, within `timeout`. The request names no
+    /// token and no protocol level: a server on another level answers one
+    /// that names it with a refusal.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn get_open(&self, url: &str, timeout: Duration) -> Result<Response> {
+        self.imp.get_open(url, timeout).into_result()
+    }
+
     #[maybe_async]
     pub(crate) async fn post(&self, url: &str, body: Vec<u8>) -> Result<Response> {
         self.imp

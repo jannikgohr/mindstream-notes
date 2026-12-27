@@ -2,7 +2,7 @@
 //! sends nothing to a server on another level.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 
 use etebase::utils::randombytes;
@@ -14,70 +14,97 @@ use crate::db::open_memory_for_tests;
 const INFO: &str = "/api/v1/mindstream/info/";
 
 /// What the fake server answers `/mindstream/info/` with.
+#[derive(Clone, Copy)]
 enum Info {
     Protocol(u32),
     Status(u16, &'static str),
     HangUp,
 }
 
+type Seen = Arc<Mutex<Vec<(usize, String)>>>;
+
+/// What was asked, without the connections.
+fn asked(seen: &Seen) -> Vec<String> {
+    let seen = seen.lock().unwrap();
+    seen.iter().map(|(_, request)| request.clone()).collect()
+}
+
 /// A server that answers the info request, takes any signup, refuses
-/// everything else, and writes down every request it was sent.
-fn fake_server(info: Info) -> (String, Arc<Mutex<Vec<String>>>) {
+/// everything else, and writes down every request it was sent, each with
+/// the connection it came on.
+fn fake_server(info: Info) -> (String, Seen) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
     let log = seen.clone();
     std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            let mut parts = line.split_whitespace();
-            let request = format!("{} {}", parts.next().unwrap(), parts.next().unwrap());
-            let mut length = 0;
-            loop {
-                let mut header = String::new();
-                reader.read_line(&mut header).unwrap();
-                if header.trim().is_empty() {
-                    break;
-                }
-                if let Some((name, value)) = header.split_once(':') {
-                    if name.eq_ignore_ascii_case("content-length") {
-                        length = value.trim().parse().unwrap();
-                    }
-                }
-            }
-            let mut sent = vec![0; length];
-            reader.read_exact(&mut sent).unwrap();
-            log.lock().unwrap().push(request.clone());
-
-            let (status, body) = if request == format!("GET {INFO}") {
-                match info {
-                    Info::Protocol(level) => (
-                        200,
-                        format!(
-                            r#"{{"server":"mindstream-server","version":"9.9.9","protocol":{level},"signup":"open"}}"#
-                        )
-                        .into_bytes(),
-                    ),
-                    Info::Status(status, body) => (status, body.as_bytes().to_vec()),
-                    Info::HangUp => continue,
-                }
-            } else if request.ends_with("/authentication/signup/") {
-                (200, signed_up(&sent))
-            } else {
-                (500, b"not in this test".to_vec())
-            };
-            let head = format!(
-                "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            let _ = stream.write_all(head.as_bytes());
-            let _ = stream.write_all(&body);
+        for (connection, stream) in listener.incoming().enumerate() {
+            let log = log.clone();
+            std::thread::spawn(move || answer(stream.unwrap(), connection, info, &log));
         }
     });
     (url, seen)
+}
+
+/// Answer the requests of one connection until the client closes it.
+fn answer(mut stream: TcpStream, connection: usize, info: Info, log: &Seen) {
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+            return;
+        }
+        let mut parts = line.split_whitespace();
+        let request = format!("{} {}", parts.next().unwrap(), parts.next().unwrap());
+        let mut length = 0;
+        let mut names_level = None;
+        loop {
+            let mut header = String::new();
+            reader.read_line(&mut header).unwrap();
+            if header.trim().is_empty() {
+                break;
+            }
+            if let Some((name, value)) = header.split_once(':') {
+                if name.eq_ignore_ascii_case("content-length") {
+                    length = value.trim().parse().unwrap();
+                }
+                if name.eq_ignore_ascii_case("mindstream-protocol") {
+                    names_level = value.trim().parse::<u32>().ok();
+                }
+            }
+        }
+        let mut sent = vec![0; length];
+        reader.read_exact(&mut sent).unwrap();
+        log.lock().unwrap().push((connection, request.clone()));
+
+        let (status, body) = if request == format!("GET {INFO}") {
+            match info {
+                // As the server does, whose answer then has no level in it.
+                Info::Protocol(level) if names_level.is_some_and(|named| named != level) => {
+                    (426, b"another level".to_vec())
+                }
+                Info::Protocol(level) => (
+                    200,
+                    format!(
+                        r#"{{"server":"mindstream-server","version":"9.9.9","protocol":{level},"signup":"open"}}"#
+                    )
+                    .into_bytes(),
+                ),
+                Info::Status(status, body) => (status, body.as_bytes().to_vec()),
+                Info::HangUp => return,
+            }
+        } else if request.ends_with("/authentication/signup/") {
+            (200, signed_up(&sent))
+        } else {
+            (500, b"not in this test".to_vec())
+        };
+        let head = format!(
+            "HTTP/1.1 {status} X\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        );
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.write_all(&body);
+    }
 }
 
 /// The answer to a signup. The account keeps the user and the token, and a
@@ -129,6 +156,11 @@ fn signed_up_at(url: &str) -> Account {
 
 /// A signed-in device, and what the sync it starts sends to the server.
 fn sync_against(info: Info) -> (Result<SyncDelta, RunError>, Vec<String>) {
+    let (result, seen) = sync_seen_by(info);
+    (result, asked(&seen))
+}
+
+fn sync_seen_by(info: Info) -> (Result<SyncDelta, RunError>, Seen) {
     let (url, seen) = fake_server(info);
     let account = signed_up_at(&url);
     seen.lock().unwrap().clear();
@@ -138,8 +170,7 @@ fn sync_against(info: Info) -> (Result<SyncDelta, RunError>, Vec<String>) {
         server_url: url,
     };
     let result = check_and_run(&db, &account, &session, None);
-    let requests = seen.lock().unwrap().clone();
-    (result, requests)
+    (result, seen)
 }
 
 fn refusal(result: Result<SyncDelta, RunError>) -> Option<String> {
@@ -177,6 +208,16 @@ fn a_server_on_this_apps_level_is_synced_with() {
     assert!(requests.len() > 1, "the sync stopped after the check");
 }
 
+/// The check used a connection of its own, and a sync that finds nothing
+/// new spent more time connecting than asking.
+#[test]
+fn a_sync_goes_on_over_the_connection_it_checked_the_server_on() {
+    let (_, seen) = sync_seen_by(Info::Protocol(2));
+    let seen = seen.lock().unwrap();
+    assert!(seen.len() > 1);
+    assert!(seen.iter().all(|(on, _)| *on == seen[0].0), "{seen:?}");
+}
+
 #[test]
 fn a_server_that_does_not_answer_is_offline() {
     let (result, requests) = sync_against(Info::HangUp);
@@ -212,7 +253,7 @@ fn a_sync_checks_the_server_its_account_is_on() {
 
     let _ = check_and_run(&open_memory_for_tests(), &account, &sign_in.info, None);
 
-    assert_eq!(seen_by_old.lock().unwrap()[0], format!("GET {INFO}"));
+    assert_eq!(asked(&seen_by_old)[0], format!("GET {INFO}"));
     assert!(seen_by_new.lock().unwrap().is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -396,16 +396,6 @@ pub fn end_session_locally(app: &AppHandle, ended: &SignIn) {
     }
 }
 
-/// Refuse a server on another protocol level than this app's before a
-/// signed-in device writes to it outside a sync, see [`account::check_server`].
-/// Signed out, there is nothing to check.
-pub fn check_session_server(app: &AppHandle) -> AppResult<()> {
-    match read_session_info(app)? {
-        Some(info) => Ok(account::check_server(&info.server_url)?),
-        None => Ok(()),
-    }
-}
-
 pub fn try_restore(app: &AppHandle) -> AppResult<Option<Account>> {
     Ok(try_restore_signed_in(app)?.map(|(account, _)| account))
 }

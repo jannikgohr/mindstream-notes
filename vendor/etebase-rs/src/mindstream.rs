@@ -111,6 +111,16 @@ impl Mindstream {
         Self { client }
     }
 
+    /// What the server says about itself, as the status and body of its
+    /// answer. The requests that follow go over the same connection, so
+    /// asking first costs one round trip and no connection of its own.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn server_info(&self, timeout: std::time::Duration) -> Result<(u16, Vec<u8>)> {
+        let url = self.client.api_base.join("api/v1/mindstream/info/")?;
+        let res = self.client.get_open(url.as_str(), timeout)?;
+        Ok((res.status(), res.bytes().to_vec()))
+    }
+
     /// Ask for a ticket into the live room of an item
     ///
     /// # Arguments:
