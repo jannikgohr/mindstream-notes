@@ -96,9 +96,12 @@ fn the_rows_a_change_names_are_all_that_a_reload_would_show_differently() {
             let parent = folders[dice.roll(folders.len())].clone();
             folders.push(folder(&conn, Some(&parent)));
         }
+        // The dice pick by the order the rows were made in. The order of their
+        // random ids would make every run a different one.
+        let mut made = folders.clone();
         for n in 0..30 {
             let parent = folders.get(dice.roll(folders.len() + 2));
-            note(&conn, parent.map(String::as_str), n % 3 == 0);
+            made.push(note(&conn, parent.map(String::as_str), n % 3 == 0));
         }
         share(&conn, &folders[0], "admin", true);
         share(&conn, &folders[1], "read_write", false);
@@ -106,7 +109,7 @@ fn the_rows_a_change_names_are_all_that_a_reload_would_show_differently() {
 
         let mut shown = rows(&conn);
         for _ in 0..60 {
-            let ids: Vec<&String> = shown.keys().collect();
+            let ids: Vec<&String> = made.iter().filter(|id| shown.contains_key(*id)).collect();
             if ids.is_empty() {
                 break;
             }
