@@ -42,7 +42,7 @@
   } from '$lib/stores/tree.svelte';
   import { trashWithUndo } from '$lib/components/trash-with-undo';
   import { ui } from '$lib/state.svelte';
-  import { sortTree } from '$lib/sort';
+  import { sortOrderKey, sortTree } from '$lib/sort';
   import {
     nodesForDesktopSource,
     purgeableNotesIn,
@@ -61,6 +61,12 @@
     tagFilter
   } from '$lib/stores/tag-filter.svelte';
   import ContextMenu from '$lib/components/ContextMenu.svelte';
+  import { nodeKey } from '$lib/components/file-explorer-helpers';
+  import {
+    drawnKey,
+    rowList,
+    rowWindow
+  } from '$lib/components/row-window.svelte';
   import type { MenuItem } from '$lib/components/context-menu-types';
   import {
     createMenuBuilder,
@@ -216,6 +222,27 @@
     selectedFilterKey = filterKey;
     clearMobileBatchSelection();
   });
+  let listEl = $state<HTMLElement | null>(null);
+  // No rows while a message is in their place, so that the window measures
+  // them once they show.
+  const rows = $derived(rowList(tree.ready && !tree.error ? visible : []));
+  let pressed = $state<string | null>(null);
+  const drawnRows = rowWindow({
+    scroller: () => listEl,
+    rows: () => rows,
+    view: () =>
+      [
+        mobileState.view,
+        mobileState.displayMode,
+        mobileState.currentFolderId,
+        trashView.scope,
+        sortOrderKey(ui.sortStrategy, ui.sortDirection),
+        filterKey
+      ].join('\n'),
+    // A fling can move on before the browser ends the press, and tells only
+    // the row pressed. Without it a long press would go on and select it.
+    keep: () => [pressed]
+  });
   const visibleItems = $derived<MobileBatchItem[]>(
     visible.map((node) => ({ kind: node.kind, id: node.id }))
   );
@@ -339,6 +366,7 @@
 
   function beginLongPress(e: PointerEvent, node: TreeNode) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    pressed = nodeKey(node);
     clearLongPressTimer();
     longPressTimer = setTimeout(() => {
       suppressNextTap = true;
@@ -668,6 +696,7 @@
 </script>
 
 <div
+  bind:this={listEl}
   class:fab-space={reserveFabSpace}
   class="mobile-note-list flex-1 overflow-y-auto px-3 pt-3"
 >
@@ -755,75 +784,168 @@
       {/if}
     {:else if mobileState.displayMode === 'grid'}
       <div class="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2">
-        {#each visible as node (node.kind + ':' + node.id)}
-          {@const fav = node.kind === 'note' && isFavourite(node.id)}
-          {@const selected = isMobileBatchSelected(itemForNode(node))}
-          {@const noteKind =
-            node.kind === 'note' ? tree.notesById[node.id]?.note_kind : null}
-          <!-- Wrapper is a div so the favourite-toggle button can sit inside
+        {#each drawnRows.drawn(visible) as node (drawnKey(node))}
+          {#if node.kind === 'gap'}
+            <div class="col-span-full" style:height="{node.height}px"></div>
+          {:else}
+            {@const fav = node.kind === 'note' && isFavourite(node.id)}
+            {@const selected = isMobileBatchSelected(itemForNode(node))}
+            {@const noteKind =
+              node.kind === 'note' ? tree.notesById[node.id]?.note_kind : null}
+            <!-- Wrapper is a div so the favourite-toggle button can sit inside
              alongside the primary tap target without nesting <button>s. -->
-          {@const isOpen = node.kind === 'note' && node.id === openNoteId}
-          <div
-            class="relative h-32 rounded-lg border bg-card shadow-sm {isOpen
-              ? 'border-accent-brand'
-              : 'border-border'}"
-            class:ring-2={selected}
-            class:ring-ring={selected}
-          >
-            <button
-              type="button"
-              class="flex h-full w-full flex-col items-start gap-1.5 rounded-lg p-3 pr-11 text-left hover:bg-accent/50"
-              onclick={() => handleNodePress(node)}
-              onpointerdown={(e) => beginLongPress(e, node)}
-              onpointerup={cancelLongPress}
-              onpointerleave={cancelLongPress}
-              onpointercancel={cancelLongPress}
-              oncontextmenu={(e) => e.preventDefault()}
+            {@const isOpen = node.kind === 'note' && node.id === openNoteId}
+            <div
+              data-row={nodeKey(node)}
+              class="relative h-32 rounded-lg border bg-card shadow-sm {isOpen
+                ? 'border-accent-brand'
+                : 'border-border'}"
+              class:ring-2={selected}
+              class:ring-ring={selected}
             >
-              <span class="flex items-center gap-1.5">
-                {#if batchMode}
-                  {@render selectionToggle(node, selected)}
-                {/if}
-                {#if node.kind === 'folder'}
-                  <Folder class="size-5 text-folder-icon" />
-                {:else}
-                  <NoteKindIcon
-                    kind={noteKind}
-                    class="size-5 text-muted-foreground"
-                  />
-                {/if}
-              </span>
-              <span
-                class="line-clamp-2 max-w-full text-sm font-medium wrap-anywhere"
-                >{node.name}</span
+              <button
+                type="button"
+                class="flex h-full w-full flex-col items-start gap-1.5 rounded-lg p-3 pr-11 text-left hover:bg-accent/50"
+                onclick={() => handleNodePress(node)}
+                onpointerdown={(e) => beginLongPress(e, node)}
+                onpointerup={cancelLongPress}
+                onpointerleave={cancelLongPress}
+                onpointercancel={cancelLongPress}
+                oncontextmenu={(e) => e.preventDefault()}
               >
-              {#if node.kind === 'note'}
-                <span class="mt-auto text-xs text-muted-foreground">
-                  {previewFor(node.id)}
+                <span class="flex items-center gap-1.5">
+                  {#if batchMode}
+                    {@render selectionToggle(node, selected)}
+                  {/if}
+                  {#if node.kind === 'folder'}
+                    <Folder class="size-5 text-folder-icon" />
+                  {:else}
+                    <NoteKindIcon
+                      kind={noteKind}
+                      class="size-5 text-muted-foreground"
+                    />
+                  {/if}
                 </span>
-              {/if}
-            </button>
-            {#if !batchMode}
-              <div
-                class="absolute right-1 top-1 flex flex-col items-center gap-0.5"
-              >
+                <span
+                  class="line-clamp-2 max-w-full text-sm font-medium wrap-anywhere"
+                  >{node.name}</span
+                >
                 {#if node.kind === 'note'}
+                  <span class="mt-auto text-xs text-muted-foreground">
+                    {previewFor(node.id)}
+                  </span>
+                {/if}
+              </button>
+              {#if !batchMode}
+                <div
+                  class="absolute right-1 top-1 flex flex-col items-center gap-0.5"
+                >
+                  {#if node.kind === 'note'}
+                    <button
+                      type="button"
+                      class="grid size-10 place-items-center rounded-full text-muted-foreground hover:text-foreground"
+                      onclick={() => toggleFavourite(node.id)}
+                      aria-pressed={fav}
+                      aria-label={tUi(
+                        fav ? 'favourite.remove' : 'favourite.add'
+                      )}
+                      use:tooltip={tUi(
+                        fav ? 'favourite.remove' : 'favourite.add'
+                      )}
+                    >
+                      <FavouriteStar size={16} favourited={fav} />
+                    </button>
+                  {/if}
                   <button
                     type="button"
                     class="grid size-10 place-items-center rounded-full text-muted-foreground hover:text-foreground"
-                    onclick={() => toggleFavourite(node.id)}
-                    aria-pressed={fav}
-                    aria-label={tUi(fav ? 'favourite.remove' : 'favourite.add')}
-                    use:tooltip={tUi(
-                      fav ? 'favourite.remove' : 'favourite.add'
-                    )}
+                    onclick={(e) =>
+                      void openContextMenu(e, { kind: node.kind, id: node.id })}
+                    aria-label={tUi('fileTree.toolbar.more')}
+                    use:tooltip={tUi('fileTree.toolbar.more')}
                   >
-                    <FavouriteStar size={16} favourited={fav} />
+                    <MoreVertical class="size-4" />
                   </button>
+                </div>
+              {/if}
+            </div>
+          {/if}
+        {/each}
+      </div>
+    {:else}
+      <ul class="flex flex-col">
+        {#each drawnRows.drawn(visible) as node (drawnKey(node))}
+          {#if node.kind === 'gap'}
+            <li role="presentation" style:height="{node.height}px"></li>
+          {:else}
+            {@const fav = node.kind === 'note' && isFavourite(node.id)}
+            {@const selected = isMobileBatchSelected(itemForNode(node))}
+            {@const noteKind =
+              node.kind === 'note' ? tree.notesById[node.id]?.note_kind : null}
+            {@const isOpen = node.kind === 'note' && node.id === openNoteId}
+            <li
+              data-row={nodeKey(node)}
+              aria-setsize={visible.length}
+              aria-posinset={(rows.indexOf.get(nodeKey(node)) ?? 0) + 1}
+              class="flex w-full items-center gap-1 rounded-md {isOpen &&
+              !selected
+                ? 'bg-accent-brand/10'
+                : ''}"
+              class:bg-accent={selected}
+            >
+              {#if batchMode}
+                {@render selectionToggle(node, selected, 'ml-1 shrink-0')}
+              {/if}
+              <button
+                type="button"
+                class="flex min-h-13 min-w-0 flex-1 items-center gap-3 rounded-md px-2 py-2 text-left hover:bg-accent"
+                aria-current={isOpen ? 'true' : undefined}
+                onclick={() => handleNodePress(node)}
+                onpointerdown={(e) => beginLongPress(e, node)}
+                onpointerup={cancelLongPress}
+                onpointerleave={cancelLongPress}
+                onpointercancel={cancelLongPress}
+                oncontextmenu={(e) => e.preventDefault()}
+              >
+                {#if node.kind === 'folder'}
+                  <Folder class="size-5 shrink-0 text-folder-icon" />
+                  <!-- As tall as a note's two lines of text at any system font
+                       size: rowWindow needs rows of one height. -->
+                  <span class="invisible -ml-3 flex w-0 flex-col">
+                    <span class="text-sm">&nbsp;</span>
+                    <span class="text-xs">&nbsp;</span>
+                  </span>
+                {:else}
+                  <NoteKindIcon
+                    kind={noteKind}
+                    class="size-5 shrink-0 text-muted-foreground"
+                  />
                 {/if}
+                <span class="flex min-w-0 flex-1 flex-col">
+                  <span class="truncate text-sm font-medium">{node.name}</span>
+                  {#if node.kind === 'note'}
+                    <span class="truncate text-xs text-muted-foreground">
+                      {previewFor(node.id)}
+                    </span>
+                  {/if}
+                </span>
+              </button>
+              {#if !batchMode && node.kind === 'note'}
                 <button
                   type="button"
-                  class="grid size-10 place-items-center rounded-full text-muted-foreground hover:text-foreground"
+                  class="grid size-11 shrink-0 place-items-center rounded-full text-muted-foreground hover:text-foreground"
+                  onclick={() => toggleFavourite(node.id)}
+                  aria-pressed={fav}
+                  aria-label={tUi(fav ? 'favourite.remove' : 'favourite.add')}
+                  use:tooltip={tUi(fav ? 'favourite.remove' : 'favourite.add')}
+                >
+                  <FavouriteStar size={16} favourited={fav} />
+                </button>
+              {/if}
+              {#if !batchMode}
+                <button
+                  type="button"
+                  class="grid size-11 shrink-0 place-items-center rounded-full text-muted-foreground hover:text-foreground"
                   onclick={(e) =>
                     void openContextMenu(e, { kind: node.kind, id: node.id })}
                   aria-label={tUi('fileTree.toolbar.more')}
@@ -831,82 +953,9 @@
                 >
                   <MoreVertical class="size-4" />
                 </button>
-              </div>
-            {/if}
-          </div>
-        {/each}
-      </div>
-    {:else}
-      <ul class="flex flex-col">
-        {#each visible as node (node.kind + ':' + node.id)}
-          {@const fav = node.kind === 'note' && isFavourite(node.id)}
-          {@const selected = isMobileBatchSelected(itemForNode(node))}
-          {@const noteKind =
-            node.kind === 'note' ? tree.notesById[node.id]?.note_kind : null}
-          {@const isOpen = node.kind === 'note' && node.id === openNoteId}
-          <li
-            class="flex w-full items-center gap-1 rounded-md {isOpen &&
-            !selected
-              ? 'bg-accent-brand/10'
-              : ''}"
-            class:bg-accent={selected}
-          >
-            {#if batchMode}
-              {@render selectionToggle(node, selected, 'ml-1 shrink-0')}
-            {/if}
-            <button
-              type="button"
-              class="flex min-h-13 min-w-0 flex-1 items-center gap-3 rounded-md px-2 py-2 text-left hover:bg-accent"
-              aria-current={isOpen ? 'true' : undefined}
-              onclick={() => handleNodePress(node)}
-              onpointerdown={(e) => beginLongPress(e, node)}
-              onpointerup={cancelLongPress}
-              onpointerleave={cancelLongPress}
-              onpointercancel={cancelLongPress}
-              oncontextmenu={(e) => e.preventDefault()}
-            >
-              {#if node.kind === 'folder'}
-                <Folder class="size-5 shrink-0 text-folder-icon" />
-              {:else}
-                <NoteKindIcon
-                  kind={noteKind}
-                  class="size-5 shrink-0 text-muted-foreground"
-                />
               {/if}
-              <span class="flex min-w-0 flex-1 flex-col">
-                <span class="truncate text-sm font-medium">{node.name}</span>
-                {#if node.kind === 'note'}
-                  <span class="truncate text-xs text-muted-foreground">
-                    {previewFor(node.id)}
-                  </span>
-                {/if}
-              </span>
-            </button>
-            {#if !batchMode && node.kind === 'note'}
-              <button
-                type="button"
-                class="grid size-11 shrink-0 place-items-center rounded-full text-muted-foreground hover:text-foreground"
-                onclick={() => toggleFavourite(node.id)}
-                aria-pressed={fav}
-                aria-label={tUi(fav ? 'favourite.remove' : 'favourite.add')}
-                use:tooltip={tUi(fav ? 'favourite.remove' : 'favourite.add')}
-              >
-                <FavouriteStar size={16} favourited={fav} />
-              </button>
-            {/if}
-            {#if !batchMode}
-              <button
-                type="button"
-                class="grid size-11 shrink-0 place-items-center rounded-full text-muted-foreground hover:text-foreground"
-                onclick={(e) =>
-                  void openContextMenu(e, { kind: node.kind, id: node.id })}
-                aria-label={tUi('fileTree.toolbar.more')}
-                use:tooltip={tUi('fileTree.toolbar.more')}
-              >
-                <MoreVertical class="size-4" />
-              </button>
-            {/if}
-          </li>
+            </li>
+          {/if}
         {/each}
       </ul>
     {/if}

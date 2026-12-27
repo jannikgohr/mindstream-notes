@@ -86,6 +86,32 @@ test('every row action has an icon', async ({ page }) => {
   }
 });
 
+test('folders and notes keep one row height with enlarged text', async ({
+  page
+}) => {
+  await page.goto('/');
+  // As Android's font size setting does: larger text, everything else as is.
+  await page.addStyleTag({
+    content:
+      '.mobile-note-list .text-sm { font-size: 28px }' +
+      '.mobile-note-list .text-xs { font-size: 24px }'
+  });
+  const heights = (name: string) =>
+    page
+      .locator('.mobile-note-list li')
+      .filter({ has: page.getByRole('button', { name }) })
+      .evaluateAll((rows) =>
+        rows.map((row) => row.getBoundingClientRect().height)
+      );
+  await expect(
+    page.locator('.mobile-note-list').getByRole('button', { name: /Welcome/ })
+  ).toBeVisible();
+  const [note] = await heights('Welcome');
+  expect(note).toBeGreaterThan(52);
+  // The list only draws the rows in view and counts on this.
+  expect(await heights('Personal')).toEqual([note]);
+});
+
 test('the export submenu opens in place on a phone', async ({ page }) => {
   const menu = await openRowMenu(page);
   await menu.getByRole('menuitem', { name: 'Export' }).click();

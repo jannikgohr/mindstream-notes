@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { flushSync } from 'svelte';
+import { flushSync, tick } from 'svelte';
 import type { Collection, NoteSummary } from '$lib/api';
 import { composeTree } from '$lib/api/tree';
 import { purgeMany } from '$lib/api/tree-batch';
@@ -10,6 +10,7 @@ import { tree } from '$lib/stores/tree.svelte';
 import MobileNoteList from './MobileNoteList.svelte';
 import {
   clearMobileBatchSelection,
+  mobileBatchSelection,
   mobileState,
   setMobileBatchSelection,
   type MobileBatchItem
@@ -28,6 +29,11 @@ vi.mock('$lib/components/confirm-dialog.svelte', () => ({
   alert: vi.fn(),
   confirm: vi.fn(async () => true)
 }));
+
+// See FileExplorer.svelte.test.ts.
+Object.defineProperty(Comment, Symbol.hasInstance, {
+  value: (node: unknown) => (node as Node | null)?.nodeType === 8
+});
 
 const T = '2024-01-01T00:00:00Z';
 
@@ -152,6 +158,104 @@ describe('MobileNoteList trash', () => {
       );
     } finally {
       clearTagFilter();
+    }
+  });
+});
+
+describe('MobileNoteList with a long folder', () => {
+  it("draws the rows near the view, says each one's place and selects them all", async () => {
+    seed(
+      [sharedFolder('team', 'read_write')],
+      Array.from({ length: 300 }, (_, i) =>
+        note(`note ${String(i).padStart(3, '0')}`, 'team')
+      )
+    );
+    tree.ready = true;
+    mobileState.currentFolderId = 'team';
+    showSelection([{ kind: 'note', id: 'note 000' }]);
+
+    const rows = screen.getAllByRole('listitem');
+    expect(rows.length).toBeLessThan(120);
+    expect(rows.at(-1)!.textContent).toContain('note 299');
+    expect(rows.at(-1)!.getAttribute('aria-posinset')).toBe('300');
+    expect(rows[0].getAttribute('aria-setsize')).toBe('300');
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Select all' }));
+    expect(mobileBatchSelection.items).toHaveLength(300);
+  });
+
+  it('keeps a pressed row that a fling scrolled away, to end the press', async () => {
+    let scrolled = 0;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(
+      function (this: Element) {
+        const row = this.hasAttribute('data-row');
+        return { top: row ? -scrolled : 0, height: 52 } as DOMRect;
+      }
+    );
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(520);
+    seed(
+      [sharedFolder('team', 'read_write')],
+      Array.from({ length: 300 }, (_, i) =>
+        note(`note ${String(i).padStart(3, '0')}`, 'team')
+      )
+    );
+    tree.ready = true;
+    mobileState.currentFolderId = 'team';
+    try {
+      const { container } = render(MobileNoteList, { onOpenNote: () => {} });
+      const row = (name: string) =>
+        screen.queryByRole('button', { name: new RegExp(`^${name}`) });
+      const pressed = row('note 005')!;
+      await fireEvent.pointerDown(pressed);
+      scrolled = 150 * 52;
+      await fireEvent.scroll(container.querySelector('.mobile-note-list')!);
+      expect(row('note 150')).not.toBeNull();
+      expect(row('note 006')).toBeNull();
+      expect(row('note 005')).toBe(pressed);
+      await fireEvent.pointerCancel(pressed);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('measures the grid once the notes are there, and skips whole lines of it', async () => {
+    // Three columns of 128 px cards, 8 px apart, 10 lines in view.
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({
+      top: 0,
+      height: 128
+    } as DOMRect);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(
+      1360
+    );
+    vi.spyOn(window, 'getComputedStyle').mockReturnValue({
+      display: 'grid',
+      gridTemplateColumns: '100px 100px 100px',
+      rowGap: '8px'
+    } as CSSStyleDeclaration);
+    mobileState.displayMode = 'grid';
+    mobileState.currentFolderId = 'team';
+    tree.ready = false;
+    try {
+      const { container } = render(MobileNoteList, { onOpenNote: () => {} });
+      seed(
+        [sharedFolder('team', 'read_write')],
+        Array.from({ length: 301 }, (_, i) => note(`note ${i}`, 'team'))
+      );
+      flushSync();
+      tree.ready = true;
+      await tick();
+      const cards = container.querySelectorAll('[data-row]').length;
+      const gaps = [
+        ...container.querySelectorAll<HTMLElement>('.col-span-full')
+      ];
+      expect(gaps).toHaveLength(1);
+      // Line 101 holds the last card alone and is always drawn.
+      const drawnLines = (cards - 1) / 3;
+      expect(Number.isInteger(drawnLines)).toBe(true);
+      expect(gaps[0].style.height).toBe(`${(100 - drawnLines) * 136 - 8}px`);
+    } finally {
+      vi.restoreAllMocks();
+      mobileState.displayMode = 'list';
     }
   });
 });
