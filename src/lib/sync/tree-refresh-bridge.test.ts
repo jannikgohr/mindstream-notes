@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { listen, handlers, isTauri, loadTree, applyNoteChange } = vi.hoisted(
-  () => ({
+const { listen, handlers, isTauri, loadTree, applyNoteChange, reloadFollows } =
+  vi.hoisted(() => ({
+    reloadFollows: vi.fn((_orElse: () => void) => false),
     handlers: {} as Record<string, (p: unknown) => void>,
     listen: vi.fn(
       (event: string, handler: (p: unknown) => void) =>
@@ -13,8 +14,7 @@ const { listen, handlers, isTauri, loadTree, applyNoteChange } = vi.hoisted(
     isTauri: vi.fn(() => false),
     loadTree: vi.fn().mockResolvedValue(undefined),
     applyNoteChange: vi.fn()
-  })
-);
+  }));
 
 vi.mock('$lib/api/core', async (importOriginal) => {
   const actual = await importOriginal<typeof import('$lib/api/core')>();
@@ -24,10 +24,16 @@ vi.mock('$lib/api/events', () => ({
   listen,
   TauriEventName: {
     NoteSummaryChanged: 'note-summary-changed',
-    SyncCompleted: 'sync-completed'
+    SyncCompleted: 'sync-completed',
+    TreeChanged: 'tree-changed'
   }
 }));
-vi.mock('$lib/stores/tree.svelte', () => ({ applyNoteChange, loadTree }));
+vi.mock('$lib/stores/tree.svelte', () => ({
+  applyNoteChange,
+  applyTreeChange: vi.fn(),
+  loadTree
+}));
+vi.mock('$lib/sync/runner', () => ({ reloadFollows }));
 
 import { installSyncTreeRefreshBridge } from './tree-refresh-bridge';
 
@@ -87,6 +93,29 @@ describe('installSyncTreeRefreshBridge', () => {
       tree_changed: false
     });
     expect(loadTree).not.toHaveBeenCalled();
+  });
+
+  it('leaves the reload to a sync that reloads when it ends', () => {
+    install();
+    let orElse!: () => void;
+    reloadFollows.mockImplementationOnce((reload) => {
+      orElse = reload;
+      return true;
+    });
+    handlers['sync-completed']?.({
+      report: {},
+      notes_pulled_ids: ['note_1'],
+      assets_pulled_ids: [],
+      tree_changed: true
+    });
+    expect(loadTree).not.toHaveBeenCalled();
+
+    // That sync failed, in a window hidden by now.
+    setVisibility('hidden');
+    orElse();
+    expect(loadTree).not.toHaveBeenCalled();
+    setVisibility('visible');
+    expect(loadTree).toHaveBeenCalledTimes(1);
   });
 
   it('waits until the window is seen again, then reloads once', () => {
