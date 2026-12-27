@@ -174,7 +174,36 @@ describe('resolveNoteIdByTitle', () => {
       })
     };
     expect(resolveNoteIdByTitle('plan')).toBe('live');
-    delete tree.notesById.live;
+    tree.notesById = { binned: tree.notesById.binned };
     expect(resolveNoteIdByTitle('plan')).toBeNull();
+  });
+
+  it('takes the note edited last among those of one title', () => {
+    tree.collectionsById = {};
+    tree.notesById = {
+      a: note('a', { title: 'Plan', modified: '2026-02-01T00:00:00Z' }),
+      b: note('b', { title: ' plan', modified: '2026-01-01T00:00:00Z' })
+    };
+    expect(resolveNoteIdByTitle('Plan ')).toBe('a');
+    const edited = { ...tree.notesById.b, modified: '2026-03-01T00:00:00Z' };
+    tree.patchNote('b', edited, true);
+    expect(resolveNoteIdByTitle('Plan')).toBe('b');
+  });
+
+  it('reads the titles once for every link until one changes', () => {
+    let reads = 0;
+    const counted = (id: string) => {
+      const row = note(id);
+      return Object.defineProperty(row, 'title', {
+        enumerable: true,
+        get: () => (reads++, `Title ${id}`)
+      });
+    };
+    const ids = Array.from({ length: 50 }, (_, i) => `n${i}`);
+    tree.collectionsById = {};
+    tree.notesById = Object.fromEntries(ids.map((id) => [id, counted(id)]));
+    const found = ids.map((id) => resolveNoteIdByTitle(`title ${id}`));
+    expect(found).toEqual(ids);
+    expect(reads).toBe(ids.length);
   });
 });

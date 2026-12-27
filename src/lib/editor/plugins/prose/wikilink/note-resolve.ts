@@ -6,6 +6,7 @@
  * which is why both directions live here.
  */
 
+import type { NoteSummary } from '$lib/api';
 import { isDeletedNote } from '$lib/stores/deleted-notes.svelte';
 import { tree } from '$lib/stores/tree.svelte';
 
@@ -48,15 +49,11 @@ export function resolveNoteTitleById(id: string, fallback: string): string {
  * same link can lead to different notes as titles are edited.
  */
 export function resolveNoteIdByTitle(title: string): string | null {
-  const wanted = title.trim().toLowerCase();
-  if (!wanted) return null;
-  let best: { id: string; modified: string } | null = null;
-  for (const note of Object.values(tree.notesById)) {
+  if (!title.trim()) return null;
+  let best: NoteSummary | null = null;
+  for (const note of tree.titled(title)) {
     if (!tree.isLive(note.id)) continue;
-    if (note.title.trim().toLowerCase() !== wanted) continue;
-    if (!best || note.modified > best.modified) {
-      best = { id: note.id, modified: note.modified };
-    }
+    if (!best || note.modified > best.modified) best = note;
   }
   return best?.id ?? null;
 }

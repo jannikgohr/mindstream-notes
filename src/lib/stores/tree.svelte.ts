@@ -36,6 +36,10 @@ import { flushPendingEditorSaves } from '$lib/editor/suspend-flush';
 import { tUi } from '$lib/settings/i18n.svelte';
 import { keepCreatedFolder, tagsForNewNote } from './tag-filter.svelte';
 
+function titleKey(title: string): string {
+  return title.trim().toLowerCase();
+}
+
 class TreeState {
   // Raw: plain JS objects without deep per-property proxies over every node
   // and summary, which made loading and traversing a large vault slow.
@@ -110,6 +114,24 @@ class TreeState {
       )
     )
   );
+
+  /** Note ids by title, as {@link titled} compares them. */
+  #idsByTitle = $derived.by(() => {
+    const ids = new Map<string, string[]>();
+    for (const note of Object.values(this.notesById)) {
+      const key = titleKey(note.title);
+      const same = ids.get(key);
+      if (same) same.push(note.id);
+      else ids.set(key, [note.id]);
+    }
+    return ids;
+  });
+
+  /** The notes called `title`, whatever its case, those in the trash too. */
+  titled(title: string): NoteSummary[] {
+    const ids = this.#idsByTitle.get(titleKey(title)) ?? [];
+    return ids.map((id) => this.notesById[id]);
+  }
 
   /** Whether the note or folder `id` exists and is out of the trash. */
   isLive(id: string): boolean {
