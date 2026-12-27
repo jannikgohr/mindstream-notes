@@ -1135,6 +1135,16 @@ impl EncryptedItem {
         self.content.chunks.iter().any(|x| x.1.is_none())
     }
 
+    /// About how many bytes the item takes in a request, its content
+    /// included. The names of the fields and the uids are the constant.
+    pub(crate) fn upload_size(&self) -> usize {
+        let chunks = self.content.chunks.iter();
+        let content: usize = chunks
+            .map(|ChunkArrayItem(uid, data)| uid.len() + data.as_ref().map_or(0, Vec::len))
+            .sum();
+        200 + self.encryption_key.as_ref().map_or(0, Vec::len) + self.content.meta.len() + content
+    }
+
     pub(crate) fn test_chunk_uids(&self) -> Vec<String> {
         self.content.chunks.iter().map(|x| x.0.clone()).collect()
     }

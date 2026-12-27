@@ -12,7 +12,7 @@ use std::time::Duration;
 use etebase::error::Error as ServerError;
 use etebase::{Account, InviteLink, RecoveryKey, SignupWith, User};
 use mindstream_sync_core::error::{from_server, AppResult as CoreResult};
-use mindstream_sync_core::server::{fetch_server_info, ServerInfo};
+use mindstream_sync_core::server::{fetch_server_info, parse_server_info, ServerInfo};
 use mindstream_sync_core::sync::is_auth_error;
 use qrcode::render::svg;
 use qrcode::QrCode;
@@ -429,8 +429,13 @@ pub(super) async fn compatible_server(server_url: &str) -> CoreResult<ServerInfo
 /// blocking pool. A session outlives an update of the app or the server, so
 /// a sync, a repair and a share action each ask again before they touch the
 /// server: one on another level takes what this app writes without a word.
-pub(crate) fn check_server(server_url: &str) -> CoreResult<()> {
-    tauri::async_runtime::block_on(compatible_server(server_url)).map(drop)
+/// The account's client asks, and keeps the connection for what follows.
+pub(crate) fn check_server(account: &Account) -> CoreResult<()> {
+    let (status, body) = account
+        .mindstream()
+        .server_info(SERVER_INFO_TIMEOUT)
+        .map_err(|e| from_server("server info", e))?;
+    parse_server_info(status, &body).map(drop)
 }
 
 #[cfg(test)]

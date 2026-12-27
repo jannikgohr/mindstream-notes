@@ -274,17 +274,21 @@ reaches the server stays out of closures: pages are walked with
   by one. The trap: a write in the group that passes over its own error can
   have lost the transaction, and what follows it would be stored alone. The
   sync then pushes the rows that changed (below) via
-  `ItemManager::transaction`, folders first. The pull's apply is the only
-  merge. Where a revision the push fetched is not the one this device last
-  merged (the `etag` of its `live` item), another device put it up after this
-  sync's pull: the push applies it as the pull would (`push::pull_unseen`)
+  `ItemManager::transaction`, folders first, in parts of at most 1,000 items
+  and about 8 MiB (`push::parts`): released servers refuse a request with
+  more than 10,000. Each part is acknowledged before the next goes up, so an
+  upload that is cut off loses one part, and attachments are read from the
+  database a part at a time. The pull's apply is the only merge. Where a
+  revision the push fetched is not the one this device last merged (the
+  `etag` of its `live` item), another device put it up after this sync's
+  pull: the push applies it as the pull would (`push::pull_unseen`)
   and that kind's push starts over from its rows. A transaction that fails
   with `Conflict` met one put up after the fetch. The server stores nothing
   then, and names the items it refused (`wrong_etag`): the push holds those
   back, sends the rest again at once, and the next pass takes in the held
   ones and starts over with them alone. Queued deletes split the same way.
-  Folders do not: a batch can swap two folders' places, so it goes up whole
-  or not at all, as do a move's two halves. A request the server or a proxy
+  Folders do not: a batch can swap two folders' places, so a part goes up
+  whole or not at all, as do a move's two halves. A request the server or a proxy
   refuses as too large (413, or a plan's `item_too_large`) is halved, first
   half first, until the parts go up; a single item refused waits with the
   space's notice, and the rest of the push goes on. Once a request was

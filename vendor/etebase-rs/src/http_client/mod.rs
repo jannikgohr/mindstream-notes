@@ -1,5 +1,5 @@
 use maybe_async::maybe_async;
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use url::Url;
 
@@ -19,6 +19,20 @@ pub use client_impl::Response;
 use fetch_client::Client as ReqwestImpl;
 #[cfg(not(target_arch = "wasm32"))]
 use reqwest_client::Client as ReqwestImpl;
+
+/// How long a request without a body may take, the answer included. A server
+/// that stops answering must not hold a sync forever.
+const TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The slowest upload that is waited for, in bytes a second.
+const SLOWEST_UPLOAD: usize = 64 * 1024;
+
+/// [`TIMEOUT`], and the time a body of `bytes` takes at [`SLOWEST_UPLOAD`].
+/// Without it, an attachment that takes longer than that to send could never
+/// be uploaded.
+fn timeout_for(bytes: usize) -> Duration {
+    TIMEOUT + Duration::from_secs((bytes / SLOWEST_UPLOAD) as u64)
+}
 
 /// The network client to use to interact with the Etebase server
 ///
@@ -143,6 +157,14 @@ impl Client {
             .get(url, self.auth_token.as_deref())
             .await
             .into_result()
+    }
+
+    /// Ask what a server tells anyone, within `timeout`. The request names no
+    /// token and no protocol level: a server on another level answers one
+    /// that names it with a refusal.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn get_open(&self, url: &str, timeout: Duration) -> Result<Response> {
+        self.imp.get_open(url, timeout).into_result()
     }
 
     #[maybe_async]

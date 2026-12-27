@@ -116,7 +116,7 @@ fn check_and_run(
     info: &auth::SessionInfo,
     seal: Option<&room_keys::Seal>,
 ) -> Result<SyncDelta, RunError> {
-    auth::account::check_server(&info.server_url).map_err(RunError::from_server_check)?;
+    auth::account::check_server(account).map_err(RunError::from_server_check)?;
     run(db, account, Some(&info.username), seal)
 }
 

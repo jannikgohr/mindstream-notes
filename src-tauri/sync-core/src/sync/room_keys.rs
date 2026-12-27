@@ -164,6 +164,27 @@ impl Learned {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+
+    /// Take in the keys of notes that went up. With a seal they are stored
+    /// already, and an older one learned here must not replace them later.
+    pub(super) fn pushed(&mut self, keys: Learned, stored: bool) {
+        if stored {
+            self.0.retain(|note_id, _| !keys.0.contains_key(note_id));
+        } else {
+            self.0.extend(keys.0);
+        }
+    }
+
+    /// Seal the keys and store them, in the caller's transaction.
+    pub(super) fn store(&self, conn: &Connection, seal: &Seal) -> AppResult<usize> {
+        let mut kept = 0;
+        for (note_id, key) in &self.0 {
+            let bytes = rmp_serde::to_vec_named(key)
+                .map_err(|e| AppError::InvalidArg(format!("encode room key revision: {e}")))?;
+            kept += store(conn, seal, note_id, &bytes)?;
+        }
+        Ok(kept)
+    }
 }
 
 /// Seal and keep what a sync learned. Later entries for the same note win,
@@ -180,12 +201,7 @@ pub fn keep(db: &Db, seal: Option<&Seal>, learned: Learned) -> AppResult<usize> 
     }
     db.with_conn_mut(|conn| {
         let tx = conn.transaction()?;
-        let mut kept = 0;
-        for (note_id, key) in &learned.0 {
-            let bytes = rmp_serde::to_vec_named(key)
-                .map_err(|e| AppError::InvalidArg(format!("encode room key revision: {e}")))?;
-            kept += store(&tx, seal, note_id, &bytes)?;
-        }
+        let kept = learned.store(&tx, seal)?;
         tx.commit()?;
         Ok(kept)
     })
@@ -324,6 +340,22 @@ mod tests {
         };
         assert_eq!(direct.open("n", &sealed), None);
         assert_eq!(format!("{:?}", seal_of(1)), "Seal(..)");
+    }
+
+    #[test]
+    fn a_pulled_key_does_not_replace_the_one_pushed_after_it() {
+        let db = open_memory_for_tests();
+        note(&db, "n");
+        let seal = seal_of(1);
+        let mut learned = Learned::default();
+        learned.note("n", &[1; 32], "uid", "pulled");
+        let mut sent = Learned::default();
+        sent.note("n", &KEY, "uid", "pushed");
+        db.with_conn(|conn| sent.store(conn, &seal)).unwrap();
+        learned.pushed(sent, true);
+        keep(&db, Some(&seal), learned).unwrap();
+        let kept = db.with_conn(|conn| load_revision(conn, &seal, "n", "uid", "pushed"));
+        assert_eq!(kept.unwrap().as_deref(), Some(&KEY[..]));
     }
 
     #[test]

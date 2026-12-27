@@ -12,10 +12,11 @@ use crate::error::{AppError, AppResult, CommandError, CommandResult};
 
 /// The account, after its server was found to speak this app's protocol.
 fn restore_required(app: &AppHandle) -> AppResult<Account> {
-    crate::auth::check_session_server(app)?;
-    crate::auth::try_restore(app)
+    let account = crate::auth::try_restore(app)
         .map_err(|e| AppError::InvalidArg(format!("restore session: {e}")))?
-        .ok_or_else(|| AppError::InvalidArg("not signed in".into()))
+        .ok_or_else(|| AppError::InvalidArg("not signed in".into()))?;
+    crate::auth::account::check_server(&account)?;
+    Ok(account)
 }
 
 /// Run `task` for the signed-in session on the blocking pool.
@@ -256,7 +257,9 @@ pub async fn claim_share_link(app: AppHandle, link: String) -> CommandResult<()>
         let info = crate::auth::read_session_info(&app)?;
         check_link_server(info.as_ref().map(|info| info.server_url.as_str()), &link)?;
         let signed_in = link_session(&app, &link)?;
-        crate::auth::check_session_server(&app)?;
+        if let Some((account, _)) = &signed_in {
+            crate::auth::account::check_server(account)?;
+        }
         let db = app.state::<Db>();
         let session = signed_in.as_ref().map(|(account, info)| Session {
             db: &db,

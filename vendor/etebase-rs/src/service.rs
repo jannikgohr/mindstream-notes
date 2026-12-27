@@ -7,6 +7,8 @@ use maybe_async::maybe_async;
 use std::convert::TryInto;
 use std::iter;
 use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Mutex;
 
 use crate::utils::{PRIVATE_KEY_SIZE, SALT_SIZE};
 use serde::{Deserialize, Serialize};
@@ -14,8 +16,9 @@ use serde::{Deserialize, Serialize};
 use super::{
     crypto::{derive_key, BoxCryptoManager, CryptoManager, LoginCryptoManager},
     encrypted_models::{
-        AccountCryptoManager, CollectionAccessLevel, CollectionCryptoManager, EncryptedCollection,
-        EncryptedItem, ItemCryptoManager, ItemMetadata, SignedInvitation, SignedInvitationContent,
+        AccountCryptoManager, ChunkArrayItem, CollectionAccessLevel, CollectionCryptoManager,
+        EncryptedCollection, EncryptedItem, ItemCryptoManager, ItemMetadata, SignedInvitation,
+        SignedInvitationContent,
     },
     error::{Error, Result},
     http_client::Client,
@@ -1247,16 +1250,8 @@ impl ItemManager {
     pub async fn download_content(&self, item: &mut Item) -> Result<()> {
         // FIXME: unnecessary copy
         let item_uid = item.uid().to_owned();
-        let item = &mut item.item;
-        for chunk in item.missing_chunks() {
-            chunk.1 = Some(
-                self.item_manager_online
-                    .chunk_download(&item_uid, &chunk.0, None)
-                    .await?,
-            );
-        }
-
-        Ok(())
+        let missing = item.item.missing_chunks();
+        download_chunks(&self.item_manager_online, &item_uid, missing).await
     }
 
     /// Load and return a cached [`Item`] object from a byte buffer obtained using
@@ -1288,6 +1283,57 @@ impl ItemManager {
     pub fn cache_save_with_content(&self, item: &Item) -> Result<Vec<u8>> {
         item.item.cache_save_with_content()
     }
+}
+
+/// How many chunks of one item are asked for at once. The server has no
+/// request for several, and an item of 40 MiB is about 2,000 of them.
+const CHUNKS_AT_ONCE: usize = 8;
+
+/// Fill in the content of `missing`. The first chunk that fails ends it.
+#[cfg(not(target_arch = "wasm32"))]
+fn download_chunks<'a>(
+    online: &ItemManagerOnline,
+    item_uid: &str,
+    missing: impl Iterator<Item = &'a mut ChunkArrayItem> + Send,
+) -> Result<()> {
+    let queue = Mutex::new(Some(missing));
+    let next = || queue.lock().unwrap().as_mut()?.next();
+    let work = || {
+        while let Some(chunk) = next() {
+            match online.chunk_download(item_uid, &chunk.0, None) {
+                Ok(content) => chunk.1 = Some(content),
+                Err(err) => {
+                    *queue.lock().unwrap() = None;
+                    return Err(err);
+                }
+            }
+        }
+        Ok(())
+    };
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..CHUNKS_AT_ONCE).map(|_| scope.spawn(work)).collect();
+        workers
+            .into_iter()
+            .map(|worker| worker.join().unwrap())
+            .fold(Ok(()), |all, one| all.and(one))
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn download_chunks<'a>(
+    online: &ItemManagerOnline,
+    item_uid: &str,
+    missing: impl Iterator<Item = &'a mut ChunkArrayItem>,
+) -> Result<()> {
+    use futures_util::{StreamExt, TryStreamExt};
+    futures_util::stream::iter(missing)
+        .map(|chunk| async move {
+            chunk.1 = Some(online.chunk_download(item_uid, &chunk.0, None).await?);
+            Ok(())
+        })
+        .buffer_unordered(CHUNKS_AT_ONCE)
+        .try_collect()
+        .await
 }
 
 /// An manager for managing user invitations to collections
@@ -1743,6 +1789,11 @@ impl Item {
     /// Check whether the item is marked as deleted
     pub fn is_deleted(&self) -> bool {
         self.item.is_deleted()
+    }
+
+    /// About how many bytes the item takes in a request that uploads it.
+    pub fn upload_size(&self) -> usize {
+        self.item.upload_size()
     }
 
     /// Check whether the item is missing content and should be downloaded

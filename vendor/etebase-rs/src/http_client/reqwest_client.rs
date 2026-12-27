@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use reqwest::{
     blocking::{Client as ReqwestClient, RequestBuilder},
     header,
@@ -6,32 +8,28 @@ use reqwest::{
 
 use crate::error::Result;
 
-use super::client_impl::Response;
+use super::{client_impl::Response, timeout_for, TIMEOUT};
 
 static APP_USER_AGENT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"),);
 
 pub(super) struct Client {
     req_client: ReqwestClient,
+    space_format: u32,
 }
 
 impl Client {
     pub fn new(client_name: &str, space_format: u32) -> Result<Self> {
-        let mut headers = header::HeaderMap::new();
-        headers.insert(
-            crate::mindstream::PROTOCOL_HEADER,
-            header::HeaderValue::from(crate::mindstream::PROTOCOL_LEVEL),
-        );
-        headers.insert(
-            crate::mindstream::FORMAT_HEADER,
-            header::HeaderValue::from(space_format),
-        );
         let req_client = ReqwestClient::builder()
             .user_agent(format!("{} {}", client_name, APP_USER_AGENT))
-            .default_headers(headers)
             .redirect(Policy::none())
+            .connect_timeout(TIMEOUT)
+            .timeout(TIMEOUT)
             .build()?;
 
-        Ok(Self { req_client })
+        Ok(Self {
+            req_client,
+            space_format,
+        })
     }
 
     fn with_auth_header(
@@ -49,6 +47,11 @@ impl Client {
 
     fn with_base_headers(&self, builder: RequestBuilder) -> RequestBuilder {
         builder
+            .header(
+                crate::mindstream::PROTOCOL_HEADER,
+                crate::mindstream::PROTOCOL_LEVEL,
+            )
+            .header(crate::mindstream::FORMAT_HEADER, self.space_format)
             .header(header::CONTENT_TYPE, "application/msgpack")
             .header(header::ACCEPT, "application/msgpack")
     }
@@ -68,6 +71,7 @@ impl Client {
     fn post_inner(&self, url: &str, auth_token: Option<&str>, body: Vec<u8>) -> Result<Response> {
         let req = self
             .prep_client(self.req_client.post(url), auth_token)
+            .timeout(timeout_for(body.len()))
             .body(body);
         let resp = req.send()?;
         let status = resp.status().as_u16();
@@ -78,6 +82,7 @@ impl Client {
     fn put_inner(&self, url: &str, auth_token: Option<&str>, body: Vec<u8>) -> Result<Response> {
         let req = self
             .prep_client(self.req_client.put(url), auth_token)
+            .timeout(timeout_for(body.len()))
             .body(body);
         let resp = req.send()?;
         let status = resp.status().as_u16();
@@ -88,6 +93,7 @@ impl Client {
     fn patch_inner(&self, url: &str, auth_token: Option<&str>, body: Vec<u8>) -> Result<Response> {
         let req = self
             .prep_client(self.req_client.patch(url), auth_token)
+            .timeout(timeout_for(body.len()))
             .body(body);
         let resp = req.send()?;
         let status = resp.status().as_u16();
@@ -110,6 +116,18 @@ impl Client {
             Ok(resp) => resp,
             Err(err) => Response::new_err(err),
         }
+    }
+
+    pub fn get_open(&self, url: &str, timeout: Duration) -> Response {
+        self.req_client
+            .get(url)
+            .timeout(timeout)
+            .send()
+            .and_then(|resp| {
+                let status = resp.status().as_u16();
+                Ok(Response::new(resp.bytes()?.to_vec(), status))
+            })
+            .unwrap_or_else(|err| Response::new_err(err.into()))
     }
 
     pub fn post(&self, url: &str, auth_token: Option<&str>, body: Vec<u8>) -> Response {

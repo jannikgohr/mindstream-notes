@@ -1,10 +1,8 @@
-use std::time::Duration;
-
 use reqwest::{header, Client as ReqwestClient, Method};
 
 use crate::error::Result;
 
-use super::client_impl::Response;
+use super::{client_impl::Response, timeout_for};
 
 /// Names the client to a Mindstream server where the browser keeps its own
 /// `User-Agent`.
@@ -47,9 +45,7 @@ impl Client {
         let mut req = self
             .req_client
             .request(method, url)
-            // The native client's default: a server that stops answering
-            // must not hold a sync forever.
-            .timeout(Duration::from_secs(30))
+            .timeout(timeout_for(body.as_ref().map_or(0, Vec::len)))
             .header(header::USER_AGENT, &self.client_name)
             .header(DEVICE_HEADER, &self.client_name)
             .header(header::CONTENT_TYPE, "application/msgpack")
