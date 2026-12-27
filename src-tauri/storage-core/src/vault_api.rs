@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use crate::error::{AppError, AppResult};
 use crate::{
     assets, collections, content_stats, demo_notes, favourites, handwriting, history, note_events,
-    note_links, notes, plugin_data, plugin_jobs, search, signatures, tree_batch,
+    note_links, notes, plugin_data, plugin_jobs, search, signatures, tree_batch, tree_change,
 };
 
 #[derive(Deserialize)]
@@ -365,14 +365,10 @@ pub fn dispatch_json(conn: &mut Connection, request: VaultRequest) -> AppResult<
         MoveMany {
             items,
             target_collection_id,
-        } => result(tree_batch::move_many_items(
-            conn,
-            items,
-            target_collection_id,
-        )?),
-        TrashMany { items } => result(tree_batch::trash_many_items(conn, items)?),
-        RestoreMany { items } => result(tree_batch::restore_many_items(conn, items)?),
-        PurgeMany { items } => result(tree_batch::purge_many_items(conn, items)?),
+        } => result(tree_change::move_many(conn, items, target_collection_id)?),
+        TrashMany { items } => result(tree_change::trash_many(conn, items)?),
+        RestoreMany { items } => result(tree_change::restore_many(conn, items)?),
+        PurgeMany { items } => result(tree_change::purge_many(conn, items)?),
         UploadDrawingAsset { input } => result(assets::upload(conn, input)?),
         FetchDrawingAsset { note_id, id } => result(assets::load_for_note(conn, &note_id, &id)?),
         ImportPdfNote { input } => result(assets::import_pdf_note_inner(conn, input)?),

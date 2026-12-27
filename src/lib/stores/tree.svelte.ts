@@ -1,9 +1,9 @@
 /**
  * Reactive file tree, hydrated from the Rust API.
  *
- * The store is the only place the rest of the app reads tree data from;
- * single-item mutations apply the returned metadata. Sync and subtree
- * mutations reload one database snapshot.
+ * The store is the only place the rest of the app reads tree data from.
+ * A mutation applies the rows its command returns, see `changeTree`; a sync
+ * reloads one database snapshot.
  *
  * IDs everywhere: collections and notes both have stable string ids. The
  * older name-based API has been retired; the only place a name is used
@@ -16,10 +16,11 @@ import type {
   CreateNoteInput,
   NoteKind,
   NoteSummary,
+  TreeChange,
   TreeItemRef,
   TreeNode
 } from '$lib/api';
-import { composeTree } from '$lib/api/tree';
+import { composeTree, type LoadedTree } from '$lib/api/tree';
 import { compareLabels } from '$lib/utils';
 import { runSync } from '$lib/sync/runner';
 import { extractPdfText } from '$lib/pdf/extract-text';
@@ -35,6 +36,10 @@ import { flushPendingEditorSaves } from '$lib/editor/suspend-flush';
 import { tUi } from '$lib/settings/i18n.svelte';
 import { keepCreatedFolder, tagsForNewNote } from './tag-filter.svelte';
 
+function titleKey(title: string): string {
+  return title.trim().toLowerCase();
+}
+
 class TreeState {
   // Raw: plain JS objects without deep per-property proxies over every node
   // and summary, which made loading and traversing a large vault slow.
@@ -43,9 +48,12 @@ class TreeState {
   #notesVersion = $state(0);
   #collectionsById: Record<string, Collection> = {};
   #collectionsVersion = $state(0);
-  /** Advances on every full snapshot load (or direct `tree.notesById = ...`
-   * assignment), never on in-place single-note patches. */
+  /** Advances when the notes are replaced (a snapshot load, a batch change),
+   * never on in-place single-note patches. */
   snapshotVersion = 0;
+  /** Advances with every change to what the tree holds, so that `changeTree`
+   * sees what happened next to its command. */
+  revision = 0;
   /** Advances on modified-only autosaves so views sorted by `modified` or
    * showing timestamps update without copying the map or invalidating
    * alphabetical/created sorts. */
@@ -66,6 +74,7 @@ class TreeState {
     this.#notesById = value;
     this.#notesVersion++;
     this.snapshotVersion++;
+    this.revision++;
   }
 
   get collectionsById(): Record<string, Collection> {
@@ -76,6 +85,7 @@ class TreeState {
   set collectionsById(value: Record<string, Collection>) {
     this.#collectionsById = value;
     this.#collectionsVersion++;
+    this.revision++;
   }
 
   /** Patch one note in place in O(1) without copying the map or advancing
@@ -87,12 +97,14 @@ class TreeState {
     } else {
       this.#notesVersion++;
     }
+    this.revision++;
   }
 
   /** Patch one collection in place in O(1) without copying the map. */
   patchCollection(id: string, next: Collection): void {
     this.#collectionsById[id] = next;
     this.#collectionsVersion++;
+    this.revision++;
   }
   /** Folders in the trash, themselves or through a folder above. */
   #trashedFolders = $derived(
@@ -102,6 +114,24 @@ class TreeState {
       )
     )
   );
+
+  /** Note ids by title, as {@link titled} compares them. */
+  #idsByTitle = $derived.by(() => {
+    const ids = new Map<string, string[]>();
+    for (const note of Object.values(this.notesById)) {
+      const key = titleKey(note.title);
+      const same = ids.get(key);
+      if (same) same.push(note.id);
+      else ids.set(key, [note.id]);
+    }
+    return ids;
+  });
+
+  /** The notes called `title`, whatever its case, those in the trash too. */
+  titled(title: string): NoteSummary[] {
+    const ids = this.#idsByTitle.get(titleKey(title)) ?? [];
+    return ids.map((id) => this.notesById[id]);
+  }
 
   /** Whether the note or folder `id` exists and is out of the trash. */
   isLive(id: string): boolean {
@@ -169,12 +199,11 @@ export async function ensureNoteLoaded(id: string): Promise<boolean> {
 
 async function doLoadTree(): Promise<void> {
   tree.error = null;
+  changedElsewhere = false;
   try {
     const result = await api.loadTree();
     if (pendingReload) return;
-    tree.tree = result.tree;
-    tree.notesById = result.notesById;
-    tree.collectionsById = result.collectionsById;
+    show(result);
     tree.unsupported = false;
     // The vault answered with its notes: this window owns it and may write.
     markVaultReady();
@@ -190,6 +219,12 @@ async function doLoadTree(): Promise<void> {
     markVaultUnavailable(tree.error);
     console.error('[tree] loadTree failed', err);
   }
+}
+
+function show(loaded: LoadedTree): void {
+  tree.tree = loaded.tree;
+  tree.notesById = loaded.notesById;
+  tree.collectionsById = loaded.collectionsById;
 }
 
 // A write that arrives before anything has loaded the vault loads it here.
@@ -211,18 +246,21 @@ export async function createNoteIn(
   pluginData?: CreateNoteInput['plugin_data'],
   sourceNoteId?: string
 ): Promise<string> {
-  const note = await api.createNote(
-    {
-      parent_collection_id: parentId,
-      title,
-      note_kind: noteKind,
-      body,
-      tags: normalizeTags([...tags]),
-      ...(pluginData ? { plugin_data: pluginData } : {})
-    },
-    sourceNoteId
+  const note = await changeTree(
+    () =>
+      api.createNote(
+        {
+          parent_collection_id: parentId,
+          title,
+          note_kind: noteKind,
+          body,
+          tags: normalizeTags([...tags]),
+          ...(pluginData ? { plugin_data: pluginData } : {})
+        },
+        sourceNoteId
+      ),
+    savedNote
   );
-  await applyNoteSummary(note);
   // Live collab keys live on the etebase server — the per-note crypto_key
   // doesn't exist locally until the first push, and the room id is the
   // etebase Item UID. Kicking off a sync now means the note can join its
@@ -256,13 +294,16 @@ export async function importPdfIn(
   const title =
     file.name.replace(/\.pdf$/i, '').trim() ||
     tUi('fileTree.fallback.pdfTitle');
-  const note = await api.importPdfNoteBytes({
-    parent_collection_id: parentId,
-    title,
-    bytes: raw,
-    tags: normalizeTags([...tags])
-  });
-  await applyNoteSummary(note);
+  const note = await changeTree(
+    () =>
+      api.importPdfNoteBytes({
+        parent_collection_id: parentId,
+        title,
+        bytes: raw,
+        tags: normalizeTags([...tags])
+      }),
+    savedNote
+  );
   // Index the PDF's text for cross-note search. Derived/local-only, so it
   // runs off the import path and failures are non-fatal (the background
   // sweep retries un-indexed PDFs later).
@@ -295,15 +336,9 @@ export async function renameNote(id: string, title: string): Promise<void> {
   if (inFlight) await loadTree();
 }
 
-/**
- * Put a note in the trash where it is. An open editor turns read-only once
- * its note is in the trash, and a read-only editor saves nothing, not even
- * on close. So whatever the editors still hold is saved first.
- */
+/** Put a note in the trash where it is. */
 export async function trashNote(id: string): Promise<void> {
-  await flushPendingEditorSaves();
-  await api.trashNote(id);
-  await loadTree();
+  await trashMany([{ kind: 'note', id }]);
 }
 
 /** A move into a trashed folder puts the note in the trash too. */
@@ -319,11 +354,11 @@ export async function moveNoteTo(
   targetCollectionId: string | null
 ): Promise<void> {
   await saveEditorsBeforeTrashing(targetCollectionId);
-  const note = await api.saveNote({
-    id: noteId,
-    parent_collection_id: targetCollectionId
-  });
-  await applyNoteSummary(note);
+  await changeTree(
+    () =>
+      api.saveNote({ id: noteId, parent_collection_id: targetCollectionId }),
+    savedNote
+  );
 }
 
 export async function moveManyTo(
@@ -331,9 +366,7 @@ export async function moveManyTo(
   targetCollectionId: string | null
 ): Promise<api.BatchCounts> {
   await saveEditorsBeforeTrashing(targetCollectionId);
-  const result = await api.moveMany(items, targetCollectionId);
-  await loadTree();
-  return result;
+  return changeTree(() => api.moveMany(items, targetCollectionId), rowsOf);
 }
 
 export async function setNoteBody(
@@ -369,6 +402,7 @@ export async function setNoteFavourite(
   if (existing) {
     tree.patchNote(id, { ...existing, favourite });
   }
+  broadcastTreeChange();
   if (inFlight) await loadTree();
 }
 
@@ -388,6 +422,7 @@ export async function setNoteTags(id: string, tags: string[]): Promise<void> {
       modified: new Date().toISOString()
     });
   }
+  broadcastTreeChange();
   if (inFlight) await loadTree();
 }
 
@@ -467,13 +502,14 @@ export async function createCollectionIn(
   parentId: string | null,
   name: string
 ): Promise<string> {
-  const c = await api.createCollection({
-    name,
-    parent_collection_id: parentId
-  });
-  tree.patchCollection(c.id, c);
-  keepCreatedFolder(c.id);
-  await finishLocalChange();
+  const c = await changeTree(async () => {
+    const folder = await api.createCollection({
+      name,
+      parent_collection_id: parentId
+    });
+    keepCreatedFolder(folder.id);
+    return folder;
+  }, savedFolder);
   return c.id;
 }
 
@@ -481,21 +517,14 @@ export async function renameCollection(
   id: string,
   name: string
 ): Promise<void> {
-  const collection = await api.updateCollection({ id, name });
-  tree.patchCollection(id, collection);
-  await finishLocalChange();
+  await changeTree(() => api.updateCollection({ id, name }), savedFolder);
 }
 
 export async function moveCollectionTo(
   collectionId: string,
   targetCollectionId: string | null
 ): Promise<void> {
-  await saveEditorsBeforeTrashing(targetCollectionId);
-  await api.updateCollection({
-    id: collectionId,
-    parent_collection_id: targetCollectionId
-  });
-  await loadTree();
+  await moveManyTo([{ kind: 'folder', id: collectionId }], targetCollectionId);
 }
 
 /** Put a folder in the trash where it is, with what is in it. */
@@ -510,6 +539,7 @@ export async function trashCollection(id: string): Promise<void> {
  */
 export async function leaveSharedCollection(id: string): Promise<void> {
   await api.leaveSharedCollection(id);
+  broadcastTreeChange();
   await loadTree();
 }
 
@@ -520,16 +550,21 @@ export async function leaveSharedCollection(id: string): Promise<void> {
  */
 export async function stopSharingCollection(id: string): Promise<void> {
   await api.stopSharingCollection(id);
+  broadcastTreeChange();
   await loadTree();
 }
 
+/**
+ * Put notes and folders in the trash where they are. An open editor turns
+ * read-only once its note is in the trash, and a read-only editor saves
+ * nothing, not even on close. So whatever the editors still hold is saved
+ * first.
+ */
 export async function trashMany(
   items: TreeItemRef[]
 ): Promise<api.BatchCounts> {
   await flushPendingEditorSaves();
-  const result = await api.trashMany(items);
-  await loadTree();
-  return result;
+  return changeTree(() => api.trashMany(items), rowsOf);
 }
 
 // ---------- Trash actions (operate on items already inside trash) ----------
@@ -541,8 +576,7 @@ export async function restoreNote(id: string): Promise<void> {
 
 /** Permanently delete a note from the database. */
 export async function purgeNote(id: string): Promise<void> {
-  await api.purgeNote(id);
-  await loadTree();
+  await purgeMany([{ kind: 'note', id }]);
 }
 
 /** Take a folder out of the trash, see `restore_many_items` in Rust. */
@@ -552,24 +586,15 @@ export async function restoreCollection(id: string): Promise<void> {
 
 /** Permanently delete a folder (cascades to its notes via FK). */
 export async function purgeCollection(id: string): Promise<void> {
-  await api.deleteCollection(id);
-  await loadTree();
+  await purgeMany([{ kind: 'folder', id }]);
 }
 
-export async function restoreMany(
-  items: TreeItemRef[]
-): Promise<api.BatchCounts> {
-  const result = await api.restoreMany(items);
-  await loadTree();
-  return result;
+export function restoreMany(items: TreeItemRef[]): Promise<api.BatchCounts> {
+  return changeTree(() => api.restoreMany(items), rowsOf);
 }
 
-export async function purgeMany(
-  items: TreeItemRef[]
-): Promise<api.BatchCounts> {
-  const result = await api.purgeMany(items);
-  await loadTree();
-  return result;
+export function purgeMany(items: TreeItemRef[]): Promise<api.BatchCounts> {
+  return changeTree(() => api.purgeMany(items), rowsOf);
 }
 
 /**
@@ -581,6 +606,7 @@ export async function emptyTrash(
 ): Promise<api.TrashCounts> {
   if (notes) return purgeMany(notes);
   const result = await api.emptyTrashCmd();
+  broadcastTreeChange();
   await loadTree();
   return result;
 }
@@ -614,6 +640,8 @@ export function applyNoteChange(change: NoteChange): void {
   );
   if (change.title !== undefined)
     tree.tree = renameNode(tree.tree, change.id, change.title);
+  // The load that runs may have read the vault before this change.
+  if (inFlight) void loadTree();
 }
 
 /** Stamp `modified` after an editor saved a note, in every window. */
@@ -627,6 +655,24 @@ function broadcastNoteChange(change: NoteChange): void {
   // Best-effort. This window receives it too and applies the same values.
   void emit(TauriEventName.NoteSummaryChanged, change).catch((err) =>
     console.debug('[tree] note change broadcast failed', err)
+  );
+}
+
+const thisWindow = Math.random();
+let changedElsewhere = false;
+
+/**
+ * Another window changed the tree, which this one shows from its next load
+ * on. Until then `changeTree` cannot patch: a note moved out of a folder in
+ * the other window is still inside it here.
+ */
+export function applyTreeChange(change: { window: number }): void {
+  if (change.window !== thisWindow) changedElsewhere = true;
+}
+
+function broadcastTreeChange(): void {
+  void emit(TauriEventName.TreeChanged, { window: thisWindow }).catch((err) =>
+    console.debug('[tree] tree change broadcast failed', err)
   );
 }
 
@@ -652,22 +698,79 @@ function renameNode(nodes: TreeNode[], id: string, name: string): TreeNode[] {
   return nodes;
 }
 
-/** Apply the command result without fetching every note and tag in the vault. */
-async function applyNoteSummary(note: api.SavedNote): Promise<void> {
+/** The rows a command changed and the ids of those it removed. */
+type ChangedRows = Pick<TreeChange, 'changed' | 'removed'>;
+
+const rowsOf = (change: TreeChange): ChangedRows => change;
+
+function savedNote(note: api.SavedNote): ChangedRows {
   const { body: _body, yrs_state: _state, ...summary } = note;
-  tree.patchNote(note.id, summary);
-  await finishLocalChange();
+  return {
+    changed: { collections: [], notes: [summary] },
+    removed: { collections: [], notes: [] }
+  };
 }
 
-async function finishLocalChange(): Promise<void> {
-  // Join an older read's follow-up, or recover a missing or failed snapshot.
+function savedFolder(folder: Collection): ChangedRows {
+  return {
+    changed: { collections: [folder], notes: [] },
+    removed: { collections: [], notes: [] }
+  };
+}
+
+/**
+ * Run a command that changes the vault and show the rows it answers with,
+ * without reading every note again. The answer is only as new as the
+ * command: when a load or another change ran next to it, either could be the
+ * newer one, so the tree reloads. It does after a change in another window
+ * too, see `applyTreeChange`.
+ */
+async function changeTree<T>(
+  command: () => Promise<T>,
+  rows: (answer: T) => ChangedRows
+): Promise<T> {
+  const before = tree.revision;
+  const answer = await command();
+  broadcastTreeChange();
   // `ready` only means a load attempt completed, even if it failed.
-  if (inFlight || !tree.ready || tree.error !== null) {
-    await loadTree();
-    return;
+  const reload =
+    inFlight ||
+    changedElsewhere ||
+    !tree.ready ||
+    tree.error !== null ||
+    tree.revision !== before ||
+    !showChange(rows(answer));
+  if (reload) await loadTree();
+  return answer;
+}
+
+/** False when a row is in a folder this window has not loaded yet. */
+function showChange({ changed, removed }: ChangedRows): boolean {
+  const next = composeTree(
+    withChanges(tree.collectionsById, changed.collections, removed.collections),
+    withChanges(tree.notesById, changed.notes, removed.notes)
+  );
+  const known = (row: Collection | NoteSummary) =>
+    row.parent_collection_id === null ||
+    row.parent_collection_id in next.collectionsById;
+  if (!changed.collections.every(known) || !changed.notes.every(known)) {
+    return false;
   }
-  tree.tree = composeTree(
-    Object.values(tree.collectionsById),
-    Object.values(tree.notesById)
-  ).tree;
+  show(next);
+  return true;
+}
+
+function withChanges<T extends { id: string }>(
+  byId: Record<string, T>,
+  changed: T[],
+  removed: string[]
+): T[] {
+  const now = new Map(changed.map((row) => [row.id, row]));
+  const gone = new Set(removed);
+  const rows: T[] = [];
+  for (const row of Object.values(byId)) {
+    if (!gone.has(row.id)) rows.push(now.get(row.id) ?? row);
+    now.delete(row.id);
+  }
+  return [...rows, ...now.values()];
 }

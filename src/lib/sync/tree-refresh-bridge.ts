@@ -10,22 +10,27 @@
  *
  * Installed once from the root layout. Rust compares the tree before and
  * after each sync, because a push-only sync still changes the `pushed` flags
- * the tree renders, so the report's pull counts can't tell. `loadTree`
- * coalesces concurrent callers, so overlapping with `runSync`'s own reload
- * costs nothing. A hidden window reloads once when it is shown.
+ * the tree renders, so the report's pull counts can't tell. While `runSync`
+ * waits for a sync the reload is left to it: two would read the vault twice.
+ * A hidden window reloads once when it is shown.
  */
 
 import { isTauri } from '$lib/api/core';
 import { browserStorageEnabled } from '$lib/browser/commands';
 import { listen, TauriEventName } from '$lib/api/events';
 import { deferWhileHidden } from '$lib/defer-while-hidden';
-import { applyNoteChange, loadTree } from '$lib/stores/tree.svelte';
+import { reloadFollows } from '$lib/sync/runner';
+import {
+  applyNoteChange,
+  applyTreeChange,
+  loadTree
+} from '$lib/stores/tree.svelte';
 
 export function installSyncTreeRefreshBridge(): () => void {
   if (!isTauri() && !browserStorageEnabled()) return () => {};
   const refresh = deferWhileHidden(() => void loadTree());
   const unlisten = listen(TauriEventName.SyncCompleted, (sync) => {
-    if (sync.tree_changed) refresh.request();
+    if (sync.tree_changed && !reloadFollows(refresh.request)) refresh.request();
   });
   // A rename or edit in a note window, or in the main window while a note
   // window is open. Each window holds its own tree, so the others would
@@ -33,9 +38,11 @@ export function installSyncTreeRefreshBridge(): () => void {
   const unlistenNotes = listen(TauriEventName.NoteSummaryChanged, (change) => {
     applyNoteChange(change);
   });
+  const unlistenTree = listen(TauriEventName.TreeChanged, applyTreeChange);
   return () => {
     refresh.dispose();
     void unlisten.then((off) => off());
     void unlistenNotes.then((off) => off());
+    void unlistenTree.then((off) => off());
   };
 }

@@ -17,7 +17,12 @@ import {
 
 vi.mock('$lib/api/tree-batch', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/api/tree-batch')>()),
-  purgeMany: vi.fn(async () => ({ notes: 0, folders: 0 }))
+  purgeMany: vi.fn(async () => ({
+    notes: 0,
+    folders: 0,
+    changed: { collections: [], notes: [] },
+    removed: { collections: [], notes: [] }
+  }))
 }));
 vi.mock('$lib/components/confirm-dialog.svelte', () => ({
   alert: vi.fn(),

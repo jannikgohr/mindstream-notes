@@ -707,18 +707,30 @@ fn derived_uuid(parts: &[&str]) -> uuid::Uuid {
     uuid::Builder::from_custom_bytes(bytes).into_uuid()
 }
 
+/// The columns [`row_to_summary`] reads.
+const SUMMARY_COLUMNS: &str = "id, parent_collection_id, title, position, created, modified,
+        trashed_at, space_id,
+        EXISTS(SELECT 1 FROM favourites f WHERE f.id = notes.id) AS favourite,
+        note_kind, payload_schema,
+        EXISTS(SELECT 1 FROM sync_items s
+                WHERE s.kind = 'note' AND s.row_id = notes.id AND s.state = 'live')
+            AS pushed";
+
+/// The note `id` as [`list`] gives it.
+pub fn summary(conn: &Connection, id: &str) -> AppResult<NoteSummary> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {SUMMARY_COLUMNS} FROM notes WHERE id = ?1"
+    ))?;
+    let summary = stmt.query_row(params![id], row_to_summary).optional()?;
+    let mut summary = summary.ok_or_else(|| AppError::NotFound(format!("note {id}")))?;
+    summary.tags = load_tags(conn, id)?;
+    Ok(summary)
+}
+
 pub fn load(conn: &Connection, id: &str) -> AppResult<Note> {
-    let mut stmt = conn.prepare(
-        "SELECT id, parent_collection_id, title, position, created, modified,
-                trashed_at, space_id,
-                EXISTS(SELECT 1 FROM favourites f WHERE f.id = notes.id) AS favourite,
-                note_kind, payload_schema,
-                EXISTS(SELECT 1 FROM sync_items s
-                        WHERE s.kind = 'note' AND s.row_id = notes.id AND s.state = 'live')
-                    AS pushed,
-                body, yrs_state, change_seq
-         FROM notes WHERE id = ?1",
-    )?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {SUMMARY_COLUMNS}, body, yrs_state, change_seq FROM notes WHERE id = ?1"
+    ))?;
     let row_data = stmt
         .query_row(params![id], |row| {
             let summary = row_to_summary(row)?;

@@ -1301,8 +1301,9 @@
 
   // Close dock panels whose backing note has been removed from the tree.
   // Covers the local permanent-delete paths (purgeNote / purgeCollection /
-  // emptyTrash all reload the tree) and remote pulls (`runSync` reloads
-  // the tree after sync, so a peer's hard-delete propagates the same way).
+  // emptyTrash all take the rows out of the tree) and remote pulls (`runSync`
+  // reloads the tree after sync, so a peer's hard-delete propagates the same
+  // way).
   // A note that moves into the trash, by itself or with its folder, closes
   // its tab as well.
   // Only the open tabs' notes are read, so a vault of any size costs the

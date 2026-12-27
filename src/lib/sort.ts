@@ -48,6 +48,17 @@ function alphabetical(a: TreeNode, b: TreeNode): number {
   return compareLabels(labelOf(a), labelOf(b));
 }
 
+/** The order `load_tree` lists rows in. Rows that compare equal otherwise,
+ *  such as two notes of one name, keep it whatever order they come in. */
+function listed(a: TreeNode, b: TreeNode): number {
+  if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1;
+  return (
+    a.position - b.position ||
+    compareStrings(a.name, b.name) ||
+    compareStrings(a.id, b.id)
+  );
+}
+
 function timestamp(
   node: TreeNode,
   field: 'created' | 'modified',
@@ -60,7 +71,7 @@ function timestamp(
   return item?.[field] ?? '';
 }
 
-function compareTimestamps(a: string, b: string): number {
+function compareStrings(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
@@ -74,12 +85,12 @@ function compareTimestamps(a: string, b: string): number {
 const COMPARATORS: Record<SortStrategy, Comparator> = {
   alphabetical,
   modified: (a, b, ctx) =>
-    compareTimestamps(
+    compareStrings(
       timestamp(a, 'modified', ctx),
       timestamp(b, 'modified', ctx)
     ) || alphabetical(a, b),
   created: (a, b, ctx) =>
-    compareTimestamps(
+    compareStrings(
       timestamp(a, 'created', ctx),
       timestamp(b, 'created', ctx)
     ) || alphabetical(a, b)
@@ -103,9 +114,9 @@ export function sortTree(
     // Folders always sort alphabetically inside their own bucket — the
     // strategy field "recently modified" is meaningless for them.
     if (foldersFirst && a.kind === 'folder' && b.kind === 'folder') {
-      return alphabetical(a, b) * factor;
+      return alphabetical(a, b) * factor || listed(a, b);
     }
-    return strategyCompare(a, b, ctx) * factor;
+    return strategyCompare(a, b, ctx) * factor || listed(a, b);
   };
 
   const sortLevel = (nodes: TreeNode[]): TreeNode[] =>
