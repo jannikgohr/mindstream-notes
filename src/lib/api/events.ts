@@ -197,7 +197,7 @@ export type TauriEvents = {
   /**
    * `true`: a running sync brought folders or notes and more may come. Sent
    * many times in a long pull. `false`: rows are out of their place until
-   * the sync ends. Mirrors `app_events::AppEvent::TreePulled`.
+   * the next `true` or the end. Mirrors `app_events::AppEvent::TreePulled`.
    */
   'tree-pulled': boolean;
   /**

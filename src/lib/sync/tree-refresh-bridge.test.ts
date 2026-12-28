@@ -270,6 +270,20 @@ describe('installSyncTreeRefreshBridge', () => {
       expect(loadTree).toHaveBeenCalledTimes(1);
     });
 
+    it('leaves a window alone that is shown while rows are out of their place', async () => {
+      install();
+      setVisibility('hidden');
+      pulled();
+      await vi.advanceTimersByTimeAsync(5_000);
+      handlers['tree-pulled'](false);
+      setVisibility('visible');
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(loadTree).not.toHaveBeenCalled();
+      pulled();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(loadTree).toHaveBeenCalledTimes(1);
+    });
+
     it('serves a window that opens in the middle', async () => {
       pulled();
       install();

@@ -274,6 +274,8 @@ pub struct SyncDelta {
     unfiled_seen: usize,
     /// The tree changed since it was last shown.
     to_show: bool,
+    /// The last thing said was `true`, and a load may still be to come.
+    shown: bool,
     /// Rows are out of their place until every space is pulled, so the tree
     /// is shown as it was until the sync ends.
     hold_tree: bool,
@@ -298,8 +300,19 @@ impl SyncDelta {
         self.unfiled_seen = self.unfiled.len();
         if std::mem::take(&mut self.to_show) && !self.hold_tree {
             pulled(true);
+            self.shown = true;
         }
         Ok(())
+    }
+
+    /// Say `false` until the next [`SyncDelta::show`], which says what was
+    /// here before as well. The folders that come next have no parent at
+    /// first.
+    fn pause_tree(&mut self, pulled: &dyn Fn(bool)) {
+        if std::mem::take(&mut self.shown) && !self.hold_tree {
+            pulled(false);
+            self.to_show = true;
+        }
     }
 
     /// Say `false` once: a load that was still to come would show rows out of
@@ -373,7 +386,7 @@ async fn open_vault(
 ///
 /// `pulled` hears `true` when folders and notes are here while the rest still
 /// comes, many times in a long pull, and `false` when the tree is not to be
-/// loaded again before the end.
+/// loaded before the next `true` or the end.
 #[maybe_async::maybe_async]
 pub async fn run(
     db: &Db,

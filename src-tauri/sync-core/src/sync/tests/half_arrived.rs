@@ -298,7 +298,7 @@ fn rows_without_their_place_wait_for_the_end() {
 }
 
 /// A shared folder shows whose it is from the start. This account's own is
-/// not shown before all of it is here.
+/// not shown before all of it is here, and what was shown before waits then.
 #[test]
 #[ignore = "needs a development sync server with open signup"]
 fn a_shared_folder_shows_as_what_it_is() {
@@ -322,13 +322,16 @@ fn a_shared_folder_shows_as_what_it_is() {
 
     let seen = |device: &Device| {
         let seen = std::cell::RefCell::new(Vec::new());
+        let waits = std::cell::RefCell::new(Vec::new());
         let synced = run(
             &device.db,
             &device.account.0,
             Some(&device.account.1),
             None,
             &|settled| {
-                assert!(settled);
+                if !settled {
+                    return waits.borrow_mut().push(device.holds());
+                }
                 let row = device.db.with_conn(|c| {
                     Ok(c.query_row(
                     "SELECT s.role, s.owner, s.shared_by_me, c.anchor, (SELECT COUNT(*) FROM notes)
@@ -346,15 +349,16 @@ fn a_shared_folder_shows_as_what_it_is() {
             },
         );
         assert!(synced.is_ok());
-        seen.into_inner()
+        (seen.into_inner(), waits.into_inner())
     };
     let name = Some(owner.1.clone());
-    let joined = seen(&Device::new(&member));
+    let (joined, _) = seen(&Device::new(&member));
     assert!(joined.len() > 3, "{}", joined.len());
     assert_eq!(joined[0].1, 0);
     for (top, _) in &joined {
         assert_eq!(*top, (Some("read_only".into()), name.clone(), false, true));
     }
-    let own = seen(&Device::new(&owner));
+    let (own, waits) = seen(&Device::new(&owner));
+    assert_eq!(waits, [["up"]]);
     assert_eq!(own, [((Some("admin".into()), name, true, true), 70)]);
 }

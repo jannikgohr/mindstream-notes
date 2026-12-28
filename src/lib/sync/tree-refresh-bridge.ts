@@ -40,9 +40,8 @@ const MAX_GAP_MS = 10_000;
 const QUIET_MS = 1_000;
 const INPUT = ['keydown', 'dragover', 'wheel', 'touchmove'] as const;
 
-/** Reloads the tree while a sync still brings notes. `whenShown` reloads a
- *  hidden window once it is seen. */
-function pacedRefresh(whenShown: () => void) {
+/** Reloads the tree while a sync still brings notes. */
+function pacedRefresh() {
   let more = false;
   let loading = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -50,18 +49,16 @@ function pacedRefresh(whenShown: () => void) {
   const onInput = () => (lastInput = performance.now());
   const input = { capture: true, passive: true };
   for (const type of INPUT) window.addEventListener(type, onInput, input);
+  const seen = deferWhileHidden(() => void next());
 
   function wait(ms: number) {
     timer = setTimeout(() => void next(), ms);
   }
   async function next() {
+    clearTimeout(timer);
     timer = undefined;
-    if (!more) return;
-    if (document.visibilityState !== 'visible') {
-      more = false;
-      whenShown();
-      return;
-    }
+    if (!more || loading) return;
+    if (document.visibilityState !== 'visible') return seen.request();
     const quietIn = lastInput + QUIET_MS - performance.now();
     if (quietIn > 0) return wait(quietIn);
     more = false;
@@ -78,13 +75,14 @@ function pacedRefresh(whenShown: () => void) {
       more = true;
       if (timer === undefined && !loading) wait(FIRST_MS);
     },
-    /** The end of the sync reloads the tree. */
+    /** Not before the next request. The end of the sync reloads the tree. */
     end() {
       more = false;
     },
     dispose() {
       more = false;
       clearTimeout(timer);
+      seen.dispose();
       for (const type of INPUT)
         window.removeEventListener(type, onInput, input);
     }
@@ -94,7 +92,7 @@ function pacedRefresh(whenShown: () => void) {
 export function installSyncTreeRefreshBridge(): () => void {
   if (!isTauri() && !browserStorageEnabled()) return () => {};
   const refresh = deferWhileHidden(() => void loadTree());
-  const pulled = pacedRefresh(refresh.request);
+  const pulled = pacedRefresh();
   const unlistenPulled = listen(TauriEventName.TreePulled, (settled) =>
     settled ? pulled.request() : pulled.end()
   );

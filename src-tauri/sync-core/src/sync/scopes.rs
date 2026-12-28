@@ -369,6 +369,7 @@ async fn pull_one_scope(
         seal,
         pulled: shows.then_some(show),
     };
+    delta.pause_tree(show);
     held.extend(pull_space(db, &open.im, &space, delta).await?);
 
     // The pull brings the root folder like any other, with a name and a
