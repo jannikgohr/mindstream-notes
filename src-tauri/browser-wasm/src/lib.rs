@@ -1,6 +1,7 @@
 //! Dedicated-worker binding for the SQLite compatibility proof and browser vault.
 #![cfg(target_arch = "wasm32")]
 
+mod backup_file;
 mod demo;
 mod files;
 mod receipts;
@@ -47,8 +48,8 @@ fn error(message: impl std::fmt::Display) -> JsValue {
     .unwrap_or_else(|_| JsValue::from_str("Could not encode storage error"))
 }
 
-/// Where a backup's snapshot lives while it is prepared. It takes a pool file
-/// of its own, separate from the vault.
+/// Where a vault with much free space is copied to for a backup. It takes a
+/// pool file of its own.
 const BACKUP_SNAPSHOT: &str = "/backup-snapshot.sqlite3";
 
 /// Where a backup waits for the user's choice in the import dialog.
@@ -91,9 +92,13 @@ fn open_current_connection(
 /// pool's default of 6 would not be enough.
 const POOL_CAPACITY: u32 = 8;
 
-/// The snapshot is read into Wasm memory whole, and a failed allocation aborts
-/// the worker, so a larger vault gets a clear refusal instead.
+/// A backup is prepared in memory, so a larger vault gets a clear refusal.
 const MAX_BACKUP_BYTES: i64 = 1 << 30;
+
+/// A backup copies the vault's file as it is, unless its free space is over a
+/// quarter of what is in use. Then a `VACUUM INTO` leaves that out first. It
+/// takes seconds for a large vault, but the copy could outgrow the memory.
+const FREE_SPACE_DIVISOR: i64 = 4;
 
 /// How long the worker is away from its messages at a time while it searches.
 const SEARCH_STEP_MS: f64 = 30.0;
@@ -118,15 +123,6 @@ pub fn set_device_name(name: String) {
     mindstream_sync_core::device::set_name(name);
     #[cfg(not(feature = "sync"))]
     let _ = name;
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct BrowserBackup {
-    manifest: String,
-    filename: String,
-    counts: backup::Counts,
-    account_present: bool,
 }
 
 /// Which pool a worker opens. Each has its own OPFS directory and lock.
@@ -416,11 +412,12 @@ impl BrowserDatabase {
         proof::read_marker(&*self.connection()?).map_err(error)
     }
 
-    /// A snapshot and manifest in the native backup format. A snapshot left
-    /// by an interrupted backup is replaced, and nothing stays behind.
-    pub fn backup(&mut self) -> Result<JsValue, JsValue> {
+    /// The vault's database as it is now, for [`backup_file::VaultCopy`]. It
+    /// still holds what a backup leaves out. A snapshot left by an interrupted
+    /// backup is replaced, and nothing stays behind.
+    pub fn backup(&mut self) -> Result<js_sys::Uint8Array, JsValue> {
         delete_scratch(&self.pool, BACKUP_SNAPSHOT);
-        let result = self.write_backup();
+        let result = self.copy_vault();
         delete_scratch(&self.pool, BACKUP_SNAPSHOT);
         result
     }
@@ -735,55 +732,38 @@ impl BrowserDatabase {
         delete_scratch(&self.pool, STAGED_BACKUP);
     }
 
-    fn write_backup(&mut self) -> Result<JsValue, JsValue> {
+    fn copy_vault(&self) -> Result<js_sys::Uint8Array, JsValue> {
         let conn = self.connection()?;
-        let bytes: i64 = conn
+        let (used, free): (i64, i64) = conn
             .query_row(
-                "SELECT (page_count - freelist_count) * page_size
+                "SELECT (page_count - freelist_count) * page_size, freelist_count * page_size
                  FROM pragma_page_count, pragma_freelist_count, pragma_page_size",
                 [],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .map_err(error)?;
-        if bytes > MAX_BACKUP_BYTES {
+        if used > MAX_BACKUP_BYTES {
             return Err(command_error(AppError::InvalidArg(
                 "This vault is too large to back up in a browser. Use Export vault instead.".into(),
             )));
         }
-        conn.execute(&format!("VACUUM INTO '{BACKUP_SNAPSHOT}'"), [])
-            .map_err(error)?;
-        let _ = conn.execute_batch("PRAGMA shrink_memory");
-
-        let mut snapshot = Connection::open(BACKUP_SNAPSHOT).map_err(error)?;
-        snapshot
-            .execute_batch(
-                "DROP TABLE IF EXISTS browser_write_receipts;
-                 DROP TABLE IF EXISTS browser_import_receipts;",
-            )
-            .map_err(error)?;
-        backup::leave_device_secrets_out(&snapshot).map_err(command_error)?;
-        // A browser ships no plugins, so none of them count as built in here.
-        backup::sanitize_snapshot(&mut snapshot, &BTreeSet::new(), &BTreeMap::new())
-            .map_err(command_error)?;
-        let mut manifest =
-            backup::Manifest::for_snapshot(&snapshot, env!("CARGO_PKG_VERSION"), None, None, None)
-                .map_err(command_error)?;
-        snapshot.close().map_err(|(_, err)| error(err))?;
-
-        let database = self.pool.export_db(BACKUP_SNAPSHOT).map_err(error)?;
-        manifest.data_db_sha256 = Some(asset_hash::content_hash(&database));
-        let report = to_js_json(&BrowserBackup {
-            manifest: serde_json::to_string_pretty(&manifest).map_err(error)?,
-            filename: backup::suggested_filename(),
-            counts: manifest.contents.counts,
-            account_present: manifest.account_present_at_export,
-        })?;
-        js_sys::Reflect::set(
-            &report,
-            &JsValue::from_str("database"),
-            &js_sys::Uint8Array::from(database.as_slice()),
-        )?;
-        Ok(report)
+        // No request leaves a transaction open. One that did would have half
+        // a change in the file.
+        if !conn.is_autocommit() {
+            return Err(error("A change is still being written"));
+        }
+        let file = if free > used / FREE_SPACE_DIVISOR {
+            conn.execute(&format!("VACUUM INTO '{BACKUP_SNAPSHOT}'"), [])
+                .map_err(error)?;
+            let _ = conn.execute_batch("PRAGMA shrink_memory");
+            BACKUP_SNAPSHOT
+        } else {
+            self.db_name
+        };
+        let size = self.pool.db_size(file).map_err(error)?;
+        let bytes = files::buffer(size)?.ok_or_else(backup_file::no_memory)?;
+        self.pool.read_db(file, &bytes).map_err(error)?;
+        Ok(bytes)
     }
 
     fn connection(&self) -> Result<MutexGuard<'_, Connection>, JsValue> {

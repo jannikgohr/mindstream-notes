@@ -37,6 +37,8 @@ export interface ConfirmOptions {
    * makes the intent obvious at the call site.
    */
   infoOnly?: boolean;
+  /** No buttons, and nothing closes it but its caller. See `showBusy()`. */
+  busy?: boolean;
 }
 
 export interface PendingConfirm extends ConfirmOptions {
@@ -83,4 +85,23 @@ export function alert(
       { ...opts, infoOnly: true, resolve: () => resolve() }
     ];
   });
+}
+
+/**
+ * Keep the user from doing anything until the returned function is called.
+ * The caller has to call it on every way out.
+ */
+export function showBusy(
+  opts: Pick<ConfirmOptions, 'title' | 'message'>
+): () => void {
+  const resolve = () => {};
+  confirmQueue.items = [
+    ...confirmQueue.items,
+    { ...opts, busy: true, resolve }
+  ];
+  return () => {
+    confirmQueue.items = confirmQueue.items.filter(
+      (item) => item.resolve !== resolve
+    );
+  };
 }

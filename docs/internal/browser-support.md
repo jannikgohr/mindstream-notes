@@ -607,9 +607,22 @@ app adds, and a reader uses that rule to spot incomplete backups. So a browser
 backup holds no plugin data: plugin files live in OPFS under `plugin-data/`
 (see [Plugins](#plugins)), and plugin and vault settings in localStorage, both
 outside the database. Carrying them would take format 2's resources, written
-from the Worker. The snapshot is read into Wasm memory whole, so a vault above
-1 GiB is refused with a clear error. _Replace_ needs that backup first, so such
-a vault can only be merged into. **Export vault** still works for those.
+from the Worker.
+
+The storage worker only copies the vault's file into a buffer, in one read
+between two requests, so the copy is one moment of the vault and nothing waits
+for the rest. `backup.worker.ts` does that rest: it opens the copy in memory,
+takes out what stays on the device, runs `VACUUM INTO`, hashes and packs. It
+ends afterwards, because Wasm memory never shrinks. The copy still holds device
+secrets and leftovers of deleted notes, so it must not go anywhere that can
+reach the disk, a Blob included. With more than a fifth of the file free, the
+storage worker runs `VACUUM INTO` first, which takes longer but keeps the free
+space out of memory. Making a backup takes a few times the vault's size in
+memory, so backups are made one after another, and a vault above 1 GiB is
+refused with a clear error. _Replace_ needs that backup first, so such a vault
+can only be merged into. **Export vault** still works for those. While _Replace_
+makes its backup, a dialog keeps the user from editing: an edit made then would
+be in neither the backup nor the new vault.
 
 `src-tauri/src/backup/fixtures/browser-backup.zip` is a real browser backup, and
 a native test imports it. Regenerate it with

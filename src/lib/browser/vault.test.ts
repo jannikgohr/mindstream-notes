@@ -30,7 +30,7 @@ class FakeWorker {
   terminated = false;
   private plan: Plan;
 
-  constructor() {
+  constructor(readonly url: URL) {
     this.plan = FakeWorker.plans.shift() ?? {};
     if (this.plan.construct) throw this.plan.construct;
     FakeWorker.instances.push(this);
@@ -38,6 +38,8 @@ class FakeWorker {
 
   postMessage(message: Message) {
     this.messages.push(message);
+    // The backup worker is handed a copy of the vault. A test answers for it.
+    if (message instanceof Uint8Array) return;
     const reply =
       message.method === 'open'
         ? (this.plan.open ?? 'ok')
@@ -65,9 +67,11 @@ class FakeWorker {
                     ? []
                     : message.method === 'importRestore'
                       ? true
-                      : message.method === 'notesImportReceipt'
-                        ? (this.plan.notesImportReceiptResult ?? null)
-                        : undefined
+                      : message.method === 'backup'
+                        ? new Uint8Array(4)
+                        : message.method === 'notesImportReceipt'
+                          ? (this.plan.notesImportReceiptResult ?? null)
+                          : undefined
               }
             : { id: message.id, ok: false, error: reply.error }
       })
@@ -226,6 +230,54 @@ describe('vault connection recovery', () => {
       error: expect.objectContaining({ code: 'timeout' })
     });
     expect(FakeWorker.instances[0].terminated).toBe(true);
+  });
+
+  const backupWorkers = () =>
+    FakeWorker.instances.filter(({ url }) =>
+      url.href.includes('backup.worker')
+    );
+
+  it('makes one backup at a time and counts as busy until the last is made', async () => {
+    const { backupBrowserVault, browserStorageIdle } = await loadVault();
+    const first = backupBrowserVault();
+    const second = backupBrowserVault();
+    await vi.waitFor(() => expect(backupWorkers()).toHaveLength(1));
+    const [storage] = FakeWorker.instances;
+    const copies = () =>
+      storage.messages.filter(({ method }) => method === 'backup').length;
+    expect(copies()).toBe(1);
+    expect(browserStorageIdle()).toBe(false);
+
+    const backup = { filename: 'first.zip' };
+    backupWorkers()[0].onmessage?.({ data: { ok: true, backup } });
+    await expect(first).resolves.toBe(backup);
+    expect(backupWorkers()[0].terminated).toBe(true);
+
+    await vi.waitFor(() => expect(backupWorkers()).toHaveLength(2));
+    expect(copies()).toBe(2);
+    expect(browserStorageIdle()).toBe(false);
+    backupWorkers()[1].onmessage?.({ data: { ok: true, backup } });
+    await second;
+    expect(browserStorageIdle()).toBe(true);
+  });
+
+  it('keeps the vault open when the backup worker dies, and backs up again', async () => {
+    const { backupBrowserVault, invokeBrowser } = await loadVault();
+    const failed = outcome(backupBrowserVault());
+    await vi.waitFor(() => expect(backupWorkers()).toHaveLength(1));
+    backupWorkers()[0].onerror?.({ message: 'out of memory' });
+    expect(await failed).toEqual({
+      ok: false,
+      error: { code: 'worker', message: 'out of memory' }
+    });
+    expect(backupWorkers()[0].terminated).toBe(true);
+
+    await invokeBrowser('list_notes', {});
+    expect(FakeWorker.instances[0].terminated).toBe(false);
+    const again = backupBrowserVault();
+    await vi.waitFor(() => expect(backupWorkers()).toHaveLength(2));
+    backupWorkers()[1].onmessage?.({ data: { ok: true, backup: {} } });
+    await expect(again).resolves.toEqual({});
   });
 
   it('does not resend a timed-out write when reconnecting', async () => {

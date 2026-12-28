@@ -53,15 +53,21 @@ pub fn read(file: &Blob) -> Result<Vec<u8>, JsValue> {
     Ok(bytes)
 }
 
+/// A buffer outside Wasm memory, or `None` if the browser has no room for it.
+pub fn buffer(size: f64) -> Result<Option<Uint8Array>, JsValue> {
+    let constructor: Function =
+        Reflect::get(&js_sys::global(), &"Uint8Array".into())?.dyn_into()?;
+    match Reflect::construct(&constructor, &Array::of1(&size.into())) {
+        Ok(bytes) => Ok(Some(bytes.dyn_into()?)),
+        Err(_) => Ok(None),
+    }
+}
+
 /// The attachment `id` as the note `note_id` shows it: its summary as JSON and
 /// its bytes, in a buffer the worker can transfer.
 pub fn fetch(conn: &Connection, note_id: &str, id: &str) -> Result<JsValue, JsValue> {
     let (summary, row, size) = find(conn, note_id, id).map_err(crate::command_error)?;
-    let global = js_sys::global();
-    let constructor: Function = Reflect::get(&global, &"Uint8Array".into())?.dyn_into()?;
-    let bytes: Uint8Array = Reflect::construct(&constructor, &Array::of1(&size.into()))
-        .map_err(|_| no_memory())?
-        .dyn_into()?;
+    let bytes = buffer(size)?.ok_or_else(no_memory)?;
     copy(conn, row, &bytes).map_err(crate::command_error)?;
     let answer = Object::new();
     Reflect::set(&answer, &"json".into(), &summary.into())?;

@@ -9,6 +9,7 @@
    */
 
   import { useNavOverlay } from '$lib/mobile/state.svelte';
+  import { Loader2 } from '@lucide/svelte';
   import { AlertDialog } from 'bits-ui';
   import { Button } from '$lib/components/ui/button';
   import { openExternalUrl } from '$lib/api/external-url';
@@ -43,9 +44,16 @@
 
   function resolveWith(answer: boolean) {
     const item = confirmQueue.items[0];
-    if (!item) return;
+    if (!item || item.busy) return;
     confirmQueue.items = confirmQueue.items.slice(1);
     item.resolve(answer);
+  }
+
+  // The app's shortcuts listen on the document, also behind a dialog.
+  function holdKeys(event: KeyboardEvent) {
+    if (!current?.busy) return;
+    event.stopPropagation();
+    if (event.key === 'Tab') event.preventDefault();
   }
 
   // Keyed on the item, so each queued dialog gets its own Back level.
@@ -54,6 +62,8 @@
     () => resolveWith(false)
   );
 </script>
+
+<svelte:window onkeydowncapture={holdKeys} />
 
 <AlertDialog.Root
   open={current !== null}
@@ -79,7 +89,12 @@
       class="fixed left-1/2 top-1/2 z-[400] w-[min(420px,92vw)] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-border bg-card p-5 text-card-foreground shadow-xl focus:outline-none"
     >
       {#if current}
-        <AlertDialog.Title class="text-base font-semibold">
+        <AlertDialog.Title
+          class="flex items-center gap-2 text-base font-semibold"
+        >
+          {#if current.busy}
+            <Loader2 class="size-4 animate-spin" aria-hidden="true" />
+          {/if}
           {current.title}
         </AlertDialog.Title>
         {#if current.message || current.warning}
@@ -108,45 +123,47 @@
           </a>
         {/if}
 
-        <div class="mt-5 flex justify-end gap-2">
-          {#if current.infoOnly}
-            <!-- Info-only mode (`alert()` callers): single button. We
-                 still resolve the queue's `resolve(true)` so the
-                 alert() wrapper's promise settles; the value is
-                 discarded by that wrapper. -->
-            <AlertDialog.Action onclick={() => resolveWith(true)}>
-              {#snippet child({ props })}
-                <Button variant="default" {...props}>
-                  {current.confirmLabel ?? tUi('dialog.ok')}
-                </Button>
-              {/snippet}
-            </AlertDialog.Action>
-          {:else}
-            <AlertDialog.Cancel onclick={() => resolveWith(false)}>
-              {#snippet child({ props })}
-                <Button variant="ghost" {...props}>
-                  {current.cancelLabel ?? tUi('dialog.cancel')}
-                </Button>
-              {/snippet}
-            </AlertDialog.Cancel>
-            <AlertDialog.Action
-              disabled={countdown > 0}
-              onclick={() => resolveWith(true)}
-            >
-              {#snippet child({ props })}
-                <Button
-                  variant={current.destructive ? 'destructive' : 'default'}
-                  {...props}
-                  disabled={countdown > 0}
-                >
-                  {countdown > 0
-                    ? `${current.confirmLabel ?? tUi('dialog.confirm')} (${countdown})`
-                    : (current.confirmLabel ?? tUi('dialog.confirm'))}
-                </Button>
-              {/snippet}
-            </AlertDialog.Action>
-          {/if}
-        </div>
+        {#if !current.busy}
+          <div class="mt-5 flex justify-end gap-2">
+            {#if current.infoOnly}
+              <!-- Info-only mode (`alert()` callers): single button. We
+                   still resolve the queue's `resolve(true)` so the
+                   alert() wrapper's promise settles; the value is
+                   discarded by that wrapper. -->
+              <AlertDialog.Action onclick={() => resolveWith(true)}>
+                {#snippet child({ props })}
+                  <Button variant="default" {...props}>
+                    {current.confirmLabel ?? tUi('dialog.ok')}
+                  </Button>
+                {/snippet}
+              </AlertDialog.Action>
+            {:else}
+              <AlertDialog.Cancel onclick={() => resolveWith(false)}>
+                {#snippet child({ props })}
+                  <Button variant="ghost" {...props}>
+                    {current.cancelLabel ?? tUi('dialog.cancel')}
+                  </Button>
+                {/snippet}
+              </AlertDialog.Cancel>
+              <AlertDialog.Action
+                disabled={countdown > 0}
+                onclick={() => resolveWith(true)}
+              >
+                {#snippet child({ props })}
+                  <Button
+                    variant={current.destructive ? 'destructive' : 'default'}
+                    {...props}
+                    disabled={countdown > 0}
+                  >
+                    {countdown > 0
+                      ? `${current.confirmLabel ?? tUi('dialog.confirm')} (${countdown})`
+                      : (current.confirmLabel ?? tUi('dialog.confirm'))}
+                  </Button>
+                {/snippet}
+              </AlertDialog.Action>
+            {/if}
+          </div>
+        {/if}
       {/if}
     </AlertDialog.Content>
   </AlertDialog.Portal>

@@ -52,6 +52,11 @@ test('the app installs and opens offline with the notes it saved', async ({
   const settings = offline.getByRole('dialog');
   await settings.getByRole('button', { name: /^Data/ }).first().click();
   await expect(settings.getByTestId('browser-storage')).toBeVisible();
+  // So is the worker that makes a backup.
+  await settings.getByRole('button', { name: 'Back up now' }).click();
+  await expect(offline.getByRole('alertdialog')).toContainText('Backup saved', {
+    timeout: 30_000
+  });
 });
 
 test('a copy on a host without headers runs no script but its own', async ({

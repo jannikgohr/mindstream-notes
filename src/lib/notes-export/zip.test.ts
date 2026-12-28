@@ -40,6 +40,15 @@ describe('export zip', () => {
     expect(stored.finish().size).toBeGreaterThan(100_000);
   });
 
+  it('keeps an entry that is compressed in several pieces', async () => {
+    const database = new Uint8Array(2 ** 21 + 7).map((_, at) => at * at);
+    const zip = createExportZip();
+    await zip.write('data.db', database);
+
+    const kept = (await entries(zip.finish()))['data.db'];
+    expect(Buffer.compare(kept, database)).toBe(0);
+  });
+
   it('refuses a path that could leave the extraction folder', async () => {
     const zip = createExportZip();
     for (const path of [

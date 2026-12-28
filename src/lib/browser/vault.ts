@@ -34,6 +34,7 @@ import {
 } from './vaults';
 import {
   storageError,
+  type BackupReply,
   type BrowserBackup,
   type ImportProgressMessage,
   type PickedSource,
@@ -324,9 +325,10 @@ export function browserVaultOpenSettled(): Promise<void> {
   return firstOpen;
 }
 
-/** No storage request is waiting for the worker, so a reload cuts none short. */
+/** No storage request is waiting for the worker and no backup is being made, so
+ * a reload cuts none short. */
 export function browserStorageIdle(): boolean {
-  return !opening && !client?.busy;
+  return !opening && !client?.busy && !backupsUnderWay;
 }
 
 /** A large vault takes minutes to snapshot and compress. A stalled worker is
@@ -342,9 +344,61 @@ const WORKER_RELEASE_TIMEOUT_MS = 15_000;
  * it. This only catches a worker that stopped answering altogether. */
 const NOTES_IMPORT_TIMEOUT_MS = 6 * 60 * 60_000;
 
+let backupsUnderWay = 0;
+/** Settles with nothing, so that it does not keep the archive. */
+let lastBackup: Promise<void> = Promise.resolve();
+
+/** Only the copy holds the storage worker. A second backup, such as the one a
+ * restore makes first, waits for the first, because each needs a few times the
+ * vault's size in memory. */
 export async function backupBrowserVault(): Promise<BrowserBackup> {
-  const connection = await connect();
-  return connection.request('backup', undefined, BACKUP_TIMEOUT_MS);
+  backupsUnderWay += 1;
+  const before = lastBackup;
+  const backup = (async () => {
+    await before;
+    const connection = await connect();
+    return makeBackup(
+      await connection.request('backup', undefined, BACKUP_TIMEOUT_MS)
+    );
+  })();
+  lastBackup = backup.then(
+    () => {},
+    () => {}
+  );
+  try {
+    return await backup;
+  } finally {
+    backupsUnderWay -= 1;
+  }
+}
+
+/** The worker's memory goes with it, whatever way it ends. */
+async function makeBackup(vault: Uint8Array): Promise<BrowserBackup> {
+  const worker = new Worker(new URL('./backup.worker.ts', import.meta.url), {
+    type: 'module'
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const reply = await new Promise<BackupReply>((resolve, reject) => {
+      const fail = (message: string) =>
+        reject({ code: 'worker', message } satisfies StorageError);
+      worker.onmessage = (event: MessageEvent<BackupReply>) =>
+        resolve(event.data);
+      worker.onerror = (event) =>
+        fail(event.message || 'The backup could not be made');
+      worker.onmessageerror = () => fail('The backup could not be read');
+      timer = setTimeout(
+        () => fail('The backup took too long'),
+        BACKUP_TIMEOUT_MS
+      );
+      worker.postMessage(vault, [vault.buffer]);
+    });
+    if (!reply.ok) throw reply.error;
+    return reply.backup;
+  } finally {
+    clearTimeout(timer);
+    worker.terminate();
+  }
 }
 
 export async function stageBrowserBackup(archive: Blob): Promise<unknown> {

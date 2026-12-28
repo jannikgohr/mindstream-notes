@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   result: vi.fn(),
   alert: vi.fn(),
   confirm: vi.fn(),
+  busy: vi.fn(),
   importBegin: vi.fn(),
   importRestore: vi.fn(),
   importCleanup: vi.fn(),
@@ -39,7 +40,8 @@ vi.mock('$lib/components/import-choice-dialog.svelte', () => ({
 vi.mock('$lib/components/import-notes-dialog.svelte', () => ({}));
 vi.mock('$lib/components/confirm-dialog.svelte', () => ({
   alert: mocks.alert,
-  confirm: mocks.confirm
+  confirm: mocks.confirm,
+  showBusy: mocks.busy
 }));
 vi.mock('$lib/components/export-result-dialog.svelte', () => ({
   showExportResult: mocks.result,
@@ -206,5 +208,78 @@ describe('restore restart', () => {
     await DATA_ACTIONS['restore-backup']();
     expect(mocks.restart).not.toHaveBeenCalled();
     expect(mocks.alert).not.toHaveBeenCalled();
+  });
+});
+
+describe('the safety backup of a restore in the browser', () => {
+  /** What happened, in order. */
+  let steps: string[];
+
+  beforeEach(() => {
+    steps = [];
+    const step =
+      <T>(name: string, value: T) =>
+      async () => {
+        steps.push(name);
+        return value;
+      };
+    mocks.native = false;
+    mocks.importBegin.mockResolvedValue({ token: 't', same_account: false });
+    mocks.choice.mockResolvedValue('restore');
+    mocks.busy.mockImplementation(() => {
+      steps.push('hold');
+      return () => {
+        if (steps.at(-1) !== 'let go') steps.push('let go');
+      };
+    });
+    mocks.flush.mockImplementation(step('flush', undefined));
+    mocks.confirm.mockResolvedValueOnce(true);
+    mocks.confirm.mockImplementation(step('question', false));
+    mocks.alert.mockImplementation(step('alert', undefined));
+    mocks.importCleanup.mockImplementation(step('cleanup', undefined));
+    mocks.importRestore.mockImplementation(
+      async (_token, _same, _device, question: () => Promise<boolean>) => {
+        steps.push('backup');
+        if (!(await question())) return null;
+        steps.push('replace');
+        throw new Error('disk full');
+      }
+    );
+  });
+
+  it('lets nobody edit from the last save until the question', async () => {
+    await DATA_ACTIONS['restore-backup']();
+    expect(steps).toEqual([
+      'hold',
+      'flush',
+      'backup',
+      'let go',
+      'question',
+      'cleanup'
+    ]);
+  });
+
+  it('holds again while the vault is replaced, until that fails', async () => {
+    mocks.confirm.mockImplementation(async () => {
+      steps.push('question');
+      return true;
+    });
+    await DATA_ACTIONS['restore-backup']();
+    expect(steps.slice(4)).toEqual([
+      'question',
+      'hold',
+      'replace',
+      'let go',
+      'alert'
+    ]);
+  });
+
+  it.each([
+    ['the last save', mocks.flush],
+    ['the backup', mocks.importRestore]
+  ])('lets go when %s fails', async (_what, fails) => {
+    fails.mockRejectedValue(new Error('no memory'));
+    await DATA_ACTIONS['restore-backup']();
+    expect(steps.slice(-2)).toEqual(['let go', 'alert']);
   });
 });

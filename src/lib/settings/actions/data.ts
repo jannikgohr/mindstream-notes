@@ -31,7 +31,11 @@ import {
   loadTree
 } from '$lib/stores/tree.svelte';
 import { pickImportChoice } from '$lib/components/import-choice-dialog.svelte';
-import { alert, confirm } from '$lib/components/confirm-dialog.svelte';
+import {
+  alert,
+  confirm,
+  showBusy
+} from '$lib/components/confirm-dialog.svelte';
 import {
   showBackupResult,
   showExportResult,
@@ -284,8 +288,16 @@ export const DATA_ACTIONS: Record<string, () => void | Promise<void>> = {
       );
       return;
     }
+    // A browser's safety backup has to hold everything the user saw saved, so
+    // nothing can be edited from the last save until the question. What is
+    // written after it would be lost with the old vault.
+    let done = isTauri()
+      ? () => {}
+      : showBusy({
+          title: tUi('data.import.restore.safety.running.title'),
+          message: tUi('data.import.restore.safety.running.message')
+        });
     try {
-      // A browser's safety backup has to hold the latest edits.
       const { flushPendingEditorSaves } =
         await import('$lib/editor/suspend-flush');
       await flushPendingEditorSaves();
@@ -293,13 +305,21 @@ export const DATA_ACTIONS: Record<string, () => void | Promise<void>> = {
         preview.token,
         preview.same_account,
         options.includeDevice,
-        () =>
-          confirm({
+        async () => {
+          done();
+          const replace = await confirm({
             title: tUi('data.import.restore.safety.title'),
             message: tUi('data.import.restore.safety.message'),
             confirmLabel: tUi('data.import.restore.safety.button'),
             destructive: true
-          })
+          });
+          if (replace)
+            done = showBusy({
+              title: tUi('data.import.restore.replacing.title'),
+              message: tUi('data.import.restore.replacing.message')
+            });
+          return replace;
+        }
       );
       if (!staged) {
         await importCleanup(preview.token).catch((err) =>
@@ -321,6 +341,7 @@ export const DATA_ACTIONS: Record<string, () => void | Promise<void>> = {
         window.location.reload();
       }
     } catch (err) {
+      done();
       console.error('[settings] import_restore failed', err);
       await alert({
         title: tUi('data.import.failed.title'),

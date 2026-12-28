@@ -543,6 +543,36 @@ impl OpfsSAHPool {
         Ok(data)
     }
 
+    fn db_size(&self, filename: &str) -> Result<f64> {
+        let files = self.map_filename_to_file.borrow();
+        let file = files
+            .get(filename)
+            .ok_or_else(|| OpfsSAHError::Generic(format!("File not found: {filename}")))?;
+        let size = file.handle.get_size().map_err(OpfsSAHError::GetSize)?;
+        Ok((size - HEADER_OFFSET_DATA as f64).max(0.0))
+    }
+
+    fn read_db(&self, filename: &str, buffer: &Uint8Array) -> Result<()> {
+        let files = self.map_filename_to_file.borrow();
+        let file = files
+            .get(filename)
+            .ok_or_else(|| OpfsSAHError::Generic(format!("File not found: {filename}")))?;
+        let read = file
+            .handle
+            .read_with_buffer_source_and_options(
+                buffer,
+                &read_write_options(HEADER_OFFSET_DATA as f64),
+            )
+            .map_err(OpfsSAHError::Read)?;
+        if read != f64::from(buffer.length()) {
+            return Err(OpfsSAHError::Generic(format!(
+                "Expected to read {} bytes but read {read}.",
+                buffer.length()
+            )));
+        }
+        Ok(())
+    }
+
     fn import_db(&self, filename: &str, bytes: &[u8]) -> Result<()> {
         check_import_db(bytes)?;
         self.import_db_unchecked(filename, bytes, true)
@@ -938,6 +968,16 @@ impl OpfsSAHPoolUtil {
     /// Export the database.
     pub fn export_db(&self, filename: &str) -> Result<Vec<u8>> {
         self.pool.export_db(filename)
+    }
+
+    /// The size of the database in bytes.
+    pub fn db_size(&self, filename: &str) -> Result<f64> {
+        self.pool.db_size(filename)
+    }
+
+    /// Fill `buffer` from the start of the database, without a copy in Wasm memory.
+    pub fn read_db(&self, filename: &str, buffer: &Uint8Array) -> Result<()> {
+        self.pool.read_db(filename, buffer)
     }
 
     /// Delete the specified database, make sure that the database is closed.

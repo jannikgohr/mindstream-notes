@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Download, Page } from '@playwright/test';
 import { strFromU8, unzipSync, zipSync } from 'fflate';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -849,6 +849,183 @@ test('a backup downloads in the native format and leaves browser state out', asy
   expect(second.suggestedFilename()).toMatch(/^mindstream-backup-/);
 });
 
+async function readBackup<T>(
+  download: Download,
+  read: (database: DatabaseSync, bytes: Buffer) => T
+): Promise<T> {
+  const files = unzipSync(
+    new Uint8Array(await readFile(await download.path()))
+  );
+  const directory = await mkdtemp(join(tmpdir(), 'browser-backup-'));
+  const file = join(directory, 'data.db');
+  try {
+    await writeFile(file, files['data.db']);
+    const database = new DatabaseSync(file, { readOnly: true });
+    try {
+      return read(database, Buffer.from(files['data.db']));
+    } finally {
+      database.close();
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Holds each request to the backup worker, and the one that replaces the vault,
+ * until the test calls what this puts on the window.
+ */
+async function holdBackupWorker(page: Page) {
+  await page.addInitScript(() => {
+    const Observed = window.Worker;
+    window.Worker = class extends Observed {
+      private backup: boolean;
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        this.backup = String(url).includes('backup.worker');
+      }
+      postMessage(message: unknown, options?: StructuredSerializeOptions) {
+        const request = message as {
+          method?: string;
+          args: Record<string, unknown>;
+        };
+        if (request.method === 'importRestore') {
+          Object.assign(window, {
+            releaseReplace: () => super.postMessage(message, options),
+            failReplace: () =>
+              super.postMessage(
+                { ...request, args: { ...request.args, token: 'gone' } },
+                options
+              )
+          });
+          return;
+        }
+        if (!this.backup) {
+          super.postMessage(message, options);
+          return;
+        }
+        Object.assign(window, {
+          heldBackup: message,
+          releaseBackup: () => super.postMessage(message, options),
+          killBackup: () =>
+            this.dispatchEvent(new ErrorEvent('error', { message: 'killed' }))
+        });
+      }
+    };
+  });
+  await hardReload(page);
+}
+
+test('the vault takes saves while a backup is made, which stays at its moment', async ({
+  page
+}) => {
+  await holdBackupWorker(page);
+  const note = await rpc(page, 'create_note', { input: { title: 'Moment' } });
+  await rpc(page, 'save_note', { input: { id: note.id, body: 'before' } });
+  const settings = await openDataSettings(page);
+  const button = settings.getByRole('button', { name: 'Back up now' });
+  await button.click();
+  await page.waitForFunction(() => 'releaseBackup' in window);
+
+  await rpc(page, 'save_note', { input: { id: note.id, body: 'after' } });
+  expect((await rpc(page, 'load_note', { id: note.id })).body).toBe('after');
+  // Still running, also for someone who closes the settings meanwhile.
+  await page.keyboard.press('Escape');
+  await expect(settings).toBeHidden();
+  await openDataSettings(page);
+  await expect(button).toBeDisabled();
+
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.evaluate(() =>
+      (window as unknown as { releaseBackup(): void }).releaseBackup()
+    )
+  ]);
+  const body = await readBackup(download, (database) =>
+    database.prepare('SELECT body FROM notes WHERE id = ?').get(note.id)
+  );
+  expect(body).toEqual({ body: 'before' });
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('Backup saved');
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(button).toBeEnabled();
+});
+
+test('a backup worker that dies leaves the vault working', async ({ page }) => {
+  await holdBackupWorker(page);
+  const note = await rpc(page, 'create_note', { input: { title: 'Unharmed' } });
+  const settings = await openDataSettings(page);
+  await settings.getByRole('button', { name: 'Back up now' }).click();
+  await page.waitForFunction(() => 'killBackup' in window);
+  await page.evaluate(() =>
+    (window as unknown as { killBackup(): void }).killBackup()
+  );
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('killed');
+  await dialog.getByRole('button', { name: 'OK' }).click();
+  await rpc(page, 'save_note', { input: { id: note.id, body: 'saved' } });
+  await hardReload(page);
+  expect((await rpc(page, 'load_note', { id: note.id })).body).toBe('saved');
+});
+
+test('a backup holds nothing of what was deleted for good', async ({
+  page
+}) => {
+  await holdBackupWorker(page);
+  const word = 'zugvogelschwarm';
+  const filler = await rpc(page, 'create_note', {
+    input: { title: 'Filler', body: 'kept text '.repeat(400_000) }
+  });
+  const gone = await rpc(page, 'create_note', {
+    input: { title: 'Gone', body: `${word} `.repeat(40_000) }
+  });
+  const purge = async (id: string) => {
+    await rpc(page, 'trash_note', { id });
+    await rpc(page, 'empty_trash', {});
+  };
+  const settings = await openDataSettings(page);
+  const backUp = async () => {
+    await settings.getByRole('button', { name: 'Back up now' }).click();
+    await page.waitForFunction(() => 'heldBackup' in window);
+    const copyHoldsWord = await page.evaluate((word) => {
+      const held = window as unknown as { heldBackup?: Uint8Array };
+      const text = new TextDecoder('latin1').decode(held.heldBackup);
+      delete held.heldBackup;
+      return text.includes(word);
+    }, word);
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.evaluate(() =>
+        (window as unknown as { releaseBackup(): void }).releaseBackup()
+      )
+    ]);
+    await page
+      .getByRole('alertdialog')
+      .getByRole('button', { name: 'Close', exact: true })
+      .click();
+    const backup = await readBackup(download, (database, bytes) => ({
+      ...database.prepare('PRAGMA freelist_count').get(),
+      holdsWord: bytes.includes(word)
+    }));
+    return { copyHoldsWord, ...backup };
+  };
+
+  // Little free space: the vault's file is copied with what it still holds.
+  await purge(gone.id);
+  expect(await backUp()).toEqual({
+    copyHoldsWord: true,
+    freelist_count: 0,
+    holdsWord: false
+  });
+  // Mostly free space: the storage worker leaves it out of the copy.
+  await purge(filler.id);
+  expect(await backUp()).toEqual({
+    copyHoldsWord: false,
+    freelist_count: 0,
+    holdsWord: false
+  });
+});
+
 // A backup the native app wrote, with its plugin package, plugin data and
 // settings. A browser restores the database and leaves those behind.
 const NATIVE_BACKUP = fileURLToPath(
@@ -1054,6 +1231,137 @@ test('a tab that dies while a restore copies the backup reopens on the old vault
   await hardReload(page);
   expect(await noteTitles(page)).toContain('Before the restore');
   expect(await noteTitles(page)).not.toContain('Portable note');
+});
+
+test('nothing can be edited while a restore makes its safety backup or replaces the vault', async ({
+  page
+}) => {
+  await page.addInitScript(() => {
+    // No autosave: only the restore can save what is typed last.
+    const native = window.setTimeout;
+    window.setTimeout = ((run: TimerHandler, ms?: number, ...args: unknown[]) =>
+      native(run, ms === 800 ? 3_600_000 : ms, ...args)) as typeof setTimeout;
+  });
+  await holdBackupWorker(page);
+  const editor = page.locator('.ProseMirror').first();
+  await page
+    .getByRole('group', { name: 'File tree' })
+    .getByRole('button', { name: 'Welcome', exact: true })
+    .click();
+  await editor.fill('Typed before Replace');
+  await openDataSettings(page);
+  await chooseBackup(page, NATIVE_BACKUP);
+  const dialog = page.getByRole('alertdialog');
+  await dialog.getByRole('button', { name: 'Restore this vault' }).click();
+  expect((await loadNoteTitled(page, 'Welcome')).body).not.toContain(
+    'Typed before Replace'
+  );
+  await dialog.getByRole('button', { name: 'Replace vault' }).click();
+  await expect(dialog).toContainText('Making a safety backup');
+  await page.waitForFunction(() => 'releaseBackup' in window);
+
+  const before = await noteTitles(page);
+  const tryToEdit = async () => {
+    for (const key of ['Escape', 'Tab', 'ControlOrMeta+Alt+n', 'x', 'Enter'])
+      await page.keyboard.press(key);
+    await page.mouse.click(5, 5);
+  };
+  await tryToEdit();
+  await expect(dialog).toContainText('Making a safety backup');
+  await expect(editor).toHaveText('Typed before Replace');
+
+  const [safety] = await Promise.all([
+    page.waitForEvent('download'),
+    page.evaluate(() =>
+      (window as unknown as { releaseBackup(): void }).releaseBackup()
+    )
+  ]);
+  const saved = await readBackup(safety, (database) =>
+    database.prepare("SELECT body FROM notes WHERE title = 'Welcome'").get()
+  );
+  expect(saved?.body).toContain('Typed before Replace');
+  await expect(dialog).toContainText('Check your safety backup');
+  expect(await noteTitles(page)).toEqual(before);
+  await dialog
+    .getByRole('button', { name: 'Backup saved, replace vault' })
+    .click();
+  await page.waitForFunction(() => 'releaseReplace' in window);
+  await expect(dialog).toContainText('Replacing your vault');
+  await tryToEdit();
+  await expect(dialog).toContainText('Replacing your vault');
+  await expect(editor).toHaveText('Typed before Replace');
+  expect(await noteTitles(page)).toEqual(before);
+  await Promise.all([
+    page.waitForEvent('load'),
+    page.evaluate(() =>
+      (window as unknown as { releaseReplace(): void }).releaseReplace()
+    )
+  ]);
+  await expect(
+    page
+      .getByRole('group', { name: 'File tree' })
+      .getByRole('button', { name: 'Portable note', exact: true })
+  ).toBeVisible({ timeout: 20_000 });
+});
+
+test('a restore that fails or is cancelled gives the vault back', async ({
+  page
+}) => {
+  await holdBackupWorker(page);
+  await openDataSettings(page);
+  const dialog = page.getByRole('alertdialog');
+  const replace = async () => {
+    await page.evaluate(() => Reflect.deleteProperty(window, 'releaseBackup'));
+    await chooseBackup(page, NATIVE_BACKUP);
+    await dialog.getByRole('button', { name: 'Restore this vault' }).click();
+    await dialog.getByRole('button', { name: 'Replace vault' }).click();
+    await page.waitForFunction(() => 'releaseBackup' in window);
+  };
+  const finishBackup = () =>
+    Promise.all([
+      page.waitForEvent('download'),
+      page.evaluate(() =>
+        (window as unknown as { releaseBackup(): void }).releaseBackup()
+      )
+    ]);
+
+  await replace();
+  await page.evaluate(() =>
+    (window as unknown as { killBackup(): void }).killBackup()
+  );
+  await expect(dialog).toContainText('killed');
+  await dialog.getByRole('button', { name: 'OK' }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await replace();
+  await finishBackup();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await replace();
+  await finishBackup();
+  await dialog
+    .getByRole('button', { name: 'Backup saved, replace vault' })
+    .click();
+  await expect(dialog).toContainText('Replacing your vault');
+  await page.waitForFunction(() => 'failReplace' in window);
+  await page.evaluate(() =>
+    (window as unknown as { failReplace(): void }).failReplace()
+  );
+  await dialog.getByRole('button', { name: 'OK' }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await page.keyboard.press('Escape');
+  const welcome = page
+    .getByRole('group', { name: 'File tree' })
+    .getByRole('button', { name: 'Welcome', exact: true });
+  await welcome.click();
+  const editor = page.locator('.ProseMirror').first();
+  await editor.fill('Edited after the failure');
+  await expect(editor).toHaveText('Edited after the failure');
+  await expect
+    .poll(async () => (await loadNoteTitled(page, 'Welcome')).body)
+    .toContain('Edited after the failure');
 });
 
 test('merging a native backup adds its notes and keeps the vault', async ({
