@@ -19,6 +19,11 @@ export interface BrowserBackup {
   accountPresent: boolean;
 }
 
+/** What the worker that makes a backup answers, see `backup.worker.ts`. */
+export type BackupReply =
+  | { ok: true; backup: BrowserBackup }
+  | { ok: false; error: StorageError };
+
 /** What the user picked for a notes import. Paths are relative to the pick. */
 export interface PickedSource {
   name: string;
@@ -77,7 +82,9 @@ export interface StorageMethods {
   receipt: { args: { id: string }; result: string | null };
   /** Hits arrive in `partial` messages, best first, before the result. */
   search: { args: { query: string; filters: SearchFilters }; result: void };
-  backup: { args: undefined; result: BrowserBackup };
+  /** The vault's database file as it is now, which `backup.worker.ts` makes a
+   *  backup of. */
+  backup: { args: undefined; result: Uint8Array };
   importBegin: { args: { archive: Blob }; result: unknown };
   importMerge: { args: { token: string }; result: unknown };
   importRestore: {
@@ -422,17 +429,7 @@ export function parseResult<K extends StorageMethod>(
   } else if (method === 'importRestore') {
     if (typeof value !== 'boolean') throw new Error('Invalid restore response');
   } else if (method === 'backup') {
-    const backup = value as Partial<BrowserBackup> | null;
-    if (
-      !(backup?.archive instanceof Blob) ||
-      typeof backup.filename !== 'string' ||
-      typeof backup.accountPresent !== 'boolean' ||
-      [
-        backup.counts?.notes,
-        backup.counts?.folders,
-        backup.counts?.assets_bytes
-      ].some((count) => !Number.isSafeInteger(count))
-    )
+    if (!(value instanceof Uint8Array))
       throw new Error('Invalid backup response');
   } else if (method === 'read' || method === 'receipt') {
     if (value !== null && typeof value !== 'string')

@@ -396,23 +396,10 @@ describe('worker protocol validation', () => {
     expect(() =>
       parseRequest({ id: 1, method: 'backup', args: { path: '/x' } })
     ).toThrow();
-    const backup = {
-      archive: new Blob(['zip']),
-      filename: 'mindstream-backup.zip',
-      counts: { notes: 1, folders: 0, assets_bytes: 2 },
-      accountPresent: false
-    };
-    expect(parseResult('backup', backup)).toBe(backup);
-    for (const broken of [
-      null,
-      { ...backup, archive: 'zip' },
-      { ...backup, filename: 7 },
-      { ...backup, accountPresent: 'no' },
-      { ...backup, counts: { ...backup.counts, notes: -0.5 } },
-      { ...backup, counts: undefined }
-    ]) {
-      expect(() => parseResult('backup', broken)).toThrow();
-    }
+    const vault = new Uint8Array(4);
+    expect(parseResult('backup', vault)).toBe(vault);
+    expect(() => parseResult('backup', null)).toThrow();
+    expect(() => parseResult('backup', { database: vault })).toThrow();
   });
 
   it('validates backup import requests and responses', () => {

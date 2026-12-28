@@ -7,7 +7,7 @@
  * other people through a shared folder, so a path that could leave the
  * extraction folder is refused here, as the native writer does on disk.
  *
- * The browser's storage worker packs backups with this module, so it must not
+ * The browser's backup worker packs backups with this module, so it must not
  * import Svelte state such as the i18n store: runes don't exist in a worker.
  */
 
@@ -22,6 +22,16 @@ const MAX_ZIP_BYTES = 4_000_000_000;
 const MAX_ZIP_ENTRIES = 0xffff;
 /** Text and databases are worth compressing. Images and PDFs are already. */
 const COMPRESSIBLE = /\.(md|json|excalidraw|typ|db)$/i;
+
+/**
+ * How much is compressed at a time. fflate allocates about twice what it is
+ * given, which is a lot for a backup's database.
+ */
+const DEFLATE_BYTES = 1 << 20;
+
+/** A browser can keep a Blob outside the page's memory, so what is finished
+ * goes into one from this size on. */
+const BLOB_BYTES = 1 << 24;
 
 /**
  * How much a streamed archive collects before it writes. Every write to a
@@ -62,11 +72,17 @@ function createZipWriter(onChunk: (chunk: Uint8Array) => void) {
       }
       entries += 1;
       total += bytes.length;
-      const entry = COMPRESSIBLE.test(relativePath)
+      const compress = COMPRESSIBLE.test(relativePath);
+      const entry = compress
         ? new ZipDeflate(relativePath)
         : new ZipPassThrough(relativePath);
       zip.add(entry);
-      entry.push(bytes as Uint8Array<ArrayBuffer>, true);
+      let rest = bytes as Uint8Array<ArrayBuffer>;
+      while (compress && rest.length > DEFLATE_BYTES) {
+        entry.push(rest.subarray(0, DEFLATE_BYTES));
+        rest = rest.subarray(DEFLATE_BYTES);
+      }
+      entry.push(rest, true);
       if (failure) throw failure;
     },
 
@@ -79,10 +95,17 @@ function createZipWriter(onChunk: (chunk: Uint8Array) => void) {
 
 /** An archive built in memory, returned as one Blob. */
 export function createExportZip() {
-  const parts: Uint8Array<ArrayBuffer>[] = [];
-  const zip = createZipWriter((chunk) =>
-    parts.push(chunk as Uint8Array<ArrayBuffer>)
-  );
+  const blobs: Blob[] = [];
+  let parts: Uint8Array<ArrayBuffer>[] = [];
+  let partBytes = 0;
+  const zip = createZipWriter((chunk) => {
+    parts.push(chunk as Uint8Array<ArrayBuffer>);
+    partBytes += chunk.length;
+    if (partBytes < BLOB_BYTES) return;
+    blobs.push(new Blob(parts));
+    parts = [];
+    partBytes = 0;
+  });
 
   return {
     async write(relativePath: string, bytes: Uint8Array): Promise<void> {
@@ -91,7 +114,7 @@ export function createExportZip() {
 
     finish(): Blob {
       zip.end();
-      return new Blob(parts, { type: 'application/zip' });
+      return new Blob([...blobs, ...parts], { type: 'application/zip' });
     }
   };
 }

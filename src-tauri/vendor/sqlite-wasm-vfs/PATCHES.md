@@ -14,6 +14,9 @@ The upstream MIT license is retained in LICENSE.
   its handle's header. Mindstream sets a database from before the schema
   baseline aside with it. Copying through `export_db` and `import_db` would hold
   the whole file in Wasm memory, and a failed allocation aborts the worker.
+- `db_size` and `read_db` read a database file into a JavaScript buffer. `export_db`
+  returns it in Wasm memory, which never shrinks, so the storage worker would keep the size
+  of the whole vault after every backup.
 
 The same reserved-lock defect and SQLite's recovery behavior are documented in
 https://sqlite.org/forum/info/ccf76ca4225ab38f. This Rust port contains the original

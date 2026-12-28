@@ -1,4 +1,4 @@
-import { packBackup, unpackBackup, type BackupParts } from './backup-archive';
+import { unpackBackup } from './backup-archive';
 import { forgetSession, sessionVault } from './credentials';
 import { createSavedSessions } from './saved-sessions';
 import { browserDeviceName } from './device-name';
@@ -6,6 +6,7 @@ import { PickedFiles } from './picked-files';
 import { vaultNamespace, type VaultTarget } from './namespace';
 import type { UpdateNoteInput } from '../api/notes';
 import { signedOutRemoteOutcome } from './remote-gate';
+import { wasmAssetUrl } from './wasm-asset';
 import {
   parseRequest,
   STORAGE_METHOD_SCOPE,
@@ -30,7 +31,7 @@ interface WasmDatabase {
   search_start(query: string, filtersJson: string): void;
   search_step(onHits: (hits: unknown) => void): boolean;
   search_end(): void;
-  backup(): BackupParts;
+  backup(): Uint8Array;
   import_begin(
     manifest: string,
     entries: string[],
@@ -95,17 +96,9 @@ let target: VaultTarget = {};
 let language: string | undefined;
 let releaseOwnership: (() => void) | undefined;
 
-// The build id lets the service worker answer with this build's engine
-// after a newer version has taken over. Start fetching and instantiating the
-// Wasm module as soon as the worker loads so it overlaps with main-thread
-// boot and Web Locks instead of waiting for the first `open` message.
-function wasmAssetUrl(name: string): string {
-  return new URL(
-    `${import.meta.env.BASE_URL.replace(/\/$/, '')}/browser-wasm/${name}?v=${import.meta.env.VITE_APP_BUILD}`,
-    self.location.origin
-  ).href;
-}
-
+// Start fetching and instantiating the Wasm module as soon as the worker loads
+// so it overlaps with main-thread boot and Web Locks instead of waiting for the
+// first `open` message.
 let wasmPromise: Promise<WasmModule> | undefined;
 function loadWasmModule(): Promise<WasmModule> {
   wasmPromise ??= (async () => {
@@ -670,7 +663,7 @@ async function handle(request: StorageRequest): Promise<unknown> {
     case 'search':
       return search(request.id, request.args);
     case 'backup':
-      return packBackup(database.backup());
+      return database.backup();
     case 'importBegin': {
       const {
         manifest,
@@ -886,7 +879,10 @@ worker.onmessage = (event) => {
           });
         }
       } else {
-        worker.postMessage({ id: request.id, ok: true, result });
+        worker.postMessage(
+          { id: request.id, ok: true, result },
+          request.method === 'backup' ? [(result as Uint8Array).buffer] : []
+        );
       }
     } catch (error) {
       worker.postMessage({ id, ok: false, error: storageError(error) });
