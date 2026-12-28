@@ -969,8 +969,13 @@
   let awaitedReveal: (() => void) | null = null;
 
   function newJump(): number {
-    awaitedReveal = null;
     viewerZoom.letGo();
+    return endJump();
+  }
+
+  /** Stop a jump under way, and leave the view where it is. */
+  function endJump(): number {
+    awaitedReveal = null;
     return ++jumpToken;
   }
 
@@ -1115,7 +1120,7 @@
   }
 
   function clearSearchResults() {
-    if (jumpToken === searchJump) newJump();
+    if (jumpToken === searchJump) endJump();
     searchMatches = [];
     searchMatchesByPage.clear();
     activeMatchIndex = 0;

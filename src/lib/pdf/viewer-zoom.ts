@@ -309,6 +309,8 @@ export function createViewerZoom(ctx: ViewerZoomContext) {
   /** Forget the last jump, so a later one to the same position replaces it. */
   function letGo() {
     held = null;
+    // A zoom places the view again in the next frame, over a jump made since.
+    zoomScrollToken += 1;
   }
 
   /** The page of the last jump, while the view still rests on it. */
