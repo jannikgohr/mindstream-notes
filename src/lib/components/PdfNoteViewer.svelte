@@ -262,7 +262,7 @@
   let searchOpen = $state(false);
   let searchQuery = $state('');
   let searchBusy = $state(false);
-  let searchMatches = $state<PdfSearchMatch[]>([]);
+  let searchMatches = $state.raw<PdfSearchMatch[]>([]);
   let activeMatchIndex = $state(0);
   // Bumped to re-run the per-page overlay pass when search results change.
   let searchVersion = $state(0);
@@ -1129,11 +1129,12 @@
     onBusy: (busy) => {
       searchBusy = busy;
     },
-    onResults: (matches) => {
+    onResults: (matches, first) => {
       searchMatches = matches;
       indexMatchesByPage(matches);
-      if (matches.length) focusMatch(0);
-      else clearSearchResults();
+      if (!matches.length) clearSearchResults();
+      else if (first) focusMatch(0);
+      else searchVersion += 1;
     },
     delayMs: SEARCH_DEBOUNCE_MS
   });
@@ -1153,6 +1154,8 @@
 
   function focusMatch(index: number) {
     if (searchMatches.length === 0) return;
+    // The last hit found so far is not the last one yet, so don't wrap.
+    if (searchBusy && (index < 0 || index >= searchMatches.length)) return;
     const wrapped =
       ((index % searchMatches.length) + searchMatches.length) %
       searchMatches.length;

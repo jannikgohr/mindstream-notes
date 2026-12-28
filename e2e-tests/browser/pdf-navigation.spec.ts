@@ -134,3 +134,21 @@ test('zooming and fit width keep the middle of the view', async ({ page }) => {
   ).toBeVisible();
   await expect.poll(() => middle(page)).toEqual(before);
 });
+
+test('search goes to its hits and wraps', async ({ page }) => {
+  await page.keyboard.press('ControlOrMeta+f');
+  const find = page.getByRole('search');
+  await find.getByRole('textbox').fill('needle');
+  const next = find.getByRole('button', { name: 'Next match' });
+  // The word is at the foot of the page, out of view when its top is in view.
+  const activeHit = (number: number) =>
+    pageHost(page, number).locator('.pdf-search-hit-active');
+  await expect(activeHit(25)).toBeInViewport();
+  await expect(find).toContainText('1 of 2');
+  await next.click();
+  await expect(activeHit(50)).toBeInViewport();
+  await expect(find).toContainText('2 of 2');
+  await next.click();
+  await expect(activeHit(25)).toBeInViewport();
+  await expect(find).toContainText('1 of 2');
+});
