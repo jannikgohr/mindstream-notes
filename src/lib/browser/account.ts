@@ -150,6 +150,9 @@ export const browserAccount = {
    * speaks another protocol, or that ended the session.
    */
   async sync(): Promise<SyncReport> {
+    asked = false;
+    const started = Date.now();
+    lastTry = started;
     // What is on screen goes up, not what the last save held. The worker
     // takes the saves before the sync, in order.
     await flushPendingEditorSaves();
@@ -159,6 +162,7 @@ export const browserAccount = {
     const result = (await invokeRemote('sync')) as SyncOutcome;
     switch (result.outcome) {
       case 'completed':
+        lastSync = started;
         allSent = !result.event.limits?.length && !result.event.formats?.length;
         plan();
         await emit('sync-completed', result.event);
@@ -213,6 +217,11 @@ let nextTick: number | undefined;
 let unsent: { first: number; last: number } | undefined;
 /** The earliest a sync for a change may start. */
 let notBefore = 0;
+/** When the last sync started, and the last one that went through. */
+let lastTry = 0;
+let lastSync = 0;
+/** The user came back, and no sync has started since. */
+let asked = false;
 /** The last sync got everything through. After one that did not, changes wait for the tick: the server may be away or full. */
 let allSent = false;
 
@@ -227,6 +236,7 @@ export function setBrowserSyncSchedule(next: BrowserSyncSchedule): void {
   generation += 1;
   notBefore = 0;
   allSent = false;
+  asked = false;
   // The first tick comes at once, as the app's does on start.
   nextTick = schedule.enabled ? Date.now() : undefined;
   plan();
@@ -238,10 +248,34 @@ onBrowserVaultChange(() => {
   plan();
 });
 
-/** Wait for the next tick, or for the changes when they are due sooner. */
+/**
+ * The user came back to the tab, or the network did. No change feed reaches
+ * a browser, so a sync looks for news: a third of the interval after the last
+ * one that went through, or 10 s after one that failed. Returns before it are
+ * answered by it, so they make at most three times as many as the schedule.
+ */
+export function browserSyncOnReturn(): void {
+  if (!schedule.enabled) return;
+  asked = true;
+  plan();
+}
+
+/** Wait for the next tick, or for the changes or a return when they are due sooner. */
 function plan() {
   if (nextTick === undefined) return;
-  let at = nextTick;
+  const now = Date.now();
+  let tick = nextTick;
+  if (asked) {
+    // Also over when the clock was moved in between.
+    const rest = (gap: number, since: number) => gap - Math.abs(now - since);
+    const wait = Math.max(
+      0,
+      rest(CHANGES_GAP_MS, lastTry),
+      rest((schedule.intervalSecs * 1000) / 3, lastSync)
+    );
+    tick = Math.min(tick, now + wait);
+  }
+  let at = tick;
   if (schedule.live && allSent && unsent) {
     const settled = Math.min(
       unsent.last + SETTLE_MS,
@@ -250,7 +284,7 @@ function plan() {
     at = Math.min(at, Math.max(settled, notBefore));
   }
   clearTimeout(timer);
-  timer = setTimeout(run, at - Date.now(), at < nextTick, generation);
+  timer = setTimeout(run, at - now, at < tick, generation);
 }
 
 async function run(forChanges: boolean, loop: number) {

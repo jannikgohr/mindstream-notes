@@ -37,6 +37,7 @@ use crate::auth;
 use crate::db::{Db, UNSENT_CHANGE};
 use crate::error::{CommandError, CommandErrorCode, CommandResult};
 
+use super::feed::FeedLink;
 use super::{catch_blocking_panic, preflight_reachable, SyncCompletedEvent};
 
 /// Default tick interval (seconds) before the JS side hydrates the
@@ -78,6 +79,7 @@ pub struct SyncScheduler {
     /// Whether the last sync got everything through. After one that did not,
     /// changes wait for the tick: the server may be away or full.
     all_sent: AtomicBool,
+    pub(super) feed: FeedLink,
 }
 
 impl SyncScheduler {
@@ -94,6 +96,7 @@ impl SyncScheduler {
             wake: Notify::new(),
             server_reached: AtomicBool::new(false),
             all_sent: AtomicBool::new(false),
+            feed: FeedLink::new(|| chrono::Utc::now().timestamp_millis()),
         }
     }
 
@@ -104,7 +107,9 @@ impl SyncScheduler {
     }
 
     pub(crate) fn set_server_reached(&self, reached: bool) {
-        self.server_reached.store(reached, Ordering::Relaxed);
+        if !self.server_reached.swap(reached, Ordering::Relaxed) && reached {
+            self.feed.server_is_back();
+        }
     }
 
     pub(crate) fn set_all_sent(&self, all_sent: bool) {
@@ -329,6 +334,13 @@ pub fn set_sync_schedule(
     live: bool,
 ) -> CommandResult<()> {
     apply_sync_schedule(&scheduler, enabled, interval_secs, live)
+}
+
+/// The user is back at one of the windows, or the network is back. The page
+/// says so, see `src/lib/sync/user-return.ts`.
+#[tauri::command]
+pub fn sync_on_return(scheduler: State<'_, SyncScheduler>) {
+    scheduler.feed.user_is_back();
 }
 
 fn apply_sync_schedule(

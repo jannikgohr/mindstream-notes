@@ -209,6 +209,14 @@ metadata of a delete.
   carries no data. The client reacts by running a normal sync. The periodic
   tick stays as a fallback, which mobile needs once the app is in the
   background.
+- **A return checks the feed, not the server.** Timers stand still while a
+  device sleeps, so after waking the tick can be a whole interval away and a
+  dead feed goes unnoticed for up to 90 s. When the window gets focus, becomes
+  visible or the network returns, the page calls `sync_on_return`. A feed heard
+  within 35 s by the wall clock has told of everything, and nothing is sent. Any
+  other is replaced, and the sync a new feed starts with is the only one. A
+  return, or a sync that reaches the server again, starts an attempt no sooner
+  than 10 s after the one before (`feed.rs`).
 - **A change goes out when the user pauses.** The feed tells the other devices
   as soon as the server has a change, so the sender's tick was most of the
   wait. With the schedule on Live, triggers on the app's own connection hear

@@ -97,7 +97,9 @@ app syncs on its own. **Sync frequency** sets how often it checks with the
 server: **Live** (every 30 seconds, the default), **Every minute**, **Every 5
 minutes**, **Every 15 minutes** or **Manual only**. Unless it is **Manual
 only**, the server also tells the installed app when another device changed
-something, and the app syncs straight away. **Sync now** syncs at any time.
+something, and the app syncs straight away. The
+app also looks for news when you come back to it, or when the network does,
+except on **Manual only**. **Sync now** syncs at any time.
 
 On **Live**, the app also sends your own changes a few seconds after you
 pause, and about every ten seconds while you keep going. On the slower

@@ -66,6 +66,20 @@ export async function setSyncSchedule(input: SyncScheduleInput): Promise<void> {
   );
 }
 
+/** The user is back in front of the app. Syncs only if the schedule is on and
+ *  news may have been missed. */
+export async function syncOnReturn(): Promise<void> {
+  if (!isTauri()) {
+    const { browserSyncOnReturn } = await import('../browser/account');
+    browserSyncOnReturn();
+    return;
+  }
+  assertVoid(
+    await invokeTauri<unknown>(TauriCommandName.SyncOnReturn),
+    'sync_on_return response'
+  );
+}
+
 /**
  * What the live-collab editor needs to join a note's room. `null` means
  * the note can't be joined yet — typically because it hasn't been pushed

@@ -281,6 +281,7 @@ const COMMAND_ACCESS: Record<`${TauriCommandName}`, CommandAccess> = {
   sweep_unreferenced_markdown_assets: 'write',
   switch_profile: 'write',
   sync_now: 'write',
+  sync_on_return: 'write',
   quarantine_restore: 'write',
   trash_many: 'write',
   trash_note: 'write',

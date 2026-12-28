@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const invokeRemote = vi.fn();
 let vaultChanged = () => {};
+let saveEditors = async () => {};
 vi.mock('./vault', () => ({
   invokeRemote,
   onBrowserVaultChange: (listener: () => void) => (vaultChanged = listener)
@@ -12,10 +13,11 @@ vi.mock('./server', () => ({
 }));
 vi.mock('$lib/api/events', () => ({ emit: vi.fn(async () => {}) }));
 vi.mock('$lib/editor/suspend-flush', () => ({
-  flushPendingEditorSaves: async () => {}
+  flushPendingEditorSaves: () => saveEditors()
 }));
 
-const { browserAccount, setBrowserSyncSchedule } = await import('./account');
+const { browserAccount, browserSyncOnReturn, setBrowserSyncSchedule } =
+  await import('./account');
 const { resetVaultAccessForTests } =
   await import('$lib/storage/vault-access.svelte');
 
@@ -135,6 +137,116 @@ describe('the browser sync schedule', () => {
     await expect(browserAccount.sync()).rejects.toThrow('offline');
     await changes(60);
     expect(invokeRemote).toHaveBeenCalledTimes(2);
+  });
+
+  it('answers a return a third of the interval after the last sync', async () => {
+    invokeRemote.mockResolvedValue(completed);
+    setBrowserSyncSchedule({ enabled: true, intervalSecs: 900, live: false });
+    await vi.advanceTimersByTimeAsync(0);
+    invokeRemote.mockClear();
+    // Back for a moment, then the tab is hidden for good.
+    await vi.advanceTimersByTimeAsync(20_000);
+    browserSyncOnReturn();
+    await vi.advanceTimersByTimeAsync(279_000);
+    expect(invokeRemote).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(invokeRemote).toHaveBeenCalledTimes(1);
+    // The schedule goes on from that sync.
+    await vi.advanceTimersByTimeAsync(899_000);
+    expect(invokeRemote).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(invokeRemote).toHaveBeenCalledTimes(2);
+    // Late enough to be answered at once. Then a quarter of an hour of returns.
+    await vi.advanceTimersByTimeAsync(400_000);
+    for (let i = 0; i < 89; i++) {
+      browserSyncOnReturn();
+      browserSyncOnReturn();
+      await vi.advanceTimersByTimeAsync(10_000);
+      if (i === 0) expect(invokeRemote).toHaveBeenCalledTimes(3);
+    }
+    expect(invokeRemote).toHaveBeenCalledTimes(5);
+  });
+
+  it('answers a return during "Sync now" once', async () => {
+    invokeRemote.mockResolvedValue(completed);
+    await idle(false);
+    await vi.advanceTimersByTimeAsync(1_800_000);
+    let finish = () => {};
+    invokeRemote.mockImplementationOnce(
+      () => new Promise((resolve) => (finish = () => resolve(completed)))
+    );
+    const syncNow = browserAccount.sync();
+    await vi.advanceTimersByTimeAsync(1_000);
+    browserSyncOnReturn();
+    finish();
+    await syncNow;
+    await vi.advanceTimersByTimeAsync(1_198_000);
+    expect(invokeRemote).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(invokeRemote).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(3_599_000);
+    expect(invokeRemote).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits for the next tick when a save fails on return', async () => {
+    invokeRemote.mockResolvedValue(completed);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await idle(false);
+    await vi.advanceTimersByTimeAsync(1_800_000);
+    const save = vi.fn(() => Promise.reject(new Error('disk full')));
+    saveEditors = save;
+    browserSyncOnReturn();
+    await vi.advanceTimersByTimeAsync(600_000);
+    saveEditors = async () => {};
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it('syncs once more when the user comes back during a long sync', async () => {
+    invokeRemote.mockResolvedValue(completed);
+    await idle(false);
+    await vi.advanceTimersByTimeAsync(1_800_000);
+    let finish = () => {};
+    invokeRemote.mockImplementationOnce(
+      () => new Promise((resolve) => (finish = () => resolve(completed)))
+    );
+    browserSyncOnReturn();
+    await vi.advanceTimersByTimeAsync(1_300_000);
+    browserSyncOnReturn();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(invokeRemote).toHaveBeenCalledTimes(1);
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(invokeRemote).toHaveBeenCalledTimes(2);
+  });
+
+  it('tries every 10 s at most when the server is away', async () => {
+    invokeRemote.mockRejectedValue(new Error('offline'));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await idle(false);
+    for (let i = 0; i < 60; i++) {
+      browserSyncOnReturn();
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    expect(invokeRemote).toHaveBeenCalledTimes(6);
+  });
+
+  it.each([-1, 1])('syncs on return after the clock moved', async (way) => {
+    invokeRemote.mockResolvedValue(completed);
+    await idle(true);
+    vi.setSystemTime(Date.now() + way * 86_400_000);
+    for (let i = 0; i < 9; i++) {
+      browserSyncOnReturn();
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    expect(invokeRemote).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves a schedule that is off alone when the user comes back', async () => {
+    // What "Manual only", sync turned off and a sign-out come down to.
+    setBrowserSyncSchedule({ enabled: false, intervalSecs: 30, live: true });
+    browserSyncOnReturn();
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(invokeRemote).not.toHaveBeenCalled();
   });
 
   it('sends a change made while a sync runs with the next one', async () => {

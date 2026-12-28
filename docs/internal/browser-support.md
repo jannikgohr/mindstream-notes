@@ -272,11 +272,14 @@ Rust scheduler and events: it runs the schedule while the tab is open, emits
 on the page's event bus, and flushes the editors' pending saves first, so
 **Sync now** sends what is on screen. No change feed reaches a browser (the
 feed takes the session token in a header), so the invitations are listed again
-after each sync, and what other devices change arrives at the next tick. The
-tab's own changes go out within seconds on **Live**, by the same rule as the
-app's: the engine tells the page when a command left something to send. Live
-editing works as in the app: the room ticket comes from the worker and the
-editor opens the socket.
+after each sync, and what other devices change arrives at the next tick, or
+when the user comes back to the tab. A return makes one sync, a third of the
+interval after the last good one at the earliest and 10 s after one that
+failed. So switching tabs asks the server at most three times as often as the
+schedule, and on **Live** a return waits 10 s at most. The tab's own changes go
+out within seconds on **Live**, by the same rule as the app's: the engine tells
+the page when a command left something to send. Live editing works as in the
+app: the room ticket comes from the worker and the editor opens the socket.
 
 **Conformance.** `pnpm test:browser-sync` builds the server, a native client
 made from `sync-core` (`sync-core/examples/native_client.rs`) and the browser
