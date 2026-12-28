@@ -139,30 +139,35 @@ describe('the browser sync schedule', () => {
     expect(invokeRemote).toHaveBeenCalledTimes(2);
   });
 
-  it('syncs when the user comes back, unless the last sync is recent', async () => {
+  it('answers a return a third of the interval after the last sync', async () => {
     invokeRemote.mockResolvedValue(completed);
     setBrowserSyncSchedule({ enabled: true, intervalSecs: 900, live: false });
     await vi.advanceTimersByTimeAsync(0);
     invokeRemote.mockClear();
-    await vi.advanceTimersByTimeAsync(299_000);
+    // Back for a moment, then the tab is hidden for good.
+    await vi.advanceTimersByTimeAsync(20_000);
     browserSyncOnReturn();
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(279_000);
     expect(invokeRemote).not.toHaveBeenCalled();
-    // Several events for one return, and more returns soon after it.
-    for (let i = 0; i < 10; i++) {
-      browserSyncOnReturn();
-      browserSyncOnReturn();
-      await vi.advanceTimersByTimeAsync(20_000);
-    }
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(invokeRemote).toHaveBeenCalledTimes(1);
     // The schedule goes on from that sync.
-    await vi.advanceTimersByTimeAsync(699_000);
+    await vi.advanceTimersByTimeAsync(899_000);
     expect(invokeRemote).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(invokeRemote).toHaveBeenCalledTimes(2);
+    // Late enough to be answered at once. Then a quarter of an hour of returns.
+    await vi.advanceTimersByTimeAsync(400_000);
+    for (let i = 0; i < 89; i++) {
+      browserSyncOnReturn();
+      browserSyncOnReturn();
+      await vi.advanceTimersByTimeAsync(10_000);
+      if (i === 0) expect(invokeRemote).toHaveBeenCalledTimes(3);
+    }
+    expect(invokeRemote).toHaveBeenCalledTimes(5);
   });
 
-  it('leaves the schedule alone when the user comes back during "Sync now"', async () => {
+  it('answers a return during "Sync now" once', async () => {
     invokeRemote.mockResolvedValue(completed);
     await idle(false);
     await vi.advanceTimersByTimeAsync(1_800_000);
@@ -175,8 +180,12 @@ describe('the browser sync schedule', () => {
     browserSyncOnReturn();
     finish();
     await syncNow;
-    await vi.advanceTimersByTimeAsync(600_000);
+    await vi.advanceTimersByTimeAsync(1_198_000);
     expect(invokeRemote).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(invokeRemote).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(3_599_000);
+    expect(invokeRemote).toHaveBeenCalledTimes(2);
   });
 
   it('waits for the next tick when a save fails on return', async () => {

@@ -250,9 +250,9 @@ onBrowserVaultChange(() => {
 
 /**
  * The user came back to the tab, or the network did. No change feed reaches
- * a browser, so this looks for news unless the last sync is recent: at most
- * three times as often as the schedule, however often they switch tabs. After
- * syncs that failed, at most every ten seconds.
+ * a browser, so a sync looks for news: a third of the interval after the last
+ * one that went through, or 10 s after one that failed. Returns before it are
+ * answered by it, so they make at most three times as many as the schedule.
  */
 export function browserSyncOnReturn(): void {
   if (!schedule.enabled) return;
@@ -264,13 +264,16 @@ export function browserSyncOnReturn(): void {
 function plan() {
   if (nextTick === undefined) return;
   const now = Date.now();
-  if (Math.abs(now - lastSync) < (schedule.intervalSecs * 1000) / 3)
-    asked = false;
   let tick = nextTick;
   if (asked) {
-    // After one that failed, not right away.
-    const since = Math.abs(now - lastTry);
-    tick = Math.min(tick, now + Math.max(0, CHANGES_GAP_MS - since));
+    // Also over when the clock was moved in between.
+    const rest = (gap: number, since: number) => gap - Math.abs(now - since);
+    const wait = Math.max(
+      0,
+      rest(CHANGES_GAP_MS, lastTry),
+      rest((schedule.intervalSecs * 1000) / 3, lastSync)
+    );
+    tick = Math.min(tick, now + wait);
   }
   let at = tick;
   if (schedule.live && allSent && unsent) {
