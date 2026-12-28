@@ -32,8 +32,10 @@ import {
 /** A sync that ends sooner reloads the tree once, at its end. */
 const FIRST_MS = 1_000;
 const GAP_MS = 2_000;
-/** A large tree takes longer to load: it loads for 1/20 of the time. */
+/** A large tree takes longer to load: it loads for 1/20 of the time. In the
+ *  browser a load also waits for the sync, so its time says only so much. */
 const GAP_PER_LOAD = 20;
+const MAX_GAP_MS = 10_000;
 /** The user has let go of the keyboard, the mouse or the list for this long. */
 const QUIET_MS = 1_000;
 const INPUT = ['keydown', 'dragover', 'wheel', 'touchmove'] as const;
@@ -67,7 +69,8 @@ function pacedRefresh(whenShown: () => void) {
     const start = performance.now();
     await loadTree();
     loading = false;
-    wait(Math.max(GAP_MS, (performance.now() - start) * GAP_PER_LOAD));
+    const gap = (performance.now() - start) * GAP_PER_LOAD;
+    wait(Math.min(MAX_GAP_MS, Math.max(GAP_MS, gap)));
   }
 
   return {

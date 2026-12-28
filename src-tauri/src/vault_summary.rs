@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{AppError, CommandResult};
+use crate::error::{AppError, CommandError, CommandResult};
 use crate::profiles;
 
 const SUMMARY_FILE: &str = "summary.json";
@@ -41,8 +41,12 @@ fn read(dir: &Path) -> Option<VaultSummary> {
 }
 
 #[tauri::command]
-pub fn save_vault_summary(app: tauri::AppHandle, summary: VaultSummary) -> CommandResult<()> {
-    Ok(write(&crate::paths::app_data_dir(&app)?, &summary)?)
+pub async fn save_vault_summary(app: tauri::AppHandle, summary: VaultSummary) -> CommandResult<()> {
+    let dir = crate::paths::app_data_dir(&app)?;
+    // The write waits for the disk, and a download changes the count for minutes.
+    tauri::async_runtime::spawn_blocking(move || Ok(write(&dir, &summary)?))
+        .await
+        .map_err(|e| CommandError::task(format!("vault summary task: {e}")))?
 }
 
 #[tauri::command]

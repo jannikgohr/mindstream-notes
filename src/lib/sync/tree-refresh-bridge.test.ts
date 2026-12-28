@@ -199,15 +199,18 @@ describe('installSyncTreeRefreshBridge', () => {
       expect(loadTree).toHaveBeenCalledTimes(3);
     });
 
-    it('waits longer the longer a load takes', async () => {
+    it.each([
+      [200, 4_000],
+      [5_000, 10_000]
+    ])('after a load of %i ms waits %i ms', async (load, gap) => {
       install();
       loadTree.mockImplementationOnce(
-        () => new Promise((resolve) => setTimeout(resolve, 500))
+        () => new Promise((resolve) => setTimeout(resolve, load))
       );
       pulled();
       await vi.advanceTimersByTimeAsync(1_000);
       pulled();
-      await vi.advanceTimersByTimeAsync(500 + 9_999);
+      await vi.advanceTimersByTimeAsync(load + gap - 1);
       expect(loadTree).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(1);
       expect(loadTree).toHaveBeenCalledTimes(2);
