@@ -200,10 +200,13 @@ fn write_notes(
         // editor hydrates a Y.Doc from the body on first open. Seeding one
         // per note here would cost a CRDT encode for every note in the
         // vault to produce state the editor may never look at.
+        // Its tags do get their state here. Otherwise the first push makes it,
+        // and adding it to the row then writes the whole text again.
+        let tags_state = (!note.tags.is_empty()).then(|| crate::tags_crdt::init(&note.tags));
         tx.prepare_cached(
             "INSERT INTO notes(id, parent_collection_id, title, body, position,
-                               created, modified, note_kind, space_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                               created, modified, note_kind, space_id, tags_state)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         )?
         .execute(params![
             note.note_id,
@@ -215,6 +218,7 @@ fn write_notes(
             modified,
             NoteKind::Markdown,
             crate::spaces::id(scope),
+            tags_state,
         ])?;
 
         for tag in &note.tags {
