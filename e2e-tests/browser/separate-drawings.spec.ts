@@ -70,6 +70,31 @@ function hasInk(drawing: Locator): Promise<boolean> {
     });
 }
 
+/** The elements of a drawing with their versions, by way of "Copy". */
+async function elementsOf(page: Page, title: string) {
+  const drawing = await show(page, title);
+  await press(page, drawing, 550, 350);
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.evaluate(() => navigator.clipboard.writeText(''));
+  await page.keyboard.press('ControlOrMeta+c');
+  const copied = () => page.evaluate(() => navigator.clipboard.readText());
+  await expect.poll(copied).toContain('excalidraw/clipboard');
+  const { elements } = JSON.parse(await copied()) as {
+    elements: {
+      type: string;
+      version: number;
+      backgroundColor: string;
+      link: string | null;
+    }[];
+  };
+  return elements.map(({ type, version, backgroundColor, link }) => ({
+    type,
+    version,
+    backgroundColor,
+    link
+  }));
+}
+
 /** Looks at both drawings and ends on the front one. */
 async function expectInk(page: Page, ink: { front: boolean; back: boolean }) {
   await expect
@@ -121,3 +146,50 @@ for (const [way, askToClear] of Object.entries(waysToClear)) {
     await expectInk(page, { front: true, back: true });
   });
 }
+
+test('arrow keys in a note do not change a drawing with an arrow selected', async ({
+  page,
+  context
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await boot(page);
+  await drawingWithBox(page, 'Back');
+  const drawing = await show(page, 'Back');
+  await press(page, drawing, 550, 350);
+  await page.keyboard.press('a');
+  await drag(page, drawing, [610, 240], [700, 240]);
+  const before = await elementsOf(page, 'Back');
+
+  await treeItem(page, 'Welcome').dblclick();
+  const text = page.getByRole('tabpanel', { name: 'Welcome' });
+  await text.locator('.ProseMirror').click();
+  await page.keyboard.press('ArrowDown');
+
+  expect(await elementsOf(page, 'Back')).toEqual(before);
+});
+
+test('a selected arrow stays selected for the keys of its own drawing', async ({
+  page
+}) => {
+  await boot(page);
+  await drawingWithBox(page, 'Front');
+  const drawing = await show(page, 'Front');
+  await press(page, drawing, 550, 350);
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('Delete');
+  await expect.poll(() => hasInk(drawing)).toBe(false);
+  await page.keyboard.press('a');
+  await drag(page, drawing, [500, 240], [600, 240]);
+  await page.keyboard.press('ArrowRight');
+
+  // Excalidraw draws its dialogs at the end of the page, not in the drawing.
+  await page.keyboard.press('?');
+  const help = page.locator('.HelpDialog');
+  await expect(help).toBeVisible();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Escape');
+  await expect(help).toHaveCount(0);
+
+  await page.keyboard.press('Delete');
+  await expect.poll(() => hasInk(drawing)).toBe(false);
+});

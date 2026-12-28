@@ -40,6 +40,7 @@ import {
 } from './embed-policy';
 import EmbedPlaceholder from './EmbedPlaceholder';
 import CanvasMenu from './CanvasMenu';
+import { keepOutOtherDrawings } from './separate-drawings';
 import {
   fileDropZoneFor,
   filesClaimedByZone,
@@ -249,6 +250,13 @@ export default function ExcalidrawIsland({
     root.addEventListener('pointerdown', onPointerDown, true);
     return () => root.removeEventListener('pointerdown', onPointerDown, true);
   }, [apiReady, penMode]);
+
+  useEffect(() => {
+    const root = rootRef.current;
+    const api = apiRef.current;
+    if (!apiReady || !root || !api) return;
+    return keepOutOtherDrawings(root, api);
+  }, [apiReady]);
 
   const focusCanvas = useCallback(() => {
     rootRef.current?.querySelector<HTMLElement>('.excalidraw')?.focus();
