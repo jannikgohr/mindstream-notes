@@ -628,18 +628,23 @@ export async function clickMenuItem(label: string): Promise<void> {
   );
 }
 
+/** Waits for the button to be enabled: a click on a disabled one does nothing. */
 export async function clickLastButtonText(
   client: WebdriverIO.Browser,
   label: string
 ): Promise<void> {
-  await client.execute((text: string) => {
-    const buttons = Array.from(document.querySelectorAll('button')).filter(
-      (button) => button.textContent?.trim() === text
-    );
-    const button = buttons.at(-1) as HTMLButtonElement | undefined;
-    if (!button) throw new Error(`button not found: ${text}`);
-    button.click();
-  }, label);
+  await client.waitUntil(
+    () =>
+      client.execute((text: string) => {
+        const button = Array.from(document.querySelectorAll('button'))
+          .filter((button) => button.textContent?.trim() === text)
+          .at(-1);
+        if (!button || button.disabled) return false;
+        button.click();
+        return true;
+      }, label),
+    { timeout: 30_000, timeoutMsg: `no enabled button with the text: ${label}` }
+  );
 }
 
 /** Wait for the seeded shell to hydrate (the Welcome note in the tree). */
