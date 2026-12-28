@@ -31,7 +31,7 @@ const {
   bindExcalidrawToLocalYDoc,
   readSceneFromYDoc,
   replaceSceneInYDoc,
-  writeCurrentSceneToYDoc
+  writeShownElements
 } = await import('./excalidraw-yjs');
 const { ExcalidrawRoomClient } = await import('./excalidraw-room-client');
 
@@ -83,9 +83,10 @@ function device(name: string, state: Uint8Array) {
   const yDoc = new Y.Doc();
   Y.applyUpdate(yDoc, state);
   let elements: readonly ExcalidrawElement[] = readSceneFromYDoc(yDoc).elements;
+  let appState = readSceneFromYDoc(yDoc).appState;
   const listeners = new Set<(...args: unknown[]) => void>();
   const changed = () => {
-    for (const listener of listeners) listener(elements, {}, {});
+    for (const listener of listeners) listener(elements, appState, {});
   };
   const api = {
     onChange: (listener: () => void) => {
@@ -93,14 +94,20 @@ function device(name: string, state: Uint8Array) {
       return () => listeners.delete(listener);
     },
     onPointerUp: () => () => {},
-    getAppState: () => ({}),
+    getAppState: () => appState,
     getFiles: () => ({}),
     addFiles: () => {},
     getSceneElements: () => elements.filter((el) => !el.isDeleted),
     getSceneElementsIncludingDeleted: () => elements,
-    updateScene: (scene: { elements: readonly ExcalidrawElement[] }) => {
+    updateScene: (scene: {
+      elements: readonly ExcalidrawElement[];
+      appState?: typeof appState;
+    }) => {
       elements = scene.elements;
-      void Promise.resolve().then(changed);
+      setTimeout(() => {
+        appState = { ...appState, ...scene.appState };
+        changed();
+      });
     }
   } as unknown as ExcalidrawImperativeAPI;
   const bridge = bindExcalidrawToLocalYDoc({ yDoc, api, noteId: 'note' });
@@ -126,13 +133,17 @@ function device(name: string, state: Uint8Array) {
       elements = [...elements.filter((el) => !ids.has(el.id)), ...changes];
       changed();
     },
+    paint(viewBackgroundColor: string) {
+      appState = { ...appState, viewBackgroundColor };
+      changed();
+    },
     restore(version: Uint8Array) {
       const old = new Y.Doc();
       Y.applyUpdate(old, version);
       replaceSceneInYDoc(yDoc, readSceneFromYDoc(old), elements);
     },
     version() {
-      writeCurrentSceneToYDoc(yDoc, api);
+      writeShownElements(yDoc, api);
       return Y.encodeStateAsUpdate(yDoc);
     },
     shows: () => holds(elements),
@@ -248,6 +259,23 @@ describe('restoring a drawing that another device has open', () => {
     ann.restore(before);
     await quiet();
     expect(ann.stores()).toEqual({ ...old, box: 20, image: 'deleted' });
+  });
+
+  // The history takes a version of what a restore made of the drawing before
+  // React has rendered it.
+  it('brings the background back', async () => {
+    const { ann } = await changedTogether([]);
+    ann.paint('#ffffff');
+    await quiet();
+    const version = ann.version();
+    ann.paint('#ffc9c9');
+    await quiet();
+    ann.restore(version);
+    ann.version();
+    await quiet();
+    expect(readSceneFromYDoc(ann.yDoc).appState.viewBackgroundColor).toBe(
+      '#ffffff'
+    );
   });
 
   it('leaves alone what is as it was, and keeps every picture', async () => {

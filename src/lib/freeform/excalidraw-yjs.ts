@@ -288,17 +288,22 @@ function writeSceneToYDoc(
 }
 
 /**
- * Writes the canvas now, without waiting for the throttle. It never uploads,
- * so a new image is left for the next bound flush.
+ * Writes the elements on the canvas now, without waiting for the throttle.
+ * Not the background or the grid: right after a restore Excalidraw still
+ * reports the old ones.
  */
-export function writeCurrentSceneToYDoc(
+export function writeShownElements(
   yDoc: Y.Doc,
   api: ExcalidrawImperativeAPI
 ): void {
-  const appState = api.getAppState();
   // The canvas is empty until Excalidraw has taken in the drawing.
-  if (appState.isLoading) return;
-  writeSceneToYDoc(yDoc, api.getSceneElementsIncludingDeleted(), appState, {});
+  if (api.getAppState().isLoading) return;
+  writeSceneToYDoc(
+    yDoc,
+    api.getSceneElementsIncludingDeleted(),
+    readSceneFromYDoc(yDoc).appState,
+    {}
+  );
 }
 
 /** Whether two states of an element differ in nothing but their version. */
