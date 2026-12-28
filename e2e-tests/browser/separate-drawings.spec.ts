@@ -85,13 +85,15 @@ async function elementsOf(page: Page, title: string) {
       version: number;
       backgroundColor: string;
       link: string | null;
+      startBinding?: object | null;
     }[];
   };
-  return elements.map(({ type, version, backgroundColor, link }) => ({
-    type,
-    version,
-    backgroundColor,
-    link
+  return elements.map((element) => ({
+    type: element.type,
+    version: element.version,
+    backgroundColor: element.backgroundColor,
+    link: element.link,
+    bound: Boolean(element.startBinding)
   }));
 }
 
@@ -159,6 +161,7 @@ test('arrow keys in a note do not change a drawing with an arrow selected', asyn
   await page.keyboard.press('a');
   await drag(page, drawing, [610, 240], [700, 240]);
   const before = await elementsOf(page, 'Back');
+  expect(before[1]).toMatchObject({ type: 'arrow', bound: true });
 
   await treeItem(page, 'Welcome').dblclick();
   const text = page.getByRole('tabpanel', { name: 'Welcome' });
@@ -211,6 +214,7 @@ test('a selected arrow stays selected for the keys of its own drawing', async ({
   await expect.poll(() => hasInk(drawing)).toBe(false);
   await page.keyboard.press('a');
   await drag(page, drawing, [500, 240], [600, 240]);
+  await expect.poll(() => hasInk(drawing)).toBe(true);
   await page.keyboard.press('ArrowRight');
 
   // Excalidraw draws its dialogs at the end of the page, not in the drawing.

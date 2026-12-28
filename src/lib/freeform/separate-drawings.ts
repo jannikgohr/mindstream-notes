@@ -32,11 +32,11 @@ export function keepOutOtherDrawings(
       event.stopPropagation();
   };
 
-  // Excalidraw's dialogs sit at the end of the page, outside every drawing.
+  // Excalidraw puts its dialogs at the end of the page, not in the drawing.
   const isOutside = (target: EventTarget | null) =>
     !(target instanceof Element) ||
     (!root.contains(target) &&
-      !(inUse === root && target.closest('.excalidraw')));
+      !(inUse === root && target.closest('body > .excalidraw')));
 
   // Every drawing hears an arrow key let go anywhere in the app and binds its
   // selected arrows anew. That is a change with a higher version, which is
@@ -51,7 +51,11 @@ export function keepOutOtherDrawings(
     if (!bindsAgain) return;
     flushSync(() =>
       api.updateScene({
-        appState: { selectedElementIds: {}, selectedLinearElement: null },
+        appState: {
+          selectedElementIds: {},
+          selectedGroupIds: {},
+          selectedLinearElement: null
+        },
         captureUpdate: CaptureUpdateAction.NEVER
       })
     );
