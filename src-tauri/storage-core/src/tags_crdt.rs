@@ -183,6 +183,52 @@ mod tests {
         assert_eq!(tags(&merge(&there, &here)), s(&["keep"]));
     }
 
+    /// These bytes must never change. Two devices that give the same note its
+    /// first state each make it on their own, and what makes a tag one
+    /// insertion on both is the client id in here. With another one, the tag
+    /// is there twice and removing it on one device leaves the other's. A
+    /// `yrs` update can do that: up to 0.24 it cut the ids to 32 bits.
+    #[test]
+    fn the_state_made_for_a_tag_list_never_changes() {
+        for (list, bytes) in [
+            (&[][..], "0000"),
+            (
+                &["work"],
+                "0101ffc8a0afe5e1b10d0008010474616773017704776f726b00",
+            ),
+            (
+                &["work", "home", "a"],
+                "0301ffc8a0afe5e1b10d0008010474616773017704776f726b01cfc2d1cbd7bba6060008010474\
+                 616773017704686f6d6501bff4b9bfc5e9a50200080104746167730177016100",
+            ),
+            (
+                &["project/alpha/beta", "project"],
+                "0201e79aff9aa087b60d000801047461677301771270726f6a6563742f616c7068612f62657461\
+                 01b687a5d389e2b90b000801047461677301770770726f6a65637400",
+            ),
+            (
+                &[
+                    "\u{e9}",
+                    "e\u{301}",
+                    "na\u{ef}ve",
+                    "\u{65e5}\u{672c}",
+                    "\u{1f389}",
+                ],
+                "0501bee9e6d4d0ecfa0e0008010474616773017706e697a5e69cac01cce7c696aacaca09000801\
+                 04746167730177066e61c3af766501e1b382c6fbfde306000801047461677301770365cc8101f1\
+                 9a85e6bfd6f4020008010474616773017704f09f8e8901b0b8fbf7aeeeef010008010474616773\
+                 017702c3a900",
+            ),
+        ] {
+            let mut list = s(list);
+            for _ in 0..2 {
+                let made: String = init(&list).iter().map(|b| format!("{b:02x}")).collect();
+                assert_eq!(made, bytes, "{list:?}");
+                list.reverse();
+            }
+        }
+    }
+
     #[test]
     fn empty_states_and_tag_lists_are_canonicalised() {
         assert!(tags(&[]).is_empty());

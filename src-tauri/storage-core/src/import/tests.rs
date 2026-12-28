@@ -813,6 +813,16 @@ fn search_indexes_each_note_as_it_was_written() {
             ("Tagged".into(), true, "alpha beta gamma".into()),
         ]
     );
+    // A note with tags has their state, so its first push adds nothing to it.
+    let states: Vec<Option<Vec<u8>>> = conn
+        .prepare("SELECT tags_state FROM notes ORDER BY title")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let tags = ["alpha", "beta", "gamma"].map(String::from);
+    assert_eq!(states, [None, None, Some(crate::tags_crdt::init(&tags))]);
     let pictured: String = conn
         .query_row(
             "SELECT body FROM note_search WHERE note_search MATCH 'asset'",

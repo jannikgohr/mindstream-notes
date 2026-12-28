@@ -38,6 +38,42 @@ fn dirty_notes_load_only_their_own_sorted_tags_in_the_requested_space() {
     assert!(load_unpushed_notes(&db, Some("empty")).unwrap().is_empty());
 }
 
+/// A tag added between reading a note and reading its tags made the push
+/// derive an insertion of its own for a tag that has one. Removing the tag
+/// later then left the other insertion, and the tag came back.
+#[test]
+fn a_note_is_read_together_with_its_tags() {
+    let db = open_memory_for_tests();
+    super::quarantine::new_note(&db, "n");
+    mindstream_storage_core::db::cut_in::after(1, |c| {
+        retag(c, "n", &["late"]);
+    });
+    let read = load_unpushed_notes(&db, None).unwrap().pop().unwrap();
+    assert!(read.tags.is_empty());
+    assert_eq!(read.tags_state, tags_crdt::init(&[]));
+
+    let next = load_unpushed_notes(&db, None).unwrap().pop().unwrap();
+    assert_eq!(next.tags, ["late"]);
+    assert!(next.rev > read.rev);
+}
+
+fn retag(c: &mut Connection, id: &str, tags: &[&str]) {
+    mindstream_storage_core::notes::update(
+        c,
+        mindstream_storage_core::notes::UpdateNote {
+            id: id.into(),
+            title: None,
+            body: None,
+            parent_collection_id: None,
+            position: None,
+            tags: Some(tags.iter().map(|tag| tag.to_string()).collect()),
+            yrs_state: None,
+            base_revision: None,
+        },
+    )
+    .unwrap();
+}
+
 #[test]
 #[ignore = "needs a development sync server with open signup"]
 fn push_preserves_keys_with_a_current_stale_missing_or_unreadable_cache() {
@@ -2476,5 +2512,100 @@ fn a_note_with_a_very_long_title_moves_and_is_deleted() {
         let meta = ItemMeta::of(&gone);
         assert_eq!(meta.name, None);
         assert_eq!(meta.row.as_deref(), Some("n"));
+    }
+}
+
+/// A note without tags keeps no tags state when it goes up, and one tagged
+/// by a program that writes no state gets it with its receipt. From either,
+/// two devices that both change the tags before one of them syncs end with
+/// both changes, and with no tag twice.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn tags_changed_on_two_devices_after_a_first_upload_both_stand() {
+    use super::quarantine::{new_note, signup, sync};
+    let retag = |db: &Db, id: &str, tags: &[&str]| {
+        db.with_conn_mut(|c| {
+            retag(c, id, tags);
+            Ok(())
+        })
+        .unwrap();
+    };
+    let tag_of = |db: &Db, id: &str| db.with_conn(|c| load_tags_for_note(c, id)).unwrap();
+    // How often each tag is in the state, seen or not.
+    let insertions = |db: &Db, id: &str| -> Vec<String> {
+        use yrs::{updates::decoder::Decode, Array, Doc, Transact, Update};
+        let state: Vec<u8> = db
+            .with_conn(|c| {
+                Ok(
+                    c.query_row("SELECT tags_state FROM notes WHERE id = ?1", [id], |r| {
+                        r.get(0)
+                    })?,
+                )
+            })
+            .unwrap();
+        let doc = Doc::new();
+        let list = doc.get_or_insert_array("tags");
+        let mut txn = doc.transact_mut();
+        txn.apply_update(Update::decode_v1(&state).unwrap())
+            .unwrap();
+        let mut all: Vec<String> = list.iter(&txn).map(|tag| tag.to_string(&txn)).collect();
+        all.sort();
+        all
+    };
+
+    let (account, username) = signup("tags-on-two");
+    let here = std::rc::Rc::new(open_memory_for_tests());
+    let notes = ["plain", "tagged", "sent-plain", "sent-tagged"];
+    for id in notes {
+        new_note(&here, id);
+    }
+    here.with_conn(|c| {
+        c.execute_batch(
+            "INSERT INTO note_tags (note_id, tag)
+             SELECT n.id, t.tag FROM notes n, (SELECT 'drop' tag UNION SELECT 'keep') t
+              WHERE n.id LIKE '%tagged'",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    // While they are on their way.
+    let db = here.clone();
+    before_next_commit(move || {
+        retag(&db, "sent-plain", &["sent"]);
+        retag(&db, "sent-tagged", &["keep", "sent"]);
+    });
+    sync(&here, &account, &username).unwrap();
+    assert_eq!(unsent_notes(&here), ["sent-plain", "sent-tagged"]);
+
+    let there = open_memory_for_tests();
+    sync(&there, &account, &username).unwrap();
+    assert_eq!(tag_of(&there, "sent-tagged"), ["drop", "keep"]);
+    for (id, tags) in [
+        ("plain", &["there"][..]),
+        ("tagged", &["keep", "there"]),
+        ("sent-plain", &["there"]),
+        ("sent-tagged", &["drop", "keep", "there"]),
+    ] {
+        retag(&there, id, tags);
+    }
+    sync(&there, &account, &username).unwrap();
+    // The other device's tags are up before this one gives its note a state.
+    retag(&here, "plain", &["here"]);
+    retag(&here, "tagged", &["drop", "here", "keep"]);
+    for db in [&here, &there, &here] {
+        sync(db, &account, &username).unwrap();
+    }
+
+    for db in [&here, &there] {
+        for (id, tags) in [
+            ("plain", &["here", "there"][..]),
+            ("tagged", &["here", "keep", "there"]),
+            ("sent-plain", &["sent", "there"]),
+            ("sent-tagged", &["keep", "sent", "there"]),
+        ] {
+            assert_eq!(tag_of(db, id), tags, "{id}");
+            assert_eq!(insertions(db, id), tags, "{id}");
+        }
+        assert!(unsent_notes(db).is_empty());
     }
 }

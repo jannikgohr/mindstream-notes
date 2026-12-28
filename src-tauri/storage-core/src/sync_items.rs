@@ -73,12 +73,11 @@ pub fn has_live_sql(kind: &str, row: &str) -> String {
 /// The item of the row `row_id` of `kind`, and the revision last merged.
 pub fn live(conn: &Connection, kind: &str, row_id: &str) -> AppResult<Option<(String, String)>> {
     Ok(conn
-        .query_row(
+        .prepare_cached(
             "SELECT uid, etag FROM sync_items
               WHERE kind = ?1 AND row_id = ?2 AND state = 'live'",
-            params![kind, row_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
+        )?
+        .query_row(params![kind, row_id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?)
 }
 
@@ -114,21 +113,21 @@ pub fn set_live(
     uid: &str,
     etag: &str,
 ) -> AppResult<()> {
-    conn.execute(
+    conn.prepare_cached(
         "DELETE FROM sync_items
           WHERE kind = ?1 AND row_id = ?2 AND state = 'live'
             AND (kind != 'asset' OR space_id = ?3)
             AND NOT (space_id = ?3 AND uid = ?4)",
-        params![kind, row_id, space_id, uid],
-    )?;
-    conn.execute(
+    )?
+    .execute(params![kind, row_id, space_id, uid])?;
+    conn.prepare_cached(
         "INSERT INTO sync_items (space_id, uid, kind, state, row_id, etag)
          VALUES (?1, ?2, ?3, 'live', ?4, ?5)
          ON CONFLICT (space_id, uid) DO UPDATE SET
             kind = excluded.kind, state = 'live', row_id = excluded.row_id,
             etag = excluded.etag, deleted_at = NULL, held = 0",
-        params![space_id, uid, kind, row_id, etag],
-    )?;
+    )?
+    .execute(params![space_id, uid, kind, row_id, etag])?;
     Ok(())
 }
 
