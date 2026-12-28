@@ -195,11 +195,11 @@ export type TauriEvents = {
   /** `window` changed the tree in a way `note-summary-changed` does not say. */
   'tree-changed': { window: number };
   /**
-   * A running sync brought folders or notes and more may come. Sent many
-   * times in a long pull, and not at all while a row is not yet where it
-   * will be. Mirrors `app_events::AppEvent::TreePulled`.
+   * `true`: a running sync brought folders or notes and more may come. Sent
+   * many times in a long pull. `false`: rows are out of their place until
+   * the sync ends. Mirrors `app_events::AppEvent::TreePulled`.
    */
-  'tree-pulled': null;
+  'tree-pulled': boolean;
   /**
    * Sent by a note window to the main window when something in it asks for
    * another note. Only the main window knows every tab and window a note is

@@ -179,15 +179,21 @@ fn a_note_of_it_moved_out() {
     check(d, expected);
 }
 
-/// What the tree holds each time a sync says that more is here.
-fn shown(device: &Device) -> Vec<Vec<String>> {
+/// What the tree holds each time a sync says that more is here, and whether
+/// the sync said to wait for its end.
+fn shown(device: &Device) -> (Vec<Vec<String>>, bool) {
     let shown = std::cell::RefCell::new(Vec::new());
+    let waits = std::cell::Cell::new(false);
     let (account, username) = device.account;
-    let synced = run(&device.db, account, Some(username), None, &|| {
-        shown.borrow_mut().push(device.holds())
+    let synced = run(&device.db, account, Some(username), None, &|settled| {
+        assert!(!waits.get());
+        match settled {
+            true => shown.borrow_mut().push(device.holds()),
+            false => waits.set(true),
+        }
     });
     assert!(synced.is_ok());
-    shown.into_inner()
+    (shown.into_inner(), waits.get())
 }
 
 /// Every row was shown only where it is at the end, and more each time.
@@ -238,7 +244,7 @@ fn a_first_pull_shows_folders_and_then_notes_as_they_come() {
     second.sync();
     assert_eq!(second.holds()[0], "H");
 
-    let shown = shown(&new);
+    let (shown, _) = shown(&new);
     assert_eq!(shown[0], ["H", "H/F"]);
     assert!(shown.len() > 3, "{}", shown.len());
     nothing_out_of_place(&shown, &new.holds());
@@ -254,12 +260,12 @@ fn a_later_pull_shows_nothing_that_did_not_change() {
     fill(&first);
     second.sync();
     crate::session::reset_sync_cursors(&second.db).unwrap();
-    assert_eq!(shown(&second).len(), 1, "the folders");
+    assert_eq!(shown(&second).0.len(), 1, "the folders");
 
     first.purge("n69");
     first.change("UPDATE notes SET title = 'new', rev = rev + 1 WHERE id < 'n60'");
     first.sync();
-    let shown = shown(&second);
+    let (shown, _) = shown(&second);
     assert!(shown.len() > 2, "{}", shown.len());
 }
 
@@ -286,7 +292,7 @@ fn rows_without_their_place_wait_for_the_end() {
             first.add_note(&format!("m{i:02}"), "G");
         }
         first.sync();
-        assert!(shown(&second).is_empty());
+        assert_eq!(shown(&second), (vec![], true));
         assert_eq!(second.holds(), first.holds());
     }
 }
@@ -321,7 +327,8 @@ fn a_shared_folder_shows_as_what_it_is() {
             &device.account.0,
             Some(&device.account.1),
             None,
-            &|| {
+            &|settled| {
+                assert!(settled);
                 let row = device.db.with_conn(|c| {
                     Ok(c.query_row(
                     "SELECT s.role, s.owner, s.shared_by_me, c.anchor, (SELECT COUNT(*) FROM notes)

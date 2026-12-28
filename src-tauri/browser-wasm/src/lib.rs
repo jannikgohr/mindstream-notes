@@ -303,7 +303,8 @@ impl BrowserDatabase {
 
     /// Start a request that reaches the sync server, see `remote`. The
     /// promise settles when it is done; storage requests run meanwhile. A
-    /// sync calls `on_pulled` as folders and notes arrive.
+    /// sync calls `on_pulled` as folders and notes arrive, see
+    /// `mindstream_sync_core::sync::run`.
     #[cfg(feature = "sync")]
     pub fn remote(
         &self,

@@ -283,7 +283,7 @@ async function openVault(): Promise<BrowserStorageClient> {
   }
   client = connection;
   connection.onChange = () => changeListener?.();
-  connection.onPulled = () => void emit('tree-pulled', null);
+  connection.onPulled = (settled) => void emit('tree-pulled', settled);
   rememberLastVault();
   askIfCarriedOverReload();
   return connection;

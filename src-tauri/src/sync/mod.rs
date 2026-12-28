@@ -76,8 +76,8 @@ pub(crate) fn run_session(
     db.with_conn(|c| Ok(sign_in(c, &info.server_url, &info.username)?))
         .map_err(|e| e.to_string())?;
     let seal = started.room_key_seal();
-    let result = check_and_run(db, account, info, seal.as_ref(), &|| {
-        let _ = app.emit(AppEvent::TreePulled.as_str(), ());
+    let result = check_and_run(db, account, info, seal.as_ref(), &|settled| {
+        let _ = app.emit(AppEvent::TreePulled.as_str(), settled);
     });
     app.state::<scheduler::SyncScheduler>().set_all_sent(
         matches!(&result, Ok(delta) if delta.limits.is_empty() && delta.formats.is_empty()),
@@ -121,7 +121,7 @@ fn check_and_run(
     account: &Account,
     info: &auth::SessionInfo,
     seal: Option<&room_keys::Seal>,
-    pulled: &dyn Fn(),
+    pulled: &dyn Fn(bool),
 ) -> Result<SyncDelta, RunError> {
     auth::account::check_server(account).map_err(RunError::from_server_check)?;
     run(db, account, Some(&info.username), seal, pulled)

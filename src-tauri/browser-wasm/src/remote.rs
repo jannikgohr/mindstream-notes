@@ -570,8 +570,8 @@ async fn sync_once(
                 &signed.account,
                 Some(&signed.username),
                 signed.seal.as_ref(),
-                &|| {
-                    let _ = on_pulled.call0(&JsValue::NULL);
+                &|settled| {
+                    let _ = on_pulled.call1(&JsValue::NULL, &settled.into());
                 },
             )
             .await

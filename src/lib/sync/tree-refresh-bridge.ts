@@ -78,7 +78,7 @@ function pacedRefresh(whenShown: () => void) {
       more = true;
       if (timer === undefined && !loading) wait(FIRST_MS);
     },
-    /** The sync ended, and what follows it reloads the tree. */
+    /** The end of the sync reloads the tree. */
     end() {
       more = false;
     },
@@ -95,7 +95,9 @@ export function installSyncTreeRefreshBridge(): () => void {
   if (!isTauri() && !browserStorageEnabled()) return () => {};
   const refresh = deferWhileHidden(() => void loadTree());
   const pulled = pacedRefresh(refresh.request);
-  const unlistenPulled = listen(TauriEventName.TreePulled, pulled.request);
+  const unlistenPulled = listen(TauriEventName.TreePulled, (settled) =>
+    settled ? pulled.request() : pulled.end()
+  );
   const unlisten = listen(TauriEventName.SyncCompleted, (sync) => {
     pulled.end();
     if (sync.tree_changed && !reloadFollows(refresh.request)) refresh.request();

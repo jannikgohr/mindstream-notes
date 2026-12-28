@@ -288,18 +288,26 @@ pub struct SyncDelta {
 }
 
 impl SyncDelta {
-    /// Tell `pulled` that the tree changed, unless a row in it may not be
-    /// where it ends up.
-    fn show(&mut self, db: &Db, pulled: &dyn Fn()) -> AppResult<()> {
+    /// Say `true` if the tree changed and every row in it is where it ends
+    /// up.
+    fn show(&mut self, db: &Db, pulled: &dyn Fn(bool)) -> AppResult<()> {
         let unfiled = &self.unfiled[self.unfiled_seen..];
-        if !self.hold_tree && !unfiled.is_empty() {
-            self.hold_tree = db.with_conn(|c| may_be_filed(c, unfiled))?;
+        if !self.hold_tree && !unfiled.is_empty() && db.with_conn(|c| may_be_filed(c, unfiled))? {
+            self.hold_tree(Some(pulled));
         }
         self.unfiled_seen = self.unfiled.len();
         if std::mem::take(&mut self.to_show) && !self.hold_tree {
-            pulled();
+            pulled(true);
         }
         Ok(())
+    }
+
+    /// Say `false` once: a load that was still to come would show rows out of
+    /// their place.
+    fn hold_tree(&mut self, pulled: Option<&dyn Fn(bool)>) {
+        if !std::mem::replace(&mut self.hold_tree, true) {
+            pulled.inspect(|pulled| pulled(false));
+        }
     }
 
     /// Tell the user a limit held back some of a space's push, once per
@@ -363,15 +371,16 @@ async fn open_vault(
 /// Pull and push everything. The caller has checked the server's protocol
 /// level first, see [`RunError::from_server_check`].
 ///
-/// `pulled` hears of folders and notes that are here while the rest still
-/// comes, many times in a long pull.
+/// `pulled` hears `true` when folders and notes are here while the rest still
+/// comes, many times in a long pull, and `false` when the tree is not to be
+/// loaded again before the end.
 #[maybe_async::maybe_async]
 pub async fn run(
     db: &Db,
     account: &Account,
     self_username: Option<&str>,
     seal: Option<&room_keys::Seal>,
-    pulled: &dyn Fn(),
+    pulled: &dyn Fn(bool),
 ) -> Result<SyncDelta, RunError> {
     let started_at = mindstream_storage_core::time::now_ms();
     let mut delta = SyncDelta::default();

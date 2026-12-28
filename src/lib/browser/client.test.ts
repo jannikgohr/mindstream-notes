@@ -40,7 +40,7 @@ describe('worker transport', () => {
     const { client, worker } = setup();
     client.onPulled = vi.fn();
     worker.reply({ pulled: true });
-    expect(client.onPulled).toHaveBeenCalledTimes(1);
+    expect(client.onPulled).toHaveBeenCalledWith(true);
     client.dispose();
   });
 

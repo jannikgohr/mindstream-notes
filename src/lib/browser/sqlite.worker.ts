@@ -25,7 +25,10 @@ interface WasmDatabase {
   invoke(requestJson: string, recoveryToken?: string): string;
   invoke_with_file(requestJson: string, file: Blob): string;
   fetch_file(noteId: string, id: string): FetchedFile;
-  remote?(requestJson: string, onPulled: () => void): Promise<unknown>;
+  remote?(
+    requestJson: string,
+    onPulled: (settled: boolean) => void
+  ): Promise<unknown>;
   changed(): boolean;
   receipt(noteId: string): string | undefined;
   search_start(query: string, filtersJson: string): void;
@@ -276,7 +279,8 @@ function ensureSyncEngine(): Promise<void> {
   return ensuringSync;
 }
 
-const treePulled = () => worker.postMessage({ pulled: true });
+const treePulled = (settled: boolean) =>
+  worker.postMessage({ pulled: settled });
 
 function startSessionRestore(): Promise<void> {
   const restoreGen = logoutGeneration;

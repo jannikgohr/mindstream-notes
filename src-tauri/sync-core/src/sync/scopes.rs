@@ -103,7 +103,7 @@ pub(super) async fn pull_scopes(
     self_username: Option<&str>,
     held: &mut Vec<Held>,
     seal: Option<&room_keys::Seal>,
-    show: &dyn Fn(),
+    show: &dyn Fn(bool),
 ) -> AppResult<PulledScopes> {
     let mut pulled = PulledScopes {
         open: Vec::new(),
@@ -237,7 +237,7 @@ pub(crate) async fn pull_shared_folder(
         self_username,
         &mut held,
         None,
-        &|| {},
+        &|_| {},
     )
     .await?;
     // An item that could not be applied is content not pulled. Its cursor
@@ -264,7 +264,7 @@ async fn visit_scope(
     held: &mut Vec<Held>,
     pulled: &mut PulledScopes,
     seal: Option<&room_keys::Seal>,
-    show: &dyn Fn(),
+    show: &dyn Fn(bool),
 ) {
     let uid = collection.uid().to_string();
     let standing = match format::settle(db, account, &collection, Some(&uid), self_username).await {
@@ -326,7 +326,7 @@ async fn pull_one_scope(
     self_username: Option<&str>,
     held: &mut Vec<Held>,
     seal: Option<&room_keys::Seal>,
-    show: &dyn Fn(),
+    show: &dyn Fn(bool),
 ) -> AppResult<OpenScope> {
     let manifest = decode_manifest(&collection)?;
     let im = cm

@@ -68,7 +68,7 @@ pub(super) struct SpacePull<'a> {
     pub(super) seal: Option<&'a room_keys::Seal>,
     /// Told of what has arrived, see [`SyncDelta::show`]. `None` for a space
     /// that is shown once it is all here.
-    pub(super) pulled: Option<&'a dyn Fn()>,
+    pub(super) pulled: Option<&'a dyn Fn(bool)>,
 }
 
 /// What an item is, read from the type in its metadata.
@@ -830,7 +830,7 @@ impl<'a> Applier<'a> {
     fn note_deletes(&mut self, listed: &[Vec<Listed>]) -> AppResult<()> {
         let space = spaces::id(self.space.scope);
         let deleted = &mut self.delta.deleted;
-        let hold_tree = &mut self.delta.hold_tree;
+        let mut astray = false;
         self.db.with_conn(|c| {
             let wire = super::claim::wire_space(c, self.space.scope)?;
             for (kind, table) in [(ItemKind::Folder, "collections"), (ItemKind::Note, "notes")] {
@@ -856,13 +856,17 @@ impl<'a> Applier<'a> {
                         let Some(id) = id.or_else(|| waiting.get(item.uid()).cloned()) else {
                             continue;
                         };
-                        *hold_tree |= leaves_rows_astray(c, kind, item, &id)?;
+                        astray |= leaves_rows_astray(c, kind, item, &id)?;
                         deleted.insert((table, id));
                     }
                 }
             }
             Ok(())
-        })
+        })?;
+        if astray {
+            self.delta.hold_tree(self.space.pulled);
+        }
+        Ok(())
     }
 
     /// Whether `etag` of `uid` is a revision this device pushed and the

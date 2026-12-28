@@ -165,7 +165,7 @@ describe('installSyncTreeRefreshBridge', () => {
   });
 
   describe('while a sync still brings notes', () => {
-    const pulled = () => handlers['tree-pulled']?.(null);
+    const pulled = () => handlers['tree-pulled']?.(true);
     const completed = () =>
       handlers['sync-completed']?.({
         report: {},
@@ -222,6 +222,16 @@ describe('installSyncTreeRefreshBridge', () => {
       await vi.advanceTimersByTimeAsync(999);
       completed();
       await vi.advanceTimersByTimeAsync(60_000);
+      expect(loadTree).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits for the end once rows are out of their place', async () => {
+      install();
+      pulled();
+      handlers['tree-pulled'](false);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(loadTree).not.toHaveBeenCalled();
+      completed();
       expect(loadTree).toHaveBeenCalledTimes(1);
     });
 
