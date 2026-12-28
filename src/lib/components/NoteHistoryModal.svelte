@@ -7,7 +7,7 @@
    * detail view in NoteHistorySection instead of this modal.
    */
   import { Dialog, Tabs } from 'bits-ui';
-  import { X } from '@lucide/svelte';
+  import { Info, X } from '@lucide/svelte';
   import ReadonlyNoteView from './history/ReadonlyNoteView.svelte';
   import MilkdownDiffView from './history/MilkdownDiffView.svelte';
   import { Button } from '$lib/components/ui/button';
@@ -18,6 +18,8 @@
     created: string;
     oldMarkdown: string;
     currentMarkdown: string;
+    /** `currentMarkdown` was taken anew: the note changed meanwhile. */
+    renewed?: boolean;
     restoring?: boolean;
     onClose: () => void;
     onRestore: () => void;
@@ -26,12 +28,17 @@
     created,
     oldMarkdown,
     currentMarkdown,
+    renewed = false,
     restoring = false,
     onClose,
     onRestore
   }: Props = $props();
 
   let tab = $state<'current' | 'diff' | 'old'>('diff');
+  $effect(() => {
+    void currentMarkdown;
+    if (renewed) tab = 'diff';
+  });
   const oldLabel = $derived(
     tUi('history.modal.oldTab').replace('{date}', formatNoteDateTime(created))
   );
@@ -78,25 +85,42 @@
           {/each}
         </Tabs.List>
 
-        <div class="min-h-0 overflow-hidden p-4">
-          <Tabs.Content value="current" class="h-full focus:outline-none">
-            {#if tab === 'current'}
-              <ReadonlyNoteView markdown={currentMarkdown} />
+        <div class="flex min-h-0 flex-col overflow-hidden p-4">
+          <!-- The views read their text once, when they are made. -->
+          {#key currentMarkdown}
+            {#if renewed}
+              <!-- With the focus here, a held Enter does not press Restore. -->
+              <p
+                class="mb-3 flex items-center gap-2 rounded-md border border-border bg-muted/50 px-3 py-2 text-xs outline-none"
+                role="status"
+                tabindex="-1"
+                {@attach (notice) => notice.focus()}
+              >
+                <Info class="size-4 shrink-0 text-primary" aria-hidden="true" />
+                {tUi('history.comparisonRenewed')}
+              </p>
             {/if}
-          </Tabs.Content>
-          <Tabs.Content value="diff" class="h-full focus:outline-none">
-            {#if tab === 'diff'}
-              <MilkdownDiffView
-                {currentMarkdown}
-                snapshotMarkdown={oldMarkdown}
-              />
-            {/if}
-          </Tabs.Content>
-          <Tabs.Content value="old" class="h-full focus:outline-none">
-            {#if tab === 'old'}
-              <ReadonlyNoteView markdown={oldMarkdown} />
-            {/if}
-          </Tabs.Content>
+            <div class="min-h-0 flex-1">
+              <Tabs.Content value="current" class="h-full focus:outline-none">
+                {#if tab === 'current'}
+                  <ReadonlyNoteView markdown={currentMarkdown} />
+                {/if}
+              </Tabs.Content>
+              <Tabs.Content value="diff" class="h-full focus:outline-none">
+                {#if tab === 'diff'}
+                  <MilkdownDiffView
+                    {currentMarkdown}
+                    snapshotMarkdown={oldMarkdown}
+                  />
+                {/if}
+              </Tabs.Content>
+              <Tabs.Content value="old" class="h-full focus:outline-none">
+                {#if tab === 'old'}
+                  <ReadonlyNoteView markdown={oldMarkdown} />
+                {/if}
+              </Tabs.Content>
+            </div>
+          {/key}
         </div>
       </Tabs.Root>
 
@@ -104,7 +128,11 @@
         <Button variant="ghost" onclick={onClose} disabled={restoring}>
           {tUi('history.restoreConfirmCancel')}
         </Button>
-        <Button onclick={onRestore} disabled={restoring}>
+        <!-- A double-click must not confirm a comparison it has just renewed. -->
+        <Button
+          onclick={(e: MouseEvent) => e.detail < 2 && onRestore()}
+          disabled={restoring}
+        >
           {tUi('history.restore')}
         </Button>
       </footer>

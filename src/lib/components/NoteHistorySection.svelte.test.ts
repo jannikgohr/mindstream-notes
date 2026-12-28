@@ -193,6 +193,51 @@ describe('NoteHistorySection on mobile', () => {
     expect(screen.getByRole('button', { name: 'Undo' })).toBeTruthy();
   });
 
+  it('compares anew instead of restoring over text it has not shown', async () => {
+    let text = 'one\ntwo';
+    api.captureNoteVersion.mockResolvedValue(null);
+    onTestFinished(
+      registerNoteHistory('n4', {
+        restoreSnapshot: (body) => void (text = body),
+        currentSnapshot: () => text,
+        snapshotNow: async () => {}
+      })
+    );
+    api.listNoteVersions.mockResolvedValue([version]);
+    api.loadNoteVersion.mockResolvedValue({ body: 'one' });
+    render(NoteHistorySection, { noteId: 'n4', noteKind: 'markdown' });
+    await fireEvent.click(
+      await screen.findByRole('button', { name: /Edited/ })
+    );
+    const restore = await screen.findByRole('button', {
+      name: 'Restore this version'
+    });
+    text = 'one\ntwo\nfrom a sync';
+
+    await fireEvent.click(restore);
+
+    expect(await screen.findByText('−2 removed')).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('status'));
+    expect(text).toBe('one\ntwo\nfrom a sync');
+
+    // The next one arrives while the version before the restore is stored.
+    api.captureNoteVersion.mockImplementationOnce(async () => {
+      text += '\nand another';
+      return null;
+    });
+    await fireEvent.click(restore);
+
+    expect(await screen.findByText('−3 removed')).toBeTruthy();
+    expect(text).toBe('one\ntwo\nfrom a sync\nand another');
+
+    await vi.waitFor(() =>
+      expect((restore as HTMLButtonElement).disabled).toBe(false)
+    );
+    await fireEvent.click(restore);
+
+    await vi.waitFor(() => expect(text).toBe('one'));
+  });
+
   it('says which versions arrived through sync', async () => {
     api.listNoteVersions.mockResolvedValue([
       { ...version, id: 'v2', origin: 'remote' },
