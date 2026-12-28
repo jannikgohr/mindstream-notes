@@ -220,7 +220,8 @@ test('a selected arrow stays selected for the keys of its own drawing', async ({
   // Excalidraw draws its dialogs at the end of the page, not in the drawing.
   await page.keyboard.press('?');
   const help = page.locator('.HelpDialog');
-  await expect(help).toBeVisible();
+  // The dialog takes the focus a moment after it shows.
+  await expect(help.locator(':focus')).toHaveCount(1);
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Escape');
   await expect(help).toHaveCount(0);
