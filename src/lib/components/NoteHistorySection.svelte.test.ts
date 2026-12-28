@@ -152,6 +152,34 @@ describe('NoteHistorySection on mobile', () => {
     );
   });
 
+  it('offers an Undo for what arrived last when that cannot be kept', async () => {
+    const { note, undo } = await restoreThenSync('n6');
+    // The version before the Undo is stored, and nothing after it.
+    api.captureNoteVersion.mockRejectedValue(new Error('disk full'));
+    api.captureNoteVersion.mockImplementationOnce(async () => {
+      note.text += ' and more';
+      return null;
+    });
+    onTestFinished(() => void toasts.items.splice(0));
+
+    await fireEvent.click(undo);
+
+    await vi.waitFor(() => expect(note.text).toBe('mine'));
+    await vi.waitFor(() =>
+      expect(toasts.items.map((t) => t.variant)).toEqual(['error'])
+    );
+    api.captureNoteVersion.mockResolvedValue(null);
+    await vi.waitFor(() =>
+      expect((undo as HTMLButtonElement).disabled).toBe(false)
+    );
+
+    await fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+
+    await vi.waitFor(() =>
+      expect(note.text).toBe('old, and what a sync brought and more')
+    );
+  });
+
   it('does not undo a restore when what came after it cannot be kept', async () => {
     const { note, undo } = await restoreThenSync('n3');
     api.captureNoteVersion.mockRejectedValue(new Error('disk full'));

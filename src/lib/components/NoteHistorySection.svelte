@@ -220,7 +220,8 @@
   /**
    * Put `body` in place of the note and return what it held until then, which
    * the history has. `null` when that could not be kept, see
-   * `captureCheckpoint`.
+   * `captureCheckpoint`. `kept` is false when the history lacks what came in
+   * at the last moment: only an Undo offer can bring that back then.
    */
   async function replaceNote(bridge: NoteHistoryApi, body: string) {
     const checkpoint = await captureCheckpoint(bridge);
@@ -228,9 +229,20 @@
     // A sync or a peer can add to the note while the checkpoint is stored.
     const last = await bridge.currentSnapshot();
     await bridge.restoreSnapshot(body);
-    if (last === checkpoint.body) return checkpoint;
-    const version = await captureNoteVersion(noteId, noteKind, 'edited', last);
-    return { body: last, checkpointId: version?.id ?? null };
+    if (last === checkpoint.body) return { ...checkpoint, kept: true };
+    try {
+      const version = await captureNoteVersion(
+        noteId,
+        noteKind,
+        'edited',
+        last
+      );
+      return { body: last, checkpointId: version?.id ?? null, kept: true };
+    } catch (err) {
+      console.error('[history] late checkpoint failed', err);
+      pushToast(tUi('history.lateCheckpointFailed'), { variant: 'error' });
+      return { body: last, checkpointId: null, kept: false };
+    }
   }
 
   /**
@@ -291,8 +303,10 @@
     try {
       // The note may hold changes made or synced since the restore, so this
       // keeps a version too.
-      if (!(await replaceNote(bridge, target.body))) return;
-      clearRestoreUndo(noteId);
+      const replaced = await replaceNote(bridge, target.body);
+      if (!replaced) return;
+      if (replaced.kept) clearRestoreUndo(noteId);
+      else setRestoreUndo(noteId, replaced);
       await captureNoteVersion(
         noteId,
         noteKind,
