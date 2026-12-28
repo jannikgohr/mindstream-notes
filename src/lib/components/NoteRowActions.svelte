@@ -26,7 +26,7 @@
     type="button"
     class="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground {fav
       ? ''
-      : 'hidden group-hover:inline-flex group-has-[:focus-visible]:inline-flex'}"
+      : 'on-row-focus hidden group-hover:inline-flex'}"
     onclick={() => void setNoteFavourite(id, !fav)}
     use:tooltip={fav ? tUi('favourite.remove') : tUi('favourite.add')}
     aria-pressed={fav}
@@ -38,7 +38,7 @@
 {#if canDelete}
   <button
     type="button"
-    class="hidden shrink-0 rounded p-1 text-muted-foreground hover:text-destructive group-hover:inline-flex group-has-[:focus-visible]:inline-flex"
+    class="on-row-focus hidden shrink-0 rounded p-1 text-muted-foreground hover:text-destructive group-hover:inline-flex"
     onclick={() => void trashWithUndo([{ kind: 'note', id }])}
     use:tooltip={tUi('fileTree.delete')}
     aria-label={tUi('fileTree.delete')}
@@ -46,3 +46,11 @@
     <Trash2 size={14} />
   </button>
 {/if}
+
+<style>
+  /* Not Tailwind's `group-has-*`: its selector ends in `*`, and with that every
+   * block added to an open note restyles the whole note. */
+  :global(.group:has(:focus-visible)) .on-row-focus {
+    display: inline-flex;
+  }
+</style>

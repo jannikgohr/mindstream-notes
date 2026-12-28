@@ -53,6 +53,7 @@ export {
   stripPastedInterBlockWhitespace
 } from './prose/paste-whitespace';
 export { installSelectionToolbarAutoHide } from './prose/selection-toolbar';
+export { dispatchReselectOncePerFrame } from './prose/list-item-reselect';
 export { emptyTaskListItems, taskListItemHandler } from './prose/task-list';
 export {
   browserSpellcheckPlugin,

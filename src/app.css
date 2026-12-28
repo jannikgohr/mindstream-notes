@@ -819,6 +819,22 @@ body.dv-tab-dragging
 
 .milkdown {
   padding: 1.25rem 5px;
+  isolation: isolate;
+}
+/* The blinking caret is a layer of its own and the first child of the note.
+ * Unless it is drawn last, WebKit checks the whole note after it for overlap,
+ * on each key. */
+.ProseMirror .prosemirror-virtual-cursor {
+  z-index: 1;
+}
+/* The rest of Crepe's chrome beside the note has a z-index of its own. */
+.milkdown
+  > :is(
+    .milkdown-block-handle,
+    .milkdown-drop-indicator,
+    .milkdown-latex-inline-edit
+  ) {
+  z-index: 1;
 }
 
 /* Body-level layer that hosts Crepe's slash menu (see
@@ -911,10 +927,13 @@ body.dv-tab-dragging
 .milkdown .milkdown-list-item-block li .label-wrapper .label.checked svg {
   fill: var(--accent-brand);
 }
+/* `:has` on the row, not on the item: with `li:has(…) > .children`, Chromium
+ * restyles every item of the note for each block added to it. */
 .milkdown
   .milkdown-list-item-block
-  li:has(> .label-wrapper .label.checked)
-  > .children {
+  li
+  > .label-wrapper:has(.label.checked)
+  + .children {
   color: var(--muted-foreground);
 }
 
@@ -2179,11 +2198,6 @@ body.dv-tab-dragging .freeform-canvas-host * {
 .milkdown .milkdown-link-edit:has(input[value^='mindstream://note/']) {
   display: none !important;
   pointer-events: none !important;
-}
-/* Modifier held → switch to pointer to signal "this is now a link". */
-.ProseMirror:has(.wikilink:hover):where([data-meta-pressed]) .wikilink:hover,
-.ProseMirror .wikilink:hover[data-link-active='true'] {
-  cursor: pointer;
 }
 
 /* -------------------------------------------------------------------------
