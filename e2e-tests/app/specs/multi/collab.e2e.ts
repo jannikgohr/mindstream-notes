@@ -267,9 +267,15 @@ async function restoreFromHistoryTarget(
 ): Promise<void> {
   await A.click(restoreTargetLabel);
   await A.click('Restore this version');
-  if (options.expectPrompt === false) return;
-  await expect(A.byName('Restore while others are editing?')).toBeDisplayed();
-  await clickLastButtonText(browserA, 'Restore');
+  if (options.expectPrompt !== false) {
+    await expect(A.byName('Restore while others are editing?')).toBeDisplayed();
+    await clickLastButtonText(browserA, 'Restore');
+  }
+  // The comparison closes once the restore is recorded, which can be after B
+  // has the text. Until then it takes the focus from anything behind it.
+  await browserA
+    .$('[role="dialog"]')
+    .waitForExist({ reverse: true, timeout: 30_000 });
 }
 
 describe('T4 collaboration matrix', function () {

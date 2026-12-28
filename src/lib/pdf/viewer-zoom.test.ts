@@ -893,4 +893,20 @@ describe('holding the view while pages change size', () => {
 
     expect(middle()).toEqual(before);
   });
+
+  it('goes to the page of a jump that follows a zoom at once', async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) =>
+      frames.push(cb)
+    );
+    const { zoom, pageTop } = pageColumn(Array(50).fill(842));
+
+    zoom.zoomBy(0.5);
+    await flush();
+    zoom.letGo();
+    zoom.jumpToPage(40);
+    for (const frame of frames) frame(0);
+
+    expect(pageTop(40)).toBe(16);
+  });
 });
