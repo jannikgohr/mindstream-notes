@@ -339,7 +339,10 @@
   $effect(() => {
     if (!historyOn) return;
     return registerNoteHistory(noteId, {
-      currentSnapshot: () => source,
+      currentSnapshot: () => {
+        sourceEditor?.flush();
+        return source;
+      },
       restoreSnapshot: (snapshot) => restoreHistorySnapshot(snapshot),
       snapshotNow: () => historyCapture.snapshotNow()
     });

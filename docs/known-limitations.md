@@ -41,7 +41,9 @@ _By design._ Ctrl+Z undoes your own edits, such as typing, a pen stroke or an
 annotation. It never undoes a restore, in any kind of note. Use the **Undo**
 button that appears after the restore. It shows only on the device that
 restored, and it is gone once you restart the app. After that, restore the
-version from just before the restore, which stays in **History**.
+version from just before the restore, which stays in **History**. **Undo** puts
+the note back as it was before the restore. Changes that came after the restore
+go too, and the app keeps a version with them first.
 
 ## Sync and sharing
 

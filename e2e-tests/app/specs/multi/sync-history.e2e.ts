@@ -17,6 +17,7 @@ import {
   clientHelpers,
   clickLastButtonText,
   loginClient,
+  setBackgroundSync,
   syncClient,
   waitForClientsReady,
   type ClientHelpers
@@ -68,26 +69,6 @@ async function purgeNoteFixture(
   id: string
 ): Promise<void> {
   await invokeTauri(client, 'purge_note', { id });
-}
-
-/** The app's default: scheduled sync on, every 30 seconds. */
-const DEFAULT_SYNC_INTERVAL_SECS = 30;
-
-/**
- * Turn a client's background sync off or back on. Off, the device neither
- * ticks nor listens on the server's change feed, so it learns of remote
- * changes only when a test syncs it by hand. That is how a test gets a
- * device that "has not synced yet".
- */
-async function setBackgroundSync(
-  client: WebdriverIO.Browser,
-  enabled: boolean
-): Promise<void> {
-  await invokeTauri(client, 'set_sync_schedule', {
-    enabled,
-    intervalSecs: DEFAULT_SYNC_INTERVAL_SECS,
-    live: false
-  });
 }
 
 async function noteMissingFixture(
