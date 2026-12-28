@@ -27,8 +27,12 @@ vi.mock('@excalidraw/excalidraw', () => ({
   CaptureUpdateAction: { NEVER: 'NEVER' }
 }));
 
-const { bindExcalidrawToLocalYDoc, readSceneFromYDoc, replaceSceneInYDoc } =
-  await import('./excalidraw-yjs');
+const {
+  bindExcalidrawToLocalYDoc,
+  readSceneFromYDoc,
+  replaceSceneInYDoc,
+  writeCurrentSceneToYDoc
+} = await import('./excalidraw-yjs');
 const { ExcalidrawRoomClient } = await import('./excalidraw-room-client');
 
 type Element = Partial<Omit<ExcalidrawElement, 'index'>> & { index?: string };
@@ -92,6 +96,7 @@ function device(name: string, state: Uint8Array) {
     getAppState: () => ({}),
     getFiles: () => ({}),
     addFiles: () => {},
+    getSceneElements: () => elements.filter((el) => !el.isDeleted),
     getSceneElementsIncludingDeleted: () => elements,
     updateScene: (scene: { elements: readonly ExcalidrawElement[] }) => {
       elements = scene.elements;
@@ -126,7 +131,10 @@ function device(name: string, state: Uint8Array) {
       Y.applyUpdate(old, version);
       replaceSceneInYDoc(yDoc, readSceneFromYDoc(old), elements);
     },
-    version: () => Y.encodeStateAsUpdate(yDoc),
+    version() {
+      writeCurrentSceneToYDoc(yDoc, api);
+      return Y.encodeStateAsUpdate(yDoc);
+    },
     shows: () => holds(elements),
     stores: () => holds(readSceneFromYDoc(yDoc).elements)
   };
@@ -225,6 +233,21 @@ describe('restoring a drawing that another device has open', () => {
     await quiet();
     expect(ann.stores()).toEqual(old);
     expect(ann.shows()).toEqual(old);
+  });
+
+  it('can be undone to a change that waited to be written', async () => {
+    const { ann, version } = await changedTogether([]);
+    ann.draw(element('box', 8, { index: 'a1', x: 10 }));
+    ann.draw(
+      element('box', 9, { index: 'a1', x: 20 }),
+      element('image', 9, { index: 'a2', isDeleted: true })
+    );
+    const before = ann.version();
+    ann.restore(version);
+    await quiet();
+    ann.restore(before);
+    await quiet();
+    expect(ann.stores()).toEqual({ ...old, box: 20, image: 'deleted' });
   });
 
   it('leaves alone what is as it was, and keeps every picture', async () => {

@@ -75,7 +75,8 @@
   } from '$lib/history/snapshot';
   import {
     readSceneFromYDoc,
-    replaceSceneInYDoc
+    replaceSceneInYDoc,
+    writeCurrentSceneToYDoc
   } from '$lib/freeform/excalidraw-yjs';
   import { EXCALIDRAW_IMAGE_ACCEPT } from '$lib/file-drop';
   import { toErrorMessage } from '$lib/api/errors';
@@ -571,6 +572,7 @@
 
   function currentFreeformSnapshot(): string {
     if (!yDoc) return serializeYjsSnapshot('freeform', new Uint8Array());
+    if (excalidrawApi) writeCurrentSceneToYDoc(yDoc, excalidrawApi);
     return serializeYjsSnapshot('freeform', Y.encodeStateAsUpdate(yDoc));
   }
 

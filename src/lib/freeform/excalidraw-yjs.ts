@@ -288,21 +288,17 @@ function writeSceneToYDoc(
 }
 
 /**
- * One-shot write of whatever is on screen. Image references are carried over
- * from what the Y.Doc already holds — this path never uploads, so a file the
- * bound store hasn't persisted yet is left for the next bound flush.
+ * Writes the canvas now, without waiting for the throttle. It never uploads,
+ * so a new image is left for the next bound flush.
  */
 export function writeCurrentSceneToYDoc(
   yDoc: Y.Doc,
   api: ExcalidrawImperativeAPI
 ): void {
-  const fMap = filesMap(yDoc);
-  const refs: Record<string, PersistedFileRef> = {};
-  for (const fileId of Object.keys(api.getFiles())) {
-    const stored = fMap.get(fileId);
-    if (isPersistedFileRef(stored)) refs[fileId] = stored;
-  }
-  writeSceneToYDoc(yDoc, api.getSceneElements(), api.getAppState(), refs);
+  const appState = api.getAppState();
+  // The canvas is empty until Excalidraw has taken in the drawing.
+  if (appState.isLoading) return;
+  writeSceneToYDoc(yDoc, api.getSceneElementsIncludingDeleted(), appState, {});
 }
 
 /** Whether two states of an element differ in nothing but their version. */
@@ -391,7 +387,7 @@ export function bindExcalidrawToLocalYDoc({
     onRefsChanged: () => {
       if (destroyed) return;
       pending = {
-        elements: api.getSceneElements(),
+        elements: api.getSceneElementsIncludingDeleted(),
         appState: api.getAppState(),
         files: api.getFiles()
       };
