@@ -338,9 +338,51 @@ async fn chunk_named_before_its_content_is_charged_for_that_content() {
     assert_eq!(count(&pool, "chunks", &collection).await, 0);
 }
 
-/// A write that fails after its content went to the blob store takes the
-/// blob out again. Here it fails on a revision uid the item has used
-/// before, which comes to light only once the content is stored.
+/// The blobs of a collection that rows point into.
+async fn blob_keys(pool: &sqlx::PgPool, collection: &str) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT k.blob_key FROM chunks k JOIN collections c ON c.id = k.collection_id
+         WHERE c.uid = $1 AND k.blob_key IS NOT NULL ORDER BY k.blob_key COLLATE \"C\"",
+    )
+    .bind(collection)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// Wait until what is on disk for a collection is exactly these blobs. Those
+/// of a failed request go as it unwinds, so it may take a moment.
+async fn blobs_settle(dir: &std::path::Path, collection: &str, kept: &[String]) {
+    let blobs = format!("{}/{collection}", &collection[..2]);
+    let on_disk = || -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir.join(&blobs))
+            .into_iter()
+            .flatten()
+            .map(|entry| {
+                let name = entry.unwrap().file_name();
+                format!("{blobs}/{}", name.to_string_lossy())
+            })
+            .collect();
+        names.sort();
+        names
+    };
+    let settled = async {
+        while on_disk() != kept {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    };
+    if tokio::time::timeout(std::time::Duration::from_secs(5), settled)
+        .await
+        .is_err()
+    {
+        panic!("on disk: {:?}, pointed into: {kept:?}", on_disk());
+    }
+}
+
+/// A write that fails after its content went to the blob store takes its
+/// blobs out again, and none of another write's, even one that stores the
+/// same chunk at the same moment. Here it fails on a revision uid the item
+/// has used before, which comes to light only once the content is stored.
 #[tokio::test]
 async fn failed_write_leaves_no_blob_behind() {
     let dir = std::env::temp_dir().join(format!("mindstream-failed-write-{}", new_uid()));
@@ -357,49 +399,82 @@ async fn failed_write_leaves_no_blob_behind() {
     let second = revision(&item, false, vec![chunk(2, KIB)]);
     assert_eq!(push(&device, &collection, vec![second]).await.0, 200);
 
-    let mut again = revision(&item, false, vec![chunk(3, 100 * KIB)]);
+    let shared: Vec<_> = (3..23).map(|seed| chunk(seed, 30 * KIB)).collect();
+    // One of its own, so that it has something to store in either order.
+    let own = vec![chunk(23, 30 * KIB)];
+    let mut again = revision(&item, false, [shared.clone(), own].concat());
     again.content.uid = used_before;
-    assert_eq!(
-        push(&device, &collection, vec![again]).await,
-        (409, "item_failed".to_owned())
+    let other = revision(&new_uid(), false, shared);
+    let (failed, stored) = tokio::join!(
+        push(&device, &collection, vec![again]),
+        push(&device, &collection, vec![other]),
     );
+    assert_eq!(failed, (409, "item_failed".to_owned()));
+    assert_eq!(stored.0, 200);
 
-    // What is on disk comes down to the one blob a row points into. The
-    // other goes as the failed request unwinds, so it may take a moment.
+    let kept = blob_keys(&pool().await, &collection).await;
+    assert_eq!(kept.len(), 1 + 20);
+    blobs_settle(&dir, &collection, &kept).await;
+}
+
+/// Two writes that store the same new chunks at the same moment both go
+/// through, and the chunks are stored once.
+#[tokio::test]
+async fn the_same_chunks_sent_twice_at_once_are_stored_once() {
+    let dir = std::env::temp_dir().join(format!("mindstream-same-chunks-{}", new_uid()));
+    let url = {
+        let dir = dir.clone();
+        common::start_server(move |config| config.blob_dir = dir)
+    };
+    let device = Device::signup(&url, "same-chunks").await;
+    let collection = device.create_collection().await;
+    let shared: Vec<_> = (0..20).map(|seed| chunk(seed, 30 * KIB)).collect();
+    let (one, other) = tokio::join!(
+        push(
+            &device,
+            &collection,
+            vec![revision(&new_uid(), false, shared.clone())]
+        ),
+        push(
+            &device,
+            &collection,
+            vec![revision(&new_uid(), false, shared.clone())]
+        ),
+    );
+    assert_eq!((one.0, other.0), (200, 200));
+    let kept = blob_keys(&pool().await, &collection).await;
+    assert_eq!(kept.len(), 20);
+    blobs_settle(&dir, &collection, &kept).await;
+}
+
+/// Content the disk does not take fails the whole write, and nothing of it
+/// is committed.
+#[tokio::test]
+async fn write_the_disk_refuses_commits_nothing() {
+    let dir = std::env::temp_dir().join(format!("mindstream-no-disk-{}", new_uid()));
+    let url = {
+        let dir = dir.clone();
+        common::start_server(move |config| config.blob_dir = dir)
+    };
+    let device = Device::signup(&url, "no-disk").await;
+    let collection = device.create_collection().await;
     let pool = pool().await;
-    let kept: Vec<String> = sqlx::query_scalar(
-        "SELECT k.blob_key FROM chunks k JOIN collections c ON c.id = k.collection_id
-         WHERE c.uid = $1 AND k.blob_key IS NOT NULL",
+    let before = bytes_used(&pool, &collection).await;
+
+    // A file where the collection's directory would be.
+    std::fs::create_dir_all(dir.join(&collection[..2])).unwrap();
+    std::fs::write(dir.join(&collection[..2]).join(&collection), b"").unwrap();
+    let chunks = (0..20).map(|seed| chunk(seed, 30 * KIB)).collect();
+    let refused = push(
+        &device,
+        &collection,
+        vec![revision(&new_uid(), false, chunks)],
     )
-    .bind(&collection)
-    .fetch_all(&pool)
-    .await
-    .unwrap();
-    assert_eq!(kept.len(), 1);
-    let blobs = format!("{}/{collection}", &collection[..2]);
-    let on_disk = || -> Vec<String> {
-        std::fs::read_dir(dir.join(&blobs))
-            .map(|entries| {
-                entries
-                    .map(|entry| {
-                        let name = entry.unwrap().file_name();
-                        format!("{blobs}/{}", name.to_string_lossy())
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    let settled = async {
-        while on_disk() != kept {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-    };
-    if tokio::time::timeout(std::time::Duration::from_secs(5), settled)
-        .await
-        .is_err()
-    {
-        panic!("on disk: {:?}, pointed into: {kept:?}", on_disk());
-    }
+    .await;
+    assert_eq!(refused.0, 500);
+    assert_eq!(count(&pool, "chunks", &collection).await, 0);
+    assert_eq!(count(&pool, "revisions", &collection).await, 0);
+    assert_eq!(bytes_used(&pool, &collection).await, before);
 }
 
 /// Deleting an item gives its storage back: the content goes, its earlier

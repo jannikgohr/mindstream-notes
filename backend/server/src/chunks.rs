@@ -376,6 +376,7 @@ pub(crate) async fn store(
     // One blob per large chunk, so a chunk that loses the insert below
     // takes only its own bytes with it instead of orphaning a shared blob.
     let mut blob_keys: Vec<Option<String>> = Vec::new();
+    let mut blobs = Vec::new();
     for uid in &referenced {
         if ids.contains_key(uid) {
             continue;
@@ -398,7 +399,7 @@ pub(crate) async fn store(
         } else {
             let key = BlobStore::new_key(&collection.uid);
             offsets.push(Some(0));
-            written.put(key.clone(), content).await?;
+            blobs.push((key.clone(), content));
             inline.push(None);
             blob_keys.push(Some(key));
         }
@@ -407,6 +408,7 @@ pub(crate) async fn store(
     if uids.is_empty() {
         return Ok((ids, 0));
     }
+    written.put(blobs).await?;
 
     let inserted: Vec<(String, i64, i32)> = sqlx::query_as(
         "INSERT INTO chunks (collection_id, uid, size, data, blob_key, blob_offset)
@@ -565,7 +567,7 @@ pub async fn upload_chunk(
         (Some(body.to_vec()), None, None)
     } else {
         let key = BlobStore::new_key(&collection.uid);
-        written.put(key.clone(), body.to_vec()).await?;
+        written.put(vec![(key.clone(), body.to_vec())]).await?;
         (None, Some(key), Some(0i64))
     };
     let inserted = sqlx::query(

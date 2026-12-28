@@ -23,7 +23,7 @@ use object_store::local::LocalFileSystem;
 use object_store::path::Path as Key;
 use object_store::{ObjectStore, ObjectStoreExt, PutPayload};
 use tokio::sync::Semaphore;
-use tokio::task::JoinSet;
+use tokio::task::{JoinHandle, JoinSet};
 
 use crate::keys::{random_bytes, to_base64};
 use crate::wire::valid_uid;
@@ -34,6 +34,15 @@ const CONCURRENCY: usize = 16;
 /// The semaphore above caps how many run together; this caps how many wait
 /// for a turn, so one request cannot hold a task per blob of a whole page.
 const REQUEST_WINDOW: usize = 64;
+/// How many blobs one request writes at once. A write spends nearly all its
+/// time waiting for the disk to flush, and a disk flushes many files in
+/// about the time it takes for one.
+const REQUEST_WRITES: usize = 16;
+/// How many blobs are written beside the first one of each request, on the
+/// whole server. Each takes an open file and a thread, so this must not grow
+/// with the number of uploads. A request never waits for one of these: when
+/// they are taken it writes one blob after another.
+const SPARE_WRITES: usize = 32;
 
 /// A chunk's place inside a blob.
 #[derive(Clone, Copy, Debug)]
@@ -46,6 +55,7 @@ pub struct Range {
 pub struct BlobStore {
     store: Arc<dyn ObjectStore>,
     root: PathBuf,
+    spare_writes: Arc<Semaphore>,
 }
 
 fn failed(err: impl std::error::Error + Send + Sync + 'static) -> io::Error {
@@ -77,6 +87,7 @@ impl BlobStore {
         Ok(Self {
             store: Arc::new(local),
             root,
+            spare_writes: Arc::new(Semaphore::new(SPARE_WRITES)),
         })
     }
 
@@ -193,13 +204,15 @@ impl BlobStore {
         blobs: BoxStream<'static, object_store::Result<Key>>,
     ) -> io::Result<()> {
         let mut removed = self.store.delete_stream(blobs);
+        let mut result = Ok(());
+        // One that cannot be removed does not keep the others.
         while let Some(outcome) = removed.next().await {
             match outcome {
                 Ok(_) | Err(object_store::Error::NotFound { .. }) => {}
-                Err(err) => return Err(failed(err)),
+                Err(err) => result = result.and(Err(failed(err))),
             }
         }
-        Ok(())
+        result
     }
 
     /// Store `data` under `key`, durably: the database rows that will point
@@ -304,6 +317,9 @@ impl BlobStore {
 pub struct Uncommitted {
     store: BlobStore,
     keys: Vec<String>,
+    /// Writes under way. They run to their end even when the request does
+    /// not, so whoever removes the blobs has to wait for these first.
+    writes: JoinSet<io::Result<()>>,
 }
 
 impl Uncommitted {
@@ -311,16 +327,44 @@ impl Uncommitted {
         Self {
             store: store.clone(),
             keys: Vec::new(),
+            writes: JoinSet::new(),
         }
     }
 
-    /// Store a blob, see [`BlobStore::put`].
-    pub async fn put(&mut self, key: String, data: Vec<u8>) -> io::Result<()> {
-        // Noted before the write: if the request is abandoned while the
-        // write is under way, the file may still appear.
-        self.keys.push(key);
-        let key = self.keys.last().expect("just pushed");
-        self.store.put(key, data).await
+    /// Store blobs side by side, see [`BlobStore::put`]. When this returns
+    /// `Ok`, every one of them is on disk.
+    pub async fn put(&mut self, blobs: Vec<(String, Vec<u8>)>) -> io::Result<()> {
+        for (key, data) in blobs {
+            let place = loop {
+                if self.writes.is_empty() {
+                    break None;
+                }
+                if self.writes.len() < REQUEST_WRITES {
+                    let spare = Arc::clone(&self.store.spare_writes);
+                    if let Ok(place) = spare.try_acquire_owned() {
+                        break Some(place);
+                    }
+                }
+                self.next_written().await?;
+            };
+            self.keys.push(key.clone());
+            let store = self.store.clone();
+            self.writes.spawn(async move {
+                let _place = place;
+                store.put(&key, data).await
+            });
+        }
+        while !self.writes.is_empty() {
+            self.next_written().await?;
+        }
+        Ok(())
+    }
+
+    async fn next_written(&mut self) -> io::Result<()> {
+        match self.writes.join_next().await {
+            Some(done) => done.map_err(io::Error::other)?,
+            None => Ok(()),
+        }
     }
 
     /// The transaction is about to commit, and the blobs are its to keep.
@@ -338,29 +382,38 @@ impl Uncommitted {
         }
         self.store.remove(vec![key.to_owned()]).await
     }
+
+    /// Remove what was written, in the background. Blobs still being written
+    /// would appear after their removal and stay, so they come to their end
+    /// first.
+    fn take_back(&mut self) -> Option<JoinHandle<()>> {
+        if self.keys.is_empty() {
+            return None;
+        }
+        let keys = std::mem::take(&mut self.keys);
+        let mut writes = std::mem::take(&mut self.writes);
+        let store = self.store.clone();
+        let runtime = tokio::runtime::Handle::try_current().ok()?;
+        Some(runtime.spawn(async move {
+            while writes.join_next().await.is_some() {}
+            if let Err(err) = store.remove(keys).await {
+                tracing::warn!("could not remove the blobs of a write that failed: {err}");
+            }
+        }))
+    }
 }
 
 impl Drop for Uncommitted {
     fn drop(&mut self) {
-        if self.keys.is_empty() {
-            return;
-        }
-        let keys = std::mem::take(&mut self.keys);
-        let store = self.store.clone();
-        // Dropped while a request unwinds, which cannot wait for the disk.
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-            return;
-        };
-        runtime.spawn(async move {
-            if let Err(err) = store.remove(keys).await {
-                tracing::warn!("could not remove the blobs of a write that failed: {err}");
-            }
-        });
+        // A request that unwinds cannot wait for the disk.
+        self.take_back();
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use futures_util::FutureExt;
+
     use super::*;
 
     fn scratch_dir() -> PathBuf {
@@ -475,10 +528,16 @@ mod tests {
         let (failed, kept) = (BlobStore::new_key("AbCdEf"), BlobStore::new_key("AbCdEf"));
 
         let mut written = Uncommitted::new(&store);
-        written.put(failed.clone(), b"data".to_vec()).await.unwrap();
+        written
+            .put(vec![(failed.clone(), b"data".to_vec())])
+            .await
+            .unwrap();
         drop(written);
         let mut written = Uncommitted::new(&store);
-        written.put(kept.clone(), b"data".to_vec()).await.unwrap();
+        written
+            .put(vec![(kept.clone(), b"data".to_vec())])
+            .await
+            .unwrap();
         written.keep();
 
         // The removal is left to run on its own.
@@ -490,6 +549,99 @@ mod tests {
         .await
         .expect("the blob of the failed write went");
         assert!(store.get_ranges(&kept, whole()).await.is_ok());
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn blobs(collection: &str, count: usize) -> Vec<(String, Vec<u8>)> {
+        (0..count)
+            .map(|_| (BlobStore::new_key(collection), b"data".to_vec()))
+            .collect()
+    }
+
+    fn sorted(blobs: &[(String, Vec<u8>)]) -> Vec<String> {
+        let mut keys: Vec<String> = blobs.iter().map(|(key, _)| key.clone()).collect();
+        keys.sort();
+        keys
+    }
+
+    async fn stored(store: &BlobStore) -> Vec<String> {
+        let mut keys: Vec<String> = store
+            .written_before(Duration::ZERO)
+            .try_collect()
+            .await
+            .unwrap();
+        keys.sort();
+        keys
+    }
+
+    /// A request writes several blobs at once while the server has places to
+    /// spare and one after another when it has none, never waiting for a
+    /// request that holds them.
+    #[tokio::test]
+    async fn requests_share_the_spare_places_and_never_wait_for_one() {
+        let dir = scratch_dir();
+        let store = BlobStore::open(&dir).await.unwrap();
+        let count = REQUEST_WRITES + 4;
+
+        // On this runtime a write that was started gets nowhere until the
+        // test waits, so what is under way after one step is what may be.
+        let mut under_way = Vec::new();
+        let mut requests = Vec::new();
+        for _ in 0..4 {
+            let mut request = Uncommitted::new(&store);
+            let wanted = blobs("AbCdEf", count);
+            assert!(request.put(wanted).now_or_never().is_none());
+            under_way.push(request.writes.len());
+            requests.push(request);
+        }
+        assert_eq!(under_way, [REQUEST_WRITES, REQUEST_WRITES, 3, 1]);
+
+        // The four are abandoned. What each had begun ends first and then
+        // goes, the other way round it would stay.
+        let abandoned: Vec<_> = requests
+            .iter_mut()
+            .map(|request| request.take_back().unwrap())
+            .collect();
+        for removal in abandoned {
+            removal.await.unwrap();
+        }
+        assert_eq!(stored(&store).await, Vec::<String>::new());
+
+        // With every place taken for good, a request still gets done.
+        let spare = Arc::clone(&store.spare_writes);
+        let all = spare.try_acquire_many_owned(SPARE_WRITES as u32).unwrap();
+        let mut last = Uncommitted::new(&store);
+        let wanted = blobs("AbLast", count);
+        tokio::time::timeout(Duration::from_secs(30), last.put(wanted.clone()))
+            .await
+            .expect("no wait for a place")
+            .unwrap();
+        last.keep();
+        drop(all);
+        assert_eq!(stored(&store).await, sorted(&wanted));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// One blob that cannot be written fails the request, and the others
+    /// go, those included that were still being written.
+    #[tokio::test]
+    async fn failed_write_takes_the_others_of_its_request_with_it() {
+        let dir = scratch_dir();
+        let store = BlobStore::open(&dir).await.unwrap();
+        // A file where the second collection's directory would be.
+        std::fs::create_dir(dir.join("Xy")).unwrap();
+        std::fs::write(dir.join("Xy/XyBlocked"), b"").unwrap();
+        let mut wanted = blobs("AbCdEf", 2);
+        wanted.extend(blobs("XyBlocked", 1));
+        wanted.extend(blobs("AbCdEf", 2 * REQUEST_WRITES));
+
+        let mut written = Uncommitted::new(&store);
+        written.put(wanted).await.unwrap_err();
+        written.take_back().unwrap().await.unwrap();
+        std::fs::remove_file(dir.join("Xy/XyBlocked")).unwrap();
+        assert_eq!(stored(&store).await, Vec::<String>::new());
 
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -528,8 +680,14 @@ mod tests {
         let (loser, winner) = (BlobStore::new_key("AbCdEf"), BlobStore::new_key("AbCdEf"));
 
         let mut written = Uncommitted::new(&store);
-        written.put(loser.clone(), b"data".to_vec()).await.unwrap();
-        written.put(winner.clone(), b"data".to_vec()).await.unwrap();
+        written
+            .put(vec![(loser.clone(), b"data".to_vec())])
+            .await
+            .unwrap();
+        written
+            .put(vec![(winner.clone(), b"data".to_vec())])
+            .await
+            .unwrap();
         // The loser's chunk lost the insert: its blob goes now, while the
         // winner's stays until the commit keeps it.
         written.abandon(&loser).await.unwrap();

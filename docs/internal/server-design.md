@@ -45,8 +45,9 @@ Running and configuring it is in [self-hosting](../self-hosting.md),
   the change feed. A membership change reaches the rooms the same way, so the
   server can close that member's sockets at once.
 - **Small chunks in the database, large ones in the blob store.** A note is
-  usually one small chunk. The large chunks of one upload are written as a
-  single blob, so an attachment costs one write and one flush to disk.
+  usually one small chunk. Each large chunk is a blob of its own, flushed to
+  disk before the write commits. A request writes several at once, or a photo
+  of some hundred chunks would wait for the disk some hundred times.
 - **Ready for a second node without running one.** Tickets are signed and
   short-lived, not held in memory. The change feed can ride on Postgres
   notifications. Rooms run on one node, and routing by room is the later
