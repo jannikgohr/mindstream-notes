@@ -57,13 +57,28 @@ export function keepOutOtherDrawings(
     );
   };
 
+  // "Link to object" sets the link on Enter anywhere in the app while its
+  // picker is open. Closing the picker first leaves the object as it is.
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== 'Enter' || !isOutside(event.target)) return;
+    if (api.getAppState().openDialog?.name !== 'elementLinkSelector') return;
+    flushSync(() =>
+      api.updateScene({
+        appState: { openDialog: null },
+        captureUpdate: CaptureUpdateAction.NEVER
+      })
+    );
+  };
+
   root.addEventListener('pointerdown', onUse, true);
   root.addEventListener('keydown', onUse, true);
   window.addEventListener('keyup', onKeyUp, true);
+  window.addEventListener('keydown', onKeyDown, true);
   return () => {
     root.removeEventListener('pointerdown', onUse, true);
     root.removeEventListener('keydown', onUse, true);
     window.removeEventListener('keyup', onKeyUp, true);
+    window.removeEventListener('keydown', onKeyDown, true);
     if (inUse === root) inUse = null;
   };
 }

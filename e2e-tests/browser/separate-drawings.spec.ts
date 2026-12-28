@@ -168,6 +168,37 @@ test('arrow keys in a note do not change a drawing with an arrow selected', asyn
   expect(await elementsOf(page, 'Back')).toEqual(before);
 });
 
+test('Enter in a note does not set a link still being chosen in a drawing', async ({
+  page,
+  context
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await boot(page);
+  await drawingWithBox(page, 'Back');
+  const drawing = await show(page, 'Back');
+  await press(page, drawing, 550, 350);
+  await page.keyboard.press('r');
+  await drag(page, drawing, [700, 200], [800, 280]);
+  const before = await elementsOf(page, 'Back');
+
+  await press(page, drawing, 550, 350);
+  await press(page, drawing, 750, 201);
+  await page.keyboard.press('ControlOrMeta+k');
+  await drawing.getByRole('button', { name: 'Link to object' }).click();
+  await expect(drawing.locator('.ElementLinkDialog')).toBeVisible();
+  await press(page, drawing, 550, 201);
+  await expect(drawing.locator('.ElementLinkDialog input')).toHaveValue(
+    /element=/
+  );
+
+  await treeItem(page, 'Welcome').dblclick();
+  const text = page.getByRole('tabpanel', { name: 'Welcome' });
+  await text.locator('.ProseMirror').click();
+  await page.keyboard.press('Enter');
+
+  expect(await elementsOf(page, 'Back')).toEqual(before);
+});
+
 test('a selected arrow stays selected for the keys of its own drawing', async ({
   page
 }) => {
