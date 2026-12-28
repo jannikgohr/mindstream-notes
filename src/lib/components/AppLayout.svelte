@@ -27,6 +27,7 @@
   import { setNativeHotkeyDisplays } from '$lib/api/hotkeys';
   import { isMainWindow } from '$lib/api/window';
   import { setSyncSchedule } from '$lib/api/sync';
+  import { watchUserReturn } from '$lib/sync/user-return';
   import LazyRootSingletons from '$lib/components/LazyRootSingletons.svelte';
   import ImportProgressOverlay from '$lib/components/ImportProgressOverlay.svelte';
   import { installImportActivityBridge } from '$lib/storage/import-activity-bridge';
@@ -230,6 +231,7 @@
       // Surface a notification when Rust reports the sync server is
       // unreachable (and clear it on the next successful sync).
       const teardownSyncStatus = installSyncStatusBridge();
+      const stopWatchingReturns = watchUserReturn();
       // Items a sync could not read: the file tree's marks and the notice.
       const teardownQuarantine = installQuarantineBridge();
       // An invite link clicked outside the app, now or to start it.
@@ -246,6 +248,7 @@
       return () => {
         stopShortcutOwnership();
         teardownSyncStatus();
+        stopWatchingReturns();
         teardownQuarantine();
         teardownOpenedLinks();
         void teardownGlobalShortcuts();

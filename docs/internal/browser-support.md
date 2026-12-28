@@ -272,8 +272,11 @@ Rust scheduler and events: it runs the schedule while the tab is open, emits
 on the page's event bus, and flushes the editors' pending saves first, so
 **Sync now** sends what is on screen. No change feed reaches a browser (the
 feed takes the session token in a header), so the invitations are listed again
-after each sync, and what other devices change arrives at the next tick. The
-tab's own changes go out within seconds on **Live**, by the same rule as the
+after each sync, and what other devices change arrives at the next tick, or
+when the user comes back to the tab. A return syncs unless the last good sync
+is younger than a third of the interval, so switching tabs asks the server at
+most three times as often as the schedule. After a sync that failed, a return
+tries again 10 s after it. The tab's own changes go out within seconds on **Live**, by the same rule as the
 app's: the engine tells the page when a command left something to send. Live
 editing works as in the app: the room ticket comes from the worker and the
 editor opens the socket.
