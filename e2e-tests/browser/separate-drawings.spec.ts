@@ -193,3 +193,29 @@ test('a selected arrow stays selected for the keys of its own drawing', async ({
   await page.keyboard.press('Delete');
   await expect.poll(() => hasInk(drawing)).toBe(false);
 });
+
+test('the eye dropper of one drawing does not colour the one beside it', async ({
+  page,
+  context
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.setViewportSize({ width: 1900, height: 900 });
+  await boot(page);
+  await drawingWithBox(page, 'Front');
+  await drawingWithBox(page, 'Back');
+  await page.getByRole('button', { name: 'Close Back' }).click();
+  await treeItem(page, 'Back').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Open to the right' }).click();
+  const back = await show(page, 'Back');
+  const backBefore = await elementsOf(page, 'Back');
+  const [frontBefore] = await elementsOf(page, 'Front');
+
+  await page.keyboard.press('i');
+  await expect(back.locator('.excalidraw-eye-dropper-backdrop')).toBeVisible();
+  await drag(page, back, [540, 300], [545, 305]);
+  await expect(back.locator('.excalidraw-eye-dropper-backdrop')).toHaveCount(0);
+
+  const [frontAfter] = await elementsOf(page, 'Front');
+  expect(frontAfter.backgroundColor).not.toBe(frontBefore.backgroundColor);
+  expect(await elementsOf(page, 'Back')).toEqual(backBefore);
+});

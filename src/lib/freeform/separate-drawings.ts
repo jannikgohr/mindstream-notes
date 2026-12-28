@@ -20,8 +20,16 @@ export function keepOutOtherDrawings(
   // Each listener below runs before Excalidraw's own for the same event, and
   // flushSync gives that one the state set here.
 
-  const onUse = () => {
-    inUse = root;
+  // The eye dropper opens in every drawing. Its colour goes to the one that
+  // opened it, but holding the button down over another one previews it on what
+  // is selected there, and that stays. Letting go still picks the colour.
+  const onUse = (event: Event) => {
+    const onEyeDropper =
+      event.target instanceof Element &&
+      event.target.closest('.excalidraw-eye-dropper-backdrop');
+    if (!onEyeDropper) inUse = root;
+    else if (event.type === 'pointerdown' && inUse !== root)
+      event.stopPropagation();
   };
 
   // Excalidraw's dialogs sit at the end of the page, outside every drawing.
