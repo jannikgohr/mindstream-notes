@@ -64,6 +64,31 @@ describe('NoteHistorySection on mobile', () => {
     expect(screen.getByText('−1 removed')).toBeTruthy();
   });
 
+  it('opens the version clicked last, whichever loads first', async () => {
+    const loads = new Map<string, (version: { body: string }) => void>();
+    api.listNoteVersions.mockResolvedValue([
+      version,
+      { ...version, id: 'v2', action: 'created' }
+    ]);
+    api.loadNoteVersion.mockImplementation(
+      (id: string) => new Promise((resolve) => loads.set(id, resolve))
+    );
+    api.loadNote.mockResolvedValue({ body: 'now' });
+    render(NoteHistorySection, { noteId: 'n6', noteKind: 'markdown' });
+
+    await fireEvent.click(
+      await screen.findByRole('button', { name: /Edited/ })
+    );
+    await fireEvent.click(screen.getByRole('button', { name: /Note created/ }));
+    loads.get('v2')!({ body: 'clicked last' });
+    await screen.findByText('clicked last');
+    loads.get('v1')!({ body: 'clicked first' });
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(screen.queryByText('clicked last')).toBeTruthy();
+    expect(screen.queryByText('clicked first')).toBeNull();
+  });
+
   it('restores the version as shown, not what a sync has added since', async () => {
     const restoreSnapshot = vi.fn();
     const unregister = registerNoteHistory('n1', {

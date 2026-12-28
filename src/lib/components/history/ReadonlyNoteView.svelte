@@ -7,32 +7,41 @@
    * in a historical snapshot show as broken — acceptable for a preview.
    */
   import { onDestroy, onMount } from 'svelte';
-  import '$lib/editor/crepe-theme.css';
-  import { Crepe } from '@milkdown/crepe';
-  import { useNoteLinkRules } from '$lib/editor/note-link-schema';
+  import type { Crepe } from '@milkdown/crepe';
+  import { tUi } from '$lib/settings/i18n.svelte';
+  import { drawnAtOnce, historyCrepe, painted } from './readonly-crepe';
 
   interface Props {
     markdown: string;
+    /** The note is on screen. */
+    onDrawn?: () => void;
   }
-  let { markdown }: Props = $props();
+  let { markdown, onDrawn }: Props = $props();
 
   let host = $state<HTMLDivElement | null>(null);
   let crepe: Crepe | null = null;
+  let closed = false;
+  let loading = $state(true);
 
   onMount(async () => {
-    if (!host) return;
-    const instance = new Crepe({ root: host, defaultValue: markdown });
-    useNoteLinkRules(instance.editor);
-    crepe = instance;
+    if (!drawnAtOnce(markdown)) await painted();
+    if (closed || !host) return;
     try {
+      const instance = historyCrepe(host, markdown);
+      crepe = instance;
       await instance.create();
+      if (closed) return;
       instance.setReadonly(true);
+      onDrawn?.();
     } catch (err) {
+      if (closed) return;
       console.error('[history] read-only render failed', err);
     }
+    loading = false;
   });
 
   onDestroy(() => {
+    closed = true;
     void crepe
       ?.destroy()
       .catch((err: unknown) => console.error('[history] destroy failed', err));
@@ -40,4 +49,7 @@
   });
 </script>
 
+{#if loading}
+  <p class="text-sm text-muted-foreground">{tUi('history.loading')}</p>
+{/if}
 <div bind:this={host} class="milkdown-readonly h-full overflow-y-auto"></div>

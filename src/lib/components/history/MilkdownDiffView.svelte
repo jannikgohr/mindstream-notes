@@ -21,9 +21,7 @@
    */
   import { onDestroy, onMount } from 'svelte';
   import { Info } from '@lucide/svelte';
-  import '$lib/editor/crepe-theme.css';
-  import { Crepe } from '@milkdown/crepe';
-  import { useNoteLinkRules } from '$lib/editor/note-link-schema';
+  import type { Crepe } from '@milkdown/crepe';
   import { editorViewCtx } from '@milkdown/kit/core';
   import { $prose as proseFactory } from '@milkdown/kit/utils';
   import { callCommand } from '@milkdown/kit/utils';
@@ -36,15 +34,20 @@
     startDiffReviewCmd
   } from '@milkdown/plugin-diff';
   import { tUi } from '$lib/settings/i18n.svelte';
+  import { drawnAtOnce, historyCrepe, painted } from './readonly-crepe';
 
   interface Props {
     currentMarkdown: string;
     snapshotMarkdown: string;
+    /** The comparison is on screen, or the message that it failed. */
+    onDrawn: () => void;
   }
-  let { currentMarkdown, snapshotMarkdown }: Props = $props();
+  let { currentMarkdown, snapshotMarkdown, onDrawn }: Props = $props();
 
   let host = $state<HTMLDivElement | null>(null);
   let crepe: Crepe | null = null;
+  let closed = false;
+  let loading = $state(true);
   let failed = $state(false);
   // True once we've confirmed the two versions produced no changes.
   let identical = $state(false);
@@ -154,10 +157,10 @@
   }
 
   onMount(async () => {
-    if (!host) return;
+    if (!drawnAtOnce(currentMarkdown, snapshotMarkdown)) await painted();
+    if (closed || !host) return;
     try {
-      const instance = new Crepe({ root: host, defaultValue: currentMarkdown });
-      useNoteLinkRules(instance.editor);
+      const instance = historyCrepe(host, currentMarkdown);
       // Casts: these are typed against plugin-diff's nested @milkdown/ctx
       // (7.21), a different nominal type than the editor's (7.20). Vite's
       // resolve.dedupe collapses them to one runtime instance.
@@ -165,6 +168,7 @@
       instance.editor.use(diffDecorationsPlugin() as never);
       crepe = instance;
       await instance.create();
+      if (closed) return;
       instance.setReadonly(true);
       // Parses `snapshotMarkdown` and stores the changeset in the diff plugin
       // state, which the decoration plugin above then draws.
@@ -180,12 +184,16 @@
         identical = !ds || !ds.changes || ds.changes.length === 0;
       });
     } catch (err) {
+      if (closed) return;
       console.error('[history] diff render failed', err);
       failed = true;
     }
+    loading = false;
+    onDrawn();
   });
 
   onDestroy(() => {
+    closed = true;
     void crepe
       ?.destroy()
       .catch((err: unknown) => console.error('[history] destroy failed', err));
@@ -221,6 +229,9 @@
       <Info class="size-4 shrink-0 text-primary" aria-hidden="true" />
       <span class="leading-4">{tUi('history.diff.identical')}</span>
     </div>
+  {/if}
+  {#if loading}
+    <p class="text-sm text-muted-foreground">{tUi('history.loading')}</p>
   {/if}
   <div
     bind:this={host}

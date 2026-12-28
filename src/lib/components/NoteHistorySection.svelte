@@ -167,13 +167,16 @@
     }
   }
 
+  let openSeq = 0;
   async function open(summary: VersionSummary) {
     const id = noteId;
+    const seq = ++openSeq;
     try {
       const { body } = await loadNoteVersion(summary.id);
       const current = noteKind === 'markdown' ? await currentSnapshot() : '';
-      // The panel shows another note by now, which this must not restore into.
-      if (noteId !== id) return;
+      // The panel shows another note by now, which this must not restore into,
+      // or another version was clicked after this one.
+      if (noteId !== id || seq !== openSeq) return;
       // Desktop markdown: rich modal (current / diff / old tabs). Mobile and
       // non-markdown kinds: inline detail.
       if (noteKind === 'markdown' && !isMobile()) {
