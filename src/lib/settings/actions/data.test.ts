@@ -236,23 +236,41 @@ describe('the safety backup of a restore in the browser', () => {
     mocks.confirm.mockResolvedValueOnce(true);
     mocks.confirm.mockImplementation(step('question', false));
     mocks.alert.mockImplementation(step('alert', undefined));
+    mocks.importCleanup.mockImplementation(step('cleanup', undefined));
     mocks.importRestore.mockImplementation(
       async (_token, _same, _device, question: () => Promise<boolean>) => {
         steps.push('backup');
-        await question();
-        return null;
+        if (!(await question())) return null;
+        steps.push('replace');
+        throw new Error('disk full');
       }
     );
   });
 
   it('lets nobody edit from the last save until the question', async () => {
     await DATA_ACTIONS['restore-backup']();
-    expect(steps.slice(0, 5)).toEqual([
+    expect(steps).toEqual([
       'hold',
       'flush',
       'backup',
       'let go',
-      'question'
+      'question',
+      'cleanup'
+    ]);
+  });
+
+  it('holds again while the vault is replaced, until that fails', async () => {
+    mocks.confirm.mockImplementation(async () => {
+      steps.push('question');
+      return true;
+    });
+    await DATA_ACTIONS['restore-backup']();
+    expect(steps.slice(4)).toEqual([
+      'question',
+      'hold',
+      'replace',
+      'let go',
+      'alert'
     ]);
   });
 

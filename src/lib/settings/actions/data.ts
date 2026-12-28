@@ -289,8 +289,9 @@ export const DATA_ACTIONS: Record<string, () => void | Promise<void>> = {
       return;
     }
     // A browser's safety backup has to hold everything the user saw saved, so
-    // nothing can be edited from the last save until the question.
-    const done = isTauri()
+    // nothing can be edited from the last save until the question. What is
+    // written after it would be lost with the old vault.
+    let done = isTauri()
       ? () => {}
       : showBusy({
           title: tUi('data.import.restore.safety.running.title'),
@@ -304,17 +305,22 @@ export const DATA_ACTIONS: Record<string, () => void | Promise<void>> = {
         preview.token,
         preview.same_account,
         options.includeDevice,
-        () => {
+        async () => {
           done();
-          return confirm({
+          const replace = await confirm({
             title: tUi('data.import.restore.safety.title'),
             message: tUi('data.import.restore.safety.message'),
             confirmLabel: tUi('data.import.restore.safety.button'),
             destructive: true
           });
+          if (replace)
+            done = showBusy({
+              title: tUi('data.import.restore.replacing.title'),
+              message: tUi('data.import.restore.replacing.message')
+            });
+          return replace;
         }
       );
-      done();
       if (!staged) {
         await importCleanup(preview.token).catch((err) =>
           console.warn('[settings] import_cleanup failed', err)

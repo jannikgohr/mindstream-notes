@@ -1059,6 +1059,8 @@
     "data.import.restore.safety.title": "Sicherheitskopie prüfen",
     "data.import.restore.safety.message": "Prüfe vor dem Ersetzen, ob die Sicherheitskopie vollständig heruntergeladen und auf deinem Gerät gespeichert wurde. Brich die Wiederherstellung ab, wenn der Download blockiert oder abgebrochen wurde. Dein aktueller Tresor bleibt bis zur Bestätigung unverändert.",
     "data.import.restore.safety.button": "Backup gespeichert, Tresor ersetzen",
+    "data.import.restore.replacing.title": "Tresor wird ersetzt…",
+    "data.import.restore.replacing.message": "Bis dahin lässt sich nichts bearbeiten. Danach lädt die Seite von selbst neu.",
     "data.import.restore.confirm.button": "Datenbestand ersetzen",
     "data.importNotes.title": "Notizen importieren",
     "data.importNotes.chooseSource.description": "Wähle den Tresor oder die Exportdatei aus, die du übernehmen möchtest. Das Format wird automatisch erkannt.",

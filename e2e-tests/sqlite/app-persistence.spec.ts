@@ -871,7 +871,10 @@ async function readBackup<T>(
   }
 }
 
-/** Keeps the vault's copy from the backup worker until `releaseBackup`. */
+/**
+ * Holds each request to the backup worker, and the one that replaces the vault,
+ * until the test calls what this puts on the window.
+ */
 async function holdBackupWorker(page: Page) {
   await page.addInitScript(() => {
     const Observed = window.Worker;
@@ -882,6 +885,21 @@ async function holdBackupWorker(page: Page) {
         this.backup = String(url).includes('backup.worker');
       }
       postMessage(message: unknown, options?: StructuredSerializeOptions) {
+        const request = message as {
+          method?: string;
+          args: Record<string, unknown>;
+        };
+        if (request.method === 'importRestore') {
+          Object.assign(window, {
+            releaseReplace: () => super.postMessage(message, options),
+            failReplace: () =>
+              super.postMessage(
+                { ...request, args: { ...request.args, token: 'gone' } },
+                options
+              )
+          });
+          return;
+        }
         if (!this.backup) {
           super.postMessage(message, options);
           return;
@@ -1215,7 +1233,7 @@ test('a tab that dies while a restore copies the backup reopens on the old vault
   expect(await noteTitles(page)).not.toContain('Portable note');
 });
 
-test('nothing can be edited while a restore makes its safety backup', async ({
+test('nothing can be edited while a restore makes its safety backup or replaces the vault', async ({
   page
 }) => {
   await page.addInitScript(() => {
@@ -1243,9 +1261,12 @@ test('nothing can be edited while a restore makes its safety backup', async ({
   await page.waitForFunction(() => 'releaseBackup' in window);
 
   const before = await noteTitles(page);
-  for (const key of ['Escape', 'Tab', 'ControlOrMeta+Alt+n', 'x', 'Enter'])
-    await page.keyboard.press(key);
-  await page.mouse.click(5, 5);
+  const tryToEdit = async () => {
+    for (const key of ['Escape', 'Tab', 'ControlOrMeta+Alt+n', 'x', 'Enter'])
+      await page.keyboard.press(key);
+    await page.mouse.click(5, 5);
+  };
+  await tryToEdit();
   await expect(dialog).toContainText('Making a safety backup');
   await expect(editor).toHaveText('Typed before Replace');
 
@@ -1261,9 +1282,20 @@ test('nothing can be edited while a restore makes its safety backup', async ({
   expect(saved?.body).toContain('Typed before Replace');
   await expect(dialog).toContainText('Check your safety backup');
   expect(await noteTitles(page)).toEqual(before);
+  await dialog
+    .getByRole('button', { name: 'Backup saved, replace vault' })
+    .click();
+  await page.waitForFunction(() => 'releaseReplace' in window);
+  await expect(dialog).toContainText('Replacing your vault');
+  await tryToEdit();
+  await expect(dialog).toContainText('Replacing your vault');
+  await expect(editor).toHaveText('Typed before Replace');
+  expect(await noteTitles(page)).toEqual(before);
   await Promise.all([
     page.waitForEvent('load'),
-    dialog.getByRole('button', { name: 'Backup saved, replace vault' }).click()
+    page.evaluate(() =>
+      (window as unknown as { releaseReplace(): void }).releaseReplace()
+    )
   ]);
   await expect(
     page
@@ -1272,22 +1304,53 @@ test('nothing can be edited while a restore makes its safety backup', async ({
   ).toBeVisible({ timeout: 20_000 });
 });
 
-test('a restore whose safety backup fails gives the vault back', async ({
+test('a restore that fails or is cancelled gives the vault back', async ({
   page
 }) => {
   await holdBackupWorker(page);
   await openDataSettings(page);
-  await chooseBackup(page, NATIVE_BACKUP);
   const dialog = page.getByRole('alertdialog');
-  await dialog.getByRole('button', { name: 'Restore this vault' }).click();
-  await dialog.getByRole('button', { name: 'Replace vault' }).click();
-  await page.waitForFunction(() => 'killBackup' in window);
+  const replace = async () => {
+    await page.evaluate(() => Reflect.deleteProperty(window, 'releaseBackup'));
+    await chooseBackup(page, NATIVE_BACKUP);
+    await dialog.getByRole('button', { name: 'Restore this vault' }).click();
+    await dialog.getByRole('button', { name: 'Replace vault' }).click();
+    await page.waitForFunction(() => 'releaseBackup' in window);
+  };
+  const finishBackup = () =>
+    Promise.all([
+      page.waitForEvent('download'),
+      page.evaluate(() =>
+        (window as unknown as { releaseBackup(): void }).releaseBackup()
+      )
+    ]);
+
+  await replace();
   await page.evaluate(() =>
     (window as unknown as { killBackup(): void }).killBackup()
   );
   await expect(dialog).toContainText('killed');
   await dialog.getByRole('button', { name: 'OK' }).click();
   await expect(dialog).toHaveCount(0);
+
+  await replace();
+  await finishBackup();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await replace();
+  await finishBackup();
+  await dialog
+    .getByRole('button', { name: 'Backup saved, replace vault' })
+    .click();
+  await expect(dialog).toContainText('Replacing your vault');
+  await page.waitForFunction(() => 'failReplace' in window);
+  await page.evaluate(() =>
+    (window as unknown as { failReplace(): void }).failReplace()
+  );
+  await dialog.getByRole('button', { name: 'OK' }).click();
+  await expect(dialog).toHaveCount(0);
+
   await page.keyboard.press('Escape');
   const welcome = page
     .getByRole('group', { name: 'File tree' })
@@ -1296,6 +1359,9 @@ test('a restore whose safety backup fails gives the vault back', async ({
   const editor = page.locator('.ProseMirror').first();
   await editor.fill('Edited after the failure');
   await expect(editor).toHaveText('Edited after the failure');
+  await expect
+    .poll(async () => (await loadNoteTitled(page, 'Welcome')).body)
+    .toContain('Edited after the failure');
 });
 
 test('merging a native backup adds its notes and keeps the vault', async ({
