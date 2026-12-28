@@ -214,12 +214,13 @@ pub fn store(conn: &Connection, seal: &Seal, note_id: &str, key: &[u8]) -> AppRe
         return Ok(0);
     }
     let sealed = seal.seal(note_id, key)?;
-    Ok(conn.execute(
-        "INSERT INTO room_keys(note_id, sealed)
-         SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM notes WHERE id = ?1)
-         ON CONFLICT(note_id) DO UPDATE SET sealed = excluded.sealed",
-        params![note_id, sealed],
-    )?)
+    Ok(conn
+        .prepare_cached(
+            "INSERT INTO room_keys(note_id, sealed)
+             SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM notes WHERE id = ?1)
+             ON CONFLICT(note_id) DO UPDATE SET sealed = excluded.sealed",
+        )?
+        .execute(params![note_id, sealed])?)
 }
 
 /// The key kept for a note, if there is one and this session can open it.

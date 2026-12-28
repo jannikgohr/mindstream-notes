@@ -985,21 +985,22 @@ fn moved_up(conn: &Connection, table: &str, id: &str, came_from: Option<&Link>) 
     // Only the item this move left. One the row left since, moved again
     // while this went up, is the next move's to delete.
     if let Some(came_from) = came_from {
-        conn.execute(
+        conn.prepare_cached(
             "DELETE FROM sync_items
               WHERE kind = ?1 AND row_id = ?2 AND uid = ?3 AND state = 'retiring'
                 AND deleted_at IS NULL",
-            params![kind, id, came_from.uid],
-        )?;
+        )?
+        .execute(params![kind, id, came_from.uid])?;
     }
-    conn.execute(
-        &format!("UPDATE {table} SET from_space = ?2, from_uid = ?3 WHERE id = ?1"),
-        params![
-            id,
-            came_from.map(|link| &link.space),
-            came_from.map(|link| &link.uid)
-        ],
-    )?;
+    conn.prepare_cached(&format!(
+        "UPDATE {table} SET from_space = ?2, from_uid = ?3
+          WHERE id = ?1 AND (from_space IS NOT ?2 OR from_uid IS NOT ?3)"
+    ))?
+    .execute(params![
+        id,
+        came_from.map(|link| &link.space),
+        came_from.map(|link| &link.uid)
+    ])?;
     Ok(())
 }
 
@@ -1115,7 +1116,7 @@ async fn folders_pass(
                         scope,
                         uid: item.uid(),
                         etag: item.etag(),
-                        tags_state: &[],
+                        new_tags_state: None,
                     },
                 )?;
                 if row.etebase_uid.is_none() {
@@ -1365,7 +1366,7 @@ async fn notes_pass(
                         scope,
                         uid: item.uid(),
                         etag: item.etag(),
-                        tags_state: &row.tags_state,
+                        new_tags_state: row.new_tags_state(),
                     },
                 )?;
                 if row.etebase_uid.is_none() {
@@ -1513,7 +1514,7 @@ async fn assets_pass(
                     scope,
                     uid: items[i].uid(),
                     etag: items[i].etag(),
-                    tags_state: &[],
+                    new_tags_state: None,
                 });
                 acknowledge_all(db, receipts)?;
                 *pushed += part.len();
@@ -1610,7 +1611,7 @@ async fn signatures_pass(db: &Db, im: &ItemManager, delta: &mut SyncDelta) -> Ap
                 scope: None,
                 uid: items[i].uid(),
                 etag: items[i].etag(),
-                tags_state: &[],
+                new_tags_state: None,
             });
             acknowledge_all(db, receipts)?;
             *pushed += part.len();
@@ -1706,7 +1707,7 @@ async fn favourites_pass(db: &Db, im: &ItemManager, delta: &mut SyncDelta) -> Ap
                 scope: None,
                 uid: items[i].uid(),
                 etag: items[i].etag(),
-                tags_state: &[],
+                new_tags_state: None,
             });
             acknowledge_all(db, receipts)?;
             *pushed += part.len();
@@ -1943,7 +1944,8 @@ struct PushReceipt<'a> {
     scope: Option<&'a str>,
     uid: &'a str,
     etag: &'a str,
-    tags_state: &'a [u8],
+    /// The tags state that went up and the row does not have yet.
+    new_tags_state: Option<&'a [u8]>,
 }
 
 /// Acknowledge what went up as one part, in one commit.
@@ -1971,36 +1973,26 @@ fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()
     quarantine::clear(conn, receipt.scope, receipt.uid)?;
     // Signatures and favourites never leave the vault, and an attachment is
     // a row of each space it is in.
-    let row_space: Option<String> =
-        if matches!(receipt.kind, PushedKind::Signature | PushedKind::Favourite) {
-            conn.query_row(
-                &format!("SELECT 'vault' FROM {table} WHERE id = ?1"),
-                params![receipt.id],
-                |r| r.get(0),
-            )
-            .optional()?
-        } else if matches!(receipt.kind, PushedKind::Asset) {
-            conn.query_row(
-                "SELECT space_id FROM assets WHERE space_id = ?1 AND id = ?2",
-                params![space, receipt.id],
-                |r| r.get(0),
-            )
-            .optional()?
-        } else {
-            conn.query_row(
-                &format!("SELECT space_id FROM {table} WHERE id = ?1"),
-                params![receipt.id],
-                |r| r.get(0),
-            )
-            .optional()?
-        };
+    let row_space: Option<String> = match receipt.kind {
+        PushedKind::Signature | PushedKind::Favourite => conn
+            .prepare_cached(&format!("SELECT 'vault' FROM {table} WHERE id = ?1"))?
+            .query_row(params![receipt.id], |r| r.get(0))
+            .optional()?,
+        PushedKind::Asset => conn
+            .prepare_cached("SELECT space_id FROM assets WHERE space_id = ?1 AND id = ?2")?
+            .query_row(params![space, receipt.id], |r| r.get(0))
+            .optional()?,
+        PushedKind::Folder | PushedKind::Note => conn
+            .prepare_cached(&format!("SELECT space_id FROM {table} WHERE id = ?1"))?
+            .query_row(params![receipt.id], |r| r.get(0))
+            .optional()?,
+    };
     let live_uid: Option<String> = if matches!(receipt.kind, PushedKind::Asset) {
-        conn.query_row(
+        conn.prepare_cached(
             "SELECT uid FROM sync_items
               WHERE kind = 'asset' AND row_id = ?1 AND space_id = ?2 AND state = 'live'",
-            params![receipt.id, space],
-            |r| r.get(0),
-        )
+        )?
+        .query_row(params![receipt.id, space], |r| r.get(0))
         .optional()?
     } else {
         sync_items::live_uid(conn, kind, receipt.id)?
@@ -2021,33 +2013,45 @@ fn acknowledge_push(conn: &Connection, receipt: PushReceipt<'_>) -> AppResult<()
     sync_items::set_live(conn, kind, receipt.id, space, receipt.uid, receipt.etag)?;
     // Built from the row alone, so it holds nothing the row lacks.
     pull::own_push(conn, receipt.scope, receipt.uid)?;
-    // A row that has an item again is nobody's to claim. The tags state the
-    // push made goes in only if nothing changed since.
-    let (home, tags) = match receipt.kind {
-        PushedKind::Signature | PushedKind::Favourite => ("", ""),
-        PushedKind::Note => (
-            ", claim = 'home'",
-            ", tags_state = CASE WHEN rev = ?2 THEN ?3 ELSE tags_state END",
-        ),
+    // SQLite writes a row whole, its text included, when a column grows, and
+    // an index when a column of it is set, to the same value too. So a first
+    // upload writes a note's other columns only where they change.
+    match receipt.kind {
+        PushedKind::Signature | PushedKind::Favourite => {}
         PushedKind::Asset => {
-            conn.execute(
+            conn.prepare_cached(
                 "UPDATE assets SET pushed_rev = MAX(pushed_rev, ?2) WHERE id = ?1 AND space_id = ?3",
-                params![receipt.id, receipt.rev, space],
-            )?;
+            )?
+            .execute(params![receipt.id, receipt.rev, space])?;
             return Ok(());
         }
-        PushedKind::Folder => {
-            restored::sent(conn, receipt.id, receipt.rev)?;
-            (", claim = 'home'", "")
+        PushedKind::Folder | PushedKind::Note => {
+            // A row that has an item again is nobody's to claim.
+            conn.prepare_cached(&format!(
+                "UPDATE {table} SET claim = 'home' WHERE id = ?1 AND claim != 'home'"
+            ))?
+            .execute(params![receipt.id])?;
+            if matches!(receipt.kind, PushedKind::Folder) {
+                restored::sent(conn, receipt.id, receipt.rev)?;
+            }
         }
-    };
-    let sql =
-        format!("UPDATE {table} SET pushed_rev = MAX(pushed_rev, ?2) {home} {tags} WHERE id = ?1");
-    if tags.is_empty() {
-        conn.execute(&sql, params![receipt.id, receipt.rev])?;
-    } else {
-        conn.execute(&sql, params![receipt.id, receipt.rev, receipt.tags_state])?;
     }
+    match receipt.new_tags_state {
+        // It goes in only if nothing changed since.
+        Some(tags_state) => conn
+            .prepare_cached(
+                "UPDATE notes
+                    SET pushed_rev = MAX(pushed_rev, ?2),
+                        tags_state = CASE WHEN rev = ?2 THEN ?3 ELSE tags_state END
+                  WHERE id = ?1",
+            )?
+            .execute(params![receipt.id, receipt.rev, tags_state])?,
+        None => conn
+            .prepare_cached(&format!(
+                "UPDATE {table} SET pushed_rev = MAX(pushed_rev, ?2) WHERE id = ?1"
+            ))?
+            .execute(params![receipt.id, receipt.rev])?,
+    };
     Ok(())
 }
 
@@ -2081,7 +2085,7 @@ mod receipt_tests {
             scope: None,
             uid,
             etag,
-            tags_state: &row.tags_state,
+            new_tags_state: row.new_tags_state(),
         }
     }
 
@@ -2140,7 +2144,7 @@ mod receipt_tests {
                     scope: None,
                     uid: "uid",
                     etag: "etag",
-                    tags_state: &row.tags_state,
+                    new_tags_state: row.new_tags_state(),
                 },
             )
         })
@@ -2148,6 +2152,54 @@ mod receipt_tests {
         let mut left: Vec<String> = unpushed(&db).into_iter().map(|row| row.id).collect();
         left.sort();
         assert_eq!(left, ["md", "newer"].map(String::from));
+    }
+
+    /// SQLite writes a row whole, with its text, when a column of it grows.
+    /// The receipts of a first upload did that to every note, so a vault
+    /// went to the disk again, twice, for the sake of `pushed_rev`.
+    #[test]
+    fn a_receipt_does_not_write_the_text_of_a_note_again() {
+        let path = std::env::temp_dir().join(format!("receipts-{}.db", uuid::Uuid::new_v4()));
+        let mut conn = Connection::open(&path).unwrap();
+        conn.pragma_update(None, "journal_mode", "WAL").unwrap();
+        mindstream_storage_core::migrations::run(&mut conn).unwrap();
+        let (notes, text) = (50, 40_000);
+        for n in 0..notes {
+            // As the app makes them, and as an import does: with a state
+            // when they have tags, and without one when not.
+            crate::notes::create(
+                &conn,
+                crate::notes::CreateNote {
+                    title: Some(format!("Note {n}")),
+                    body: Some("x".repeat(text)),
+                    parent_collection_id: None,
+                    note_kind: None,
+                    tags: (0..n % 2).map(|_| "tag".to_string()).collect(),
+                    plugin_data: None,
+                },
+            )
+            .unwrap();
+        }
+        conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+            .unwrap();
+        conn.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
+        let db = Db::new(conn);
+        let rows = unpushed(&db);
+        assert_eq!(rows.len(), notes);
+        acknowledge_all(&db, rows.iter().map(|row| receipt(row, &row.id, "etag"))).unwrap();
+        assert!(unpushed(&db).is_empty());
+
+        let written = std::fs::metadata(path.with_extension("db-wal"))
+            .unwrap()
+            .len();
+        drop(db);
+        for end in ["db", "db-wal", "db-shm"] {
+            std::fs::remove_file(path.with_extension(end)).ok();
+        }
+        assert!(
+            written < (notes * text / 2) as u64,
+            "{written} bytes for {notes} receipts"
+        );
     }
 
     #[test]
@@ -2206,33 +2258,49 @@ mod receipt_tests {
     fn tags_made_for_a_push_are_kept_only_if_nothing_changed_since() {
         let db = crate::db::open_memory_for_tests();
         let id = db.with_conn(|c| Ok(note(c))).unwrap();
-        let mut read = unpushed(&db).pop().unwrap();
-        read.tags_state = vec![1, 2];
-        db.with_conn(|c| {
-            c.execute(
-                "UPDATE notes SET tags_state = X'CAFE' WHERE id = ?1",
-                params![id],
-            )?;
-            acknowledge_push(c, receipt(&read, "uid", "etag"))
-        })
-        .unwrap();
-        let next = unpushed(&db).pop().unwrap();
-        assert_eq!(next.tags_state, vec![0xCA, 0xFE]);
-
-        let mut again = next;
-        again.tags_state = vec![3, 4];
-        db.with_conn(|c| acknowledge_push(c, receipt(&again, "uid", "etag-2")))
-            .unwrap();
-        let state: Vec<u8> = db
-            .with_conn(|c| {
+        let state = || -> Option<Vec<u8>> {
+            db.with_conn(|c| {
                 Ok(c.query_row(
                     "SELECT tags_state FROM notes WHERE id = ?1",
                     params![id],
                     |r| r.get(0),
                 )?)
             })
-            .unwrap();
-        assert_eq!(state, vec![3, 4]);
+            .unwrap()
+        };
+        let push = |row: &UnpushedNote, etag: &str| {
+            db.with_conn(|c| acknowledge_push(c, receipt(row, "uid", etag)))
+                .unwrap();
+        };
+        push(&unpushed(&db)[0], "etag-1");
+        assert_eq!(state(), None, "a note without tags needs none");
+
+        // Tagged without a state, as an import before 0.5.2 left it.
+        db.with_conn(|c| {
+            c.execute(
+                "INSERT INTO note_tags (note_id, tag) VALUES (?1, 'tag')",
+                [&id],
+            )?;
+            c.execute("UPDATE notes SET rev = rev + 1 WHERE id = ?1", [&id])?;
+            Ok(())
+        })
+        .unwrap();
+        let read = unpushed(&db).pop().unwrap();
+        push(&read, "etag-2");
+        assert_eq!(state(), Some(tags_crdt::init(&["tag".into()])));
+
+        db.with_conn(|c| {
+            c.execute(
+                "UPDATE notes SET tags_state = X'CAFE' WHERE id = ?1",
+                params![id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        push(&read, "etag-3");
+        assert_eq!(state(), Some(vec![0xCA, 0xFE]));
+        push(&unpushed(&db)[0], "etag-4");
+        assert_eq!(state(), Some(vec![0xCA, 0xFE]));
         assert!(unpushed(&db).is_empty());
     }
 
@@ -2263,7 +2331,7 @@ mod receipt_tests {
                         scope: Some("old-scope"),
                         uid,
                         etag: "etag",
-                        tags_state: &[],
+                        new_tags_state: None,
                     },
                 )?;
             }

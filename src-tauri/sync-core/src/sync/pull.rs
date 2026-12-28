@@ -46,11 +46,11 @@ const HEADER_PAGE: usize = 500;
 /// the pull writes it again on purpose, to repair a row it wrote before what
 /// the row depends on had arrived.
 pub(super) fn own_push(conn: &Connection, scope: Option<&str>, uid: &str) -> AppResult<()> {
-    conn.execute(
+    conn.prepare_cached(
         "UPDATE sync_items SET pushed_etag = etag
           WHERE space_id = ?1 AND uid = ?2 AND state = 'live'",
-        params![spaces::id(scope), uid],
-    )?;
+    )?
+    .execute(params![spaces::id(scope), uid])?;
     Ok(())
 }
 

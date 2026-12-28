@@ -232,10 +232,9 @@ pub(super) fn set_aside(
 /// The item `uid` of `scope` reads again, or was written over. Returns
 /// whether it had been set aside.
 pub(super) fn clear(conn: &Connection, scope: Option<&str>, uid: &str) -> AppResult<bool> {
-    let removed = conn.execute(
-        "DELETE FROM quarantine WHERE space_id = ?1 AND uid = ?2",
-        params![spaces::id(scope), uid],
-    )?;
+    let removed = conn
+        .prepare_cached("DELETE FROM quarantine WHERE space_id = ?1 AND uid = ?2")?
+        .execute(params![spaces::id(scope), uid])?;
     Ok(removed > 0)
 }
 

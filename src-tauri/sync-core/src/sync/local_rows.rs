@@ -66,11 +66,21 @@ pub(super) struct UnpushedNote {
     pub(super) note_kind: String,
     pub(super) payload_schema: Option<u32>,
     pub(super) tags_state: Vec<u8>,
+    /// The row has no tags state: `tags_state` was made from its tags.
+    pub(super) tags_state_made: bool,
     pub(super) plugin_data_state: Vec<u8>,
     pub(super) order: MoveKey,
     /// The item this row's item came from, see `claim::arrived`.
     pub(super) came_from: Option<Link>,
     pub(super) unknown: Unknown,
+}
+
+impl UnpushedNote {
+    /// The tags state to store once it went up. Not one without a tag: it
+    /// is the same for every note, and storing it would write the row whole.
+    pub(super) fn new_tags_state(&self) -> Option<&[u8]> {
+        (self.tags_state_made && !self.tags.is_empty()).then_some(&self.tags_state)
+    }
 }
 
 fn stored_link(space: Option<String>, uid: Option<String>) -> Option<Link> {
@@ -187,6 +197,7 @@ pub(super) fn load_unpushed_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec
                 body: r.get(9)?,
                 note_kind: r.get(10)?,
                 tags_state: r.get::<_, Option<Vec<u8>>>(11)?.unwrap_or_default(),
+                tags_state_made: false,
                 order: read_key(r, 12)?,
                 came_from: stored_link(r.get(16)?, r.get(17)?),
                 unknown: unknown_from_column(r.get(19)?),
@@ -241,6 +252,7 @@ pub(super) fn load_unpushed_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec
             n.tags = by_id.remove(&n.id).unwrap_or_default();
             if n.tags_state.is_empty() {
                 n.tags_state = tags_crdt::init(&n.tags);
+                n.tags_state_made = true;
             }
             n
         })
