@@ -246,6 +246,16 @@
   }
 
   /**
+   * Record what a restore made of the note. The editor can write the restored
+   * text out differently, with one more empty line for example, and a version
+   * of the other form would make the next checkpoint look like an edit.
+   */
+  async function captureReverted(bridge: NoteHistoryApi, ref: string | null) {
+    const body = await bridge.currentSnapshot();
+    await captureNoteVersion(noteId, noteKind, 'reverted', body, ref);
+  }
+
+  /**
    * Apply a restore, identically for every note kind. `body` is the version
    * as it was shown: a sync may have added to it since.
    *   1. capture the live pre-restore state as a version (so it's never lost),
@@ -277,7 +287,7 @@
       const replaced = await replaceNote(bridge, body);
       if (!replaced) return false;
       setRestoreUndo(noteId, replaced);
-      await captureNoteVersion(noteId, noteKind, 'reverted', body, target.id);
+      await captureReverted(bridge, target.id);
       await refresh();
       return true;
     } catch (err) {
@@ -307,13 +317,7 @@
       if (!replaced) return;
       if (replaced.kept) clearRestoreUndo(noteId);
       else setRestoreUndo(noteId, replaced);
-      await captureNoteVersion(
-        noteId,
-        noteKind,
-        'reverted',
-        target.body,
-        target.checkpointId
-      );
+      await captureReverted(bridge, target.checkpointId);
       await refresh();
     } catch (err) {
       console.error('[history] undo restore failed', err);
