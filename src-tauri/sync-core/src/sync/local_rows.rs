@@ -169,48 +169,18 @@ fn parents_first(c: &Connection, rows: &mut [UnpushedFolder]) -> AppResult<()> {
 }
 
 pub(super) fn load_unpushed_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec<UnpushedNote>> {
-    let mut rows: Vec<UnpushedNote> = db.with_conn(|c| {
-        let mut stmt = c.prepare(&format!(
-            "SELECT id, parent_collection_id, title, position, created, modified,
-                    trashed_at, yrs_state, {}, body, note_kind,
-                    tags_state, {KEY_COLUMNS}, from_space, from_uid, rev, unknown_fields,
-                    plugin_data_state, payload_schema
-             FROM notes WHERE rev > pushed_rev AND claim = 'home'
-               AND NOT {}
-               AND space_id = ?1",
-            live_uid_sql("note", "notes.id"),
-            in_waiting_folder("notes.parent_collection_id")
-        ))?;
-        let rows = stmt.query_map(params![spaces::id(scope)], |r| {
-            Ok(UnpushedNote {
-                id: r.get(0)?,
-                parent_collection_id: r.get(1)?,
-                title: r.get(2)?,
-                position: r.get(3)?,
-                created: r.get(4)?,
-                modified: r.get(5)?,
-                trashed_at: r.get(6)?,
-                yrs_state: r.get::<_, Option<Vec<u8>>>(7)?.unwrap_or_default(),
-                etebase_uid: r.get(8)?,
-                rev: r.get(18)?,
-                tags: Vec::new(),
-                body: r.get(9)?,
-                note_kind: r.get(10)?,
-                tags_state: r.get::<_, Option<Vec<u8>>>(11)?.unwrap_or_default(),
-                tags_state_made: false,
-                order: read_key(r, 12)?,
-                came_from: stored_link(r.get(16)?, r.get(17)?),
-                unknown: unknown_from_column(r.get(19)?),
-                plugin_data_state: r.get::<_, Option<Vec<u8>>>(20)?.unwrap_or_default(),
-                payload_schema: r.get(21)?,
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    // A note's tags have to be the ones it had when it was read: a tags state
+    // made from later ones would give a tag an insertion besides its own.
+    let (mut rows, mut by_id) = db.with_conn(|c| {
+        let snapshot = c.unchecked_transaction()?;
+        let rows = unpushed_note_rows(&snapshot, scope)?;
+        let tags = if rows.is_empty() {
+            HashMap::new()
+        } else {
+            unpushed_note_tags(&snapshot, scope)?
+        };
+        Ok((rows, tags))
     })?;
-
-    if rows.is_empty() {
-        return Ok(rows);
-    }
     // A plugin document goes up with its text history: one without a state,
     // made or pulled body-only, gets the seed every device builds alike from
     // the same body. The row keeps what it has, as nothing in it changed.
@@ -226,26 +196,6 @@ pub(super) fn load_unpushed_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec
             row.yrs_state = yrs_doc::seed(&row.id, &row.body);
         }
     }
-
-    // Only the notes being pushed need tags. Walking the entire tag table
-    // once per visited space makes a small edit cost the size of the vault.
-    let mut by_id: HashMap<String, Vec<String>> = HashMap::new();
-    db.with_conn(|c| {
-        let mut stmt = c.prepare(
-            "SELECT t.note_id, t.tag FROM notes n
-             JOIN note_tags t ON t.note_id = n.id
-             WHERE n.rev > n.pushed_rev
-               AND n.space_id = ?1
-             ORDER BY t.tag",
-        )?;
-        let mut rs = stmt.query(params![spaces::id(scope)])?;
-        while let Some(r) = rs.next()? {
-            let id: String = r.get(0)?;
-            let tag: String = r.get(1)?;
-            by_id.entry(id).or_default().push(tag);
-        }
-        Ok(())
-    })?;
     Ok(rows
         .into_iter()
         .map(|mut n| {
@@ -257,6 +207,66 @@ pub(super) fn load_unpushed_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec
             n
         })
         .collect())
+}
+
+fn unpushed_note_rows(c: &Connection, scope: Option<&str>) -> AppResult<Vec<UnpushedNote>> {
+    let mut stmt = c.prepare(&format!(
+        "SELECT id, parent_collection_id, title, position, created, modified,
+                trashed_at, yrs_state, {}, body, note_kind,
+                tags_state, {KEY_COLUMNS}, from_space, from_uid, rev, unknown_fields,
+                plugin_data_state, payload_schema
+         FROM notes WHERE rev > pushed_rev AND claim = 'home'
+           AND NOT {}
+           AND space_id = ?1",
+        live_uid_sql("note", "notes.id"),
+        in_waiting_folder("notes.parent_collection_id")
+    ))?;
+    let rows = stmt.query_map(params![spaces::id(scope)], |r| {
+        Ok(UnpushedNote {
+            id: r.get(0)?,
+            parent_collection_id: r.get(1)?,
+            title: r.get(2)?,
+            position: r.get(3)?,
+            created: r.get(4)?,
+            modified: r.get(5)?,
+            trashed_at: r.get(6)?,
+            yrs_state: r.get::<_, Option<Vec<u8>>>(7)?.unwrap_or_default(),
+            etebase_uid: r.get(8)?,
+            rev: r.get(18)?,
+            tags: Vec::new(),
+            body: r.get(9)?,
+            note_kind: r.get(10)?,
+            tags_state: r.get::<_, Option<Vec<u8>>>(11)?.unwrap_or_default(),
+            tags_state_made: false,
+            order: read_key(r, 12)?,
+            came_from: stored_link(r.get(16)?, r.get(17)?),
+            unknown: unknown_from_column(r.get(19)?),
+            plugin_data_state: r.get::<_, Option<Vec<u8>>>(20)?.unwrap_or_default(),
+            payload_schema: r.get(21)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+/// Only the notes being pushed need tags. Walking the entire tag table once
+/// per visited space makes a small edit cost the size of the vault.
+fn unpushed_note_tags(
+    c: &Connection,
+    scope: Option<&str>,
+) -> AppResult<HashMap<String, Vec<String>>> {
+    let mut by_id: HashMap<String, Vec<String>> = HashMap::new();
+    let mut stmt = c.prepare(
+        "SELECT t.note_id, t.tag FROM notes n
+         JOIN note_tags t ON t.note_id = n.id
+         WHERE n.rev > n.pushed_rev
+           AND n.space_id = ?1
+         ORDER BY t.tag",
+    )?;
+    let mut rs = stmt.query(params![spaces::id(scope)])?;
+    while let Some(r) = rs.next()? {
+        by_id.entry(r.get(0)?).or_default().push(r.get(1)?);
+    }
+    Ok(by_id)
 }
 
 pub(super) struct UnpushedAsset {

@@ -38,6 +38,42 @@ fn dirty_notes_load_only_their_own_sorted_tags_in_the_requested_space() {
     assert!(load_unpushed_notes(&db, Some("empty")).unwrap().is_empty());
 }
 
+/// A tag added between reading a note and reading its tags made the push
+/// derive an insertion of its own for a tag that has one. Removing the tag
+/// later then left the other insertion, and the tag came back.
+#[test]
+fn a_note_is_read_together_with_its_tags() {
+    let db = open_memory_for_tests();
+    super::quarantine::new_note(&db, "n");
+    mindstream_storage_core::db::cut_in::after(1, |c| {
+        retag(c, "n", &["late"]);
+    });
+    let read = load_unpushed_notes(&db, None).unwrap().pop().unwrap();
+    assert!(read.tags.is_empty());
+    assert_eq!(read.tags_state, tags_crdt::init(&[]));
+
+    let next = load_unpushed_notes(&db, None).unwrap().pop().unwrap();
+    assert_eq!(next.tags, ["late"]);
+    assert!(next.rev > read.rev);
+}
+
+fn retag(c: &mut Connection, id: &str, tags: &[&str]) {
+    mindstream_storage_core::notes::update(
+        c,
+        mindstream_storage_core::notes::UpdateNote {
+            id: id.into(),
+            title: None,
+            body: None,
+            parent_collection_id: None,
+            position: None,
+            tags: Some(tags.iter().map(|tag| tag.to_string()).collect()),
+            yrs_state: None,
+            base_revision: None,
+        },
+    )
+    .unwrap();
+}
+
 #[test]
 #[ignore = "needs a development sync server with open signup"]
 fn push_preserves_keys_with_a_current_stale_missing_or_unreadable_cache() {
@@ -2489,19 +2525,8 @@ fn tags_changed_on_two_devices_after_a_first_upload_both_stand() {
     use super::quarantine::{new_note, signup, sync};
     let retag = |db: &Db, id: &str, tags: &[&str]| {
         db.with_conn_mut(|c| {
-            mindstream_storage_core::notes::update(
-                c,
-                mindstream_storage_core::notes::UpdateNote {
-                    id: id.into(),
-                    title: None,
-                    body: None,
-                    parent_collection_id: None,
-                    position: None,
-                    tags: Some(tags.iter().map(|tag| tag.to_string()).collect()),
-                    yrs_state: None,
-                    base_revision: None,
-                },
-            )
+            retag(c, id, tags);
+            Ok(())
         })
         .unwrap();
     };
