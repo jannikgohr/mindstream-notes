@@ -7,22 +7,31 @@ import type {
 } from '@excalidraw/excalidraw/types';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
 
-const uploadDrawingAsset = vi.fn();
-vi.mock('$lib/api/assets', () => ({
-  uploadDrawingAsset: (...args: unknown[]) => uploadDrawingAsset(...args),
-  fetchDrawingAsset: vi.fn()
+const { uploadDrawingAsset, fetchDrawingAsset, synced } = vi.hoisted(() => ({
+  uploadDrawingAsset: vi.fn(),
+  fetchDrawingAsset: vi.fn(),
+  synced: { with: (_: { assets_pulled_ids: string[] }) => {} }
+}));
+vi.mock('$lib/api/assets', () => ({ uploadDrawingAsset, fetchDrawingAsset }));
+vi.mock('$lib/api/events', () => ({
+  TauriEventName: { SyncCompleted: 'sync-completed' },
+  listen: (_: string, on: typeof synced.with) => {
+    synced.with = on;
+    return Promise.resolve(() => {});
+  }
 }));
 vi.mock('@excalidraw/excalidraw', () => ({
   CaptureUpdateAction: { NEVER: 'NEVER' }
 }));
 
-const { bindExcalidrawToLocalYDoc, readSceneFromYDoc } =
+const { bindExcalidrawToLocalYDoc, readSceneFromYDoc, replaceSceneInYDoc } =
   await import('./excalidraw-yjs');
 const { bytesToDataUrl } = await import('./excalidraw-files');
 
 afterEach(() => {
   vi.useRealTimers();
   uploadDrawingAsset.mockReset();
+  fetchDrawingAsset.mockReset();
 });
 
 describe('the Excalidraw bridge', () => {
@@ -79,5 +88,92 @@ describe('the Excalidraw bridge', () => {
       assetId: 'asset'
     });
     bridge.destroy();
+  });
+
+  describe('with an image whose bytes are not here yet', () => {
+    const image = {
+      id: 'el',
+      type: 'image',
+      fileId: 'file',
+      version: 1,
+      versionNonce: 1,
+      isDeleted: false
+    } as unknown as ExcalidrawElement;
+    const line = { ...image, id: 'line', type: 'line' } as ExcalidrawElement;
+    const scene = {
+      elements: [image],
+      appState: {},
+      storedFiles: {
+        file: { assetId: 'asset', mimeType: 'image/png', created: 1 }
+      }
+    };
+
+    /** The drawing open in an editor, which adds what it is given. */
+    async function open() {
+      fetchDrawingAsset.mockRejectedValue(new Error('not here'));
+      const yDoc = new Y.Doc();
+      replaceSceneInYDoc(yDoc, scene);
+      const files: BinaryFiles = {};
+      let changed!: (...args: unknown[]) => void;
+      const api = {
+        onChange: (listener: typeof changed) => {
+          changed = listener;
+          return () => {};
+        },
+        onPointerUp: () => () => {},
+        getFiles: () => files,
+        updateScene: () => {},
+        addFiles: (added: BinaryFiles[string][]) => {
+          for (const file of added) files[file.id] = file;
+        }
+      } as unknown as ExcalidrawImperativeAPI;
+      const bridge = bindExcalidrawToLocalYDoc({ yDoc, api, noteId: 'note' });
+      await settled();
+      return {
+        yDoc,
+        files,
+        draw: (elements: ExcalidrawElement[]) => {
+          changed(elements, {}, files);
+          bridge.destroy();
+          return readSceneFromYDoc(yDoc);
+        }
+      };
+    }
+    const settled = async () => {
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    };
+
+    it.each([
+      ['a line is drawn', [image, line]],
+      // Undo can bring its element back.
+      ['the image is deleted', [{ ...image, version: 2, isDeleted: true }]],
+      ['the canvas is cleared', []]
+    ])('keeps its reference when %s', async (_, elements) => {
+      const drawing = await open();
+      const { storedFiles } = drawing.draw(elements as ExcalidrawElement[]);
+      expect(storedFiles).toEqual(scene.storedFiles);
+    });
+
+    it('keeps its reference after an old version is restored', async () => {
+      const drawing = await open();
+      replaceSceneInYDoc(drawing.yDoc, scene);
+      const { storedFiles } = drawing.draw([image, line]);
+      expect(storedFiles).toEqual(scene.storedFiles);
+    });
+
+    it('shows it once a sync has brought them', async () => {
+      const drawing = await open();
+      fetchDrawingAsset.mockResolvedValue({
+        id: 'asset',
+        mime_type: 'image/png',
+        bytes: new Uint8Array([1])
+      });
+      synced.with({ assets_pulled_ids: [] });
+      await settled();
+      expect(drawing.files).toEqual({});
+      synced.with({ assets_pulled_ids: ['asset'] });
+      await settled();
+      expect(drawing.files).toHaveProperty('file');
+    });
   });
 });
