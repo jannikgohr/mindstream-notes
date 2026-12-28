@@ -1,0 +1,258 @@
+/**
+ * Restoring an old version of a drawing that another device has open. The
+ * devices compare the version of each element, not Yjs updates.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as Y from 'yjs';
+import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
+import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
+import {
+  ADMIN,
+  FakeRoomServer,
+  READ_WRITE,
+  settle,
+  trackCrypto
+} from '$lib/sync/fake-room-server';
+import { ROOM_CLASS_UPDATE } from '$lib/sync/room-socket';
+
+vi.mock('$lib/api/assets', () => ({
+  uploadDrawingAsset: vi.fn(),
+  fetchDrawingAsset: () => Promise.reject(new Error('not here'))
+}));
+vi.mock('$lib/api/events', () => ({
+  TauriEventName: { SyncCompleted: 'sync-completed' },
+  listen: () => Promise.resolve(() => {})
+}));
+vi.mock('@excalidraw/excalidraw', () => ({
+  CaptureUpdateAction: { NEVER: 'NEVER' }
+}));
+
+const { bindExcalidrawToLocalYDoc, readSceneFromYDoc, replaceSceneInYDoc } =
+  await import('./excalidraw-yjs');
+const { ExcalidrawRoomClient } = await import('./excalidraw-room-client');
+
+type Element = Partial<Omit<ExcalidrawElement, 'index'>> & { index?: string };
+const element = (id: string, version: number, more: Element = {}) =>
+  ({
+    id,
+    version,
+    versionNonce: version,
+    isDeleted: false,
+    x: 0,
+    ...more
+  }) as ExcalidrawElement;
+
+const picture = {
+  file: { assetId: 'asset', mimeType: 'image/png', created: 1 }
+};
+
+let server: FakeRoomServer;
+let cleanup: Array<() => void>;
+
+beforeEach(() => {
+  server = new FakeRoomServer();
+  cleanup = [];
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  vi.stubGlobal('WebSocket', server.WebSocket);
+  trackCrypto();
+  vi.spyOn(console, 'info').mockImplementation(() => {});
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+});
+
+afterEach(() => {
+  for (const undo of cleanup.reverse()) undo();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+/** Until the throttled writes and scenes of both devices are through. */
+async function quiet() {
+  for (let i = 0; i < 6; i++) {
+    await settle();
+    await vi.advanceTimersByTimeAsync(200);
+  }
+}
+
+/** A device with the drawing open. Its canvas reports changes a moment later. */
+function device(name: string, state: Uint8Array) {
+  const yDoc = new Y.Doc();
+  Y.applyUpdate(yDoc, state);
+  let elements: readonly ExcalidrawElement[] = readSceneFromYDoc(yDoc).elements;
+  const listeners = new Set<(...args: unknown[]) => void>();
+  const changed = () => {
+    for (const listener of listeners) listener(elements, {}, {});
+  };
+  const api = {
+    onChange: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    onPointerUp: () => () => {},
+    getAppState: () => ({}),
+    getFiles: () => ({}),
+    addFiles: () => {},
+    getSceneElementsIncludingDeleted: () => elements,
+    updateScene: (scene: { elements: readonly ExcalidrawElement[] }) => {
+      elements = scene.elements;
+      void Promise.resolve().then(changed);
+    }
+  } as unknown as ExcalidrawImperativeAPI;
+  const bridge = bindExcalidrawToLocalYDoc({ yDoc, api, noteId: 'note' });
+  cleanup.push(() => bridge.destroy());
+  const holds = (list: readonly ExcalidrawElement[]) =>
+    Object.fromEntries(
+      list.map((el) => [el.id, el.isDeleted ? 'deleted' : el.x])
+    );
+  return {
+    yDoc,
+    connect() {
+      const client = new ExcalidrawRoomClient({
+        api,
+        url: 'ws://server/api/v1/room/',
+        keyBytes: new Uint8Array(32).fill(11),
+        getTicket: async () =>
+          server.ticket(name, name === 'ann' ? ADMIN : READ_WRITE)
+      });
+      cleanup.push(() => client.destroy());
+    },
+    draw(...changes: ExcalidrawElement[]) {
+      const ids = new Set(changes.map((el) => el.id));
+      elements = [...elements.filter((el) => !ids.has(el.id)), ...changes];
+      changed();
+    },
+    restore(version: Uint8Array) {
+      const old = new Y.Doc();
+      Y.applyUpdate(old, version);
+      replaceSceneInYDoc(yDoc, readSceneFromYDoc(old), elements);
+    },
+    version: () => Y.encodeStateAsUpdate(yDoc),
+    shows: () => holds(elements),
+    stores: () => holds(readSceneFromYDoc(yDoc).elements)
+  };
+}
+
+const OLD = [
+  element('kept', 1, { index: 'a0' }),
+  element('box', 3, { index: 'a1' }),
+  element('image', 2, { index: 'a2' })
+];
+const old = { kept: 0, box: 0, image: 0 };
+
+/** Two devices that share a drawing, and the version from before `changes`. */
+async function changedTogether(changes: ExcalidrawElement[], live = true) {
+  const seed = new Y.Doc();
+  replaceSceneInYDoc(seed, {
+    elements: OLD,
+    appState: {},
+    storedFiles: picture
+  });
+  const start = Y.encodeStateAsUpdate(seed);
+  const ann = device('ann', start);
+  const bob = device('bob', start);
+  bob.connect();
+  if (live) ann.connect();
+  await quiet();
+  const version = ann.version();
+  bob.draw(...changes);
+  ann.draw(...(live ? [] : changes));
+  await quiet();
+  return { ann, bob, version };
+}
+
+function scenesSent(): number {
+  return server.received.filter(({ frame }) => frame[0] === ROOM_CLASS_UPDATE)
+    .length;
+}
+
+describe('restoring a drawing that another device has open', () => {
+  it.each<[string, ExcalidrawElement[], object]>([
+    ['cleared', OLD.map((el) => ({ ...el, version: 9, isDeleted: true })), {}],
+    ['moved', [element('box', 9, { index: 'a1', x: 50 })], {}],
+    [
+      'given another element',
+      [element('new', 5, { index: 'a3' })],
+      { new: 'deleted' }
+    ]
+  ])('holds on both after it was %s', async (_, changes, more) => {
+    const { ann, bob, version } = await changedTogether(changes);
+    const before = scenesSent();
+    ann.restore(version);
+    await quiet();
+    for (const one of [ann, bob]) {
+      expect(one.stores()).toEqual({ ...old, ...more });
+      expect(one.shows()).toEqual({ ...old, ...more });
+    }
+    // The restored scene, and nothing back and forth after it.
+    expect(scenesSent() - before).toBe(1);
+  });
+
+  it('holds when undone and restored again', async () => {
+    const { ann, bob, version } = await changedTogether([
+      element('box', 9, { index: 'a1', isDeleted: true })
+    ]);
+    const cleared = ann.version();
+    for (const [body, box] of [
+      [version, 0],
+      [cleared, 'deleted'],
+      [version, 0]
+    ] as const) {
+      ann.restore(body);
+      await quiet();
+      expect(ann.stores()).toEqual({ ...old, box });
+      expect(bob.stores()).toEqual({ ...old, box });
+    }
+  });
+
+  it('holds when a device with the later scene comes back', async () => {
+    const { ann, bob, version } = await changedTogether(
+      [element('box', 9, { index: 'a1', isDeleted: true })],
+      false
+    );
+    ann.restore(version);
+    await quiet();
+    ann.connect();
+    await quiet();
+    expect(ann.stores()).toEqual(old);
+    expect(bob.stores()).toEqual(old);
+  });
+
+  it('holds against a change that waits to be written', async () => {
+    const { ann, version } = await changedTogether([]);
+    ann.draw(element('box', 8, { index: 'a1', x: 10 }));
+    ann.draw(element('box', 9, { index: 'a1', x: 20 }));
+    ann.restore(version);
+    await quiet();
+    expect(ann.stores()).toEqual(old);
+    expect(ann.shows()).toEqual(old);
+  });
+
+  it('leaves alone what is as it was, and keeps every picture', async () => {
+    const { ann, version } = await changedTogether([
+      element('box', 9, { index: 'a1', x: 50 })
+    ]);
+    const files = ann.yDoc.getMap('excalidraw:files');
+    files.set('later', { ...picture.file, assetId: 'later' });
+    const kept = () =>
+      readSceneFromYDoc(ann.yDoc).elements.find((el) => el.id === 'kept');
+    const before = kept();
+    ann.restore(version);
+    await quiet();
+    expect(kept()).toEqual(before);
+    expect([...files.keys()].sort()).toEqual(['file', 'later']);
+  });
+
+  it('puts deleted elements where Excalidraw expects their index', async () => {
+    const { ann, version } = await changedTogether([
+      element('between', 5, { index: 'a1V' })
+    ]);
+    ann.restore(version);
+    await quiet();
+    expect(readSceneFromYDoc(ann.yDoc).elements.map((el) => el.index)).toEqual([
+      'a0',
+      'a1',
+      'a1V',
+      'a2'
+    ]);
+  });
+});

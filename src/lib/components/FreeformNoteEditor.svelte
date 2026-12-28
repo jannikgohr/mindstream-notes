@@ -586,7 +586,11 @@
     try {
       const snapshot = readSceneFromYDoc(snapshotDoc);
       capturingHistorySnapshot = true;
-      replaceSceneInYDoc(yDoc, snapshot);
+      replaceSceneInYDoc(
+        yDoc,
+        snapshot,
+        excalidrawApi?.getSceneElementsIncludingDeleted()
+      );
     } finally {
       capturingHistorySnapshot = false;
       snapshotDoc.destroy();

@@ -102,7 +102,9 @@ function cloneJson<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-function sanitizeAppState(appState: AppState): Partial<PersistedAppState> {
+function sanitizeAppState(
+  appState: Partial<PersistedAppState>
+): Partial<PersistedAppState> {
   return {
     viewBackgroundColor: appState.viewBackgroundColor,
     gridModeEnabled: appState.gridModeEnabled,
@@ -200,8 +202,9 @@ export function readSceneFromYDoc(yDoc: Y.Doc): ExcalidrawSceneSnapshot {
 function writeSceneToYDoc(
   yDoc: Y.Doc,
   elements: readonly ExcalidrawElement[],
-  appState: AppState,
-  fileRefs: Record<string, PersistedFileRef>
+  appState: Partial<PersistedAppState>,
+  fileRefs: Record<string, StoredFile>,
+  origin = LOCAL_ORIGIN
 ): void {
   const meta = metaMap(yDoc);
   const eMap = elementsMap(yDoc);
@@ -237,7 +240,7 @@ function writeSceneToYDoc(
     if (!nextIds.has(id)) elementsToDelete.push(id);
   }
 
-  const filesToWrite: Array<[string, PersistedFileRef]> = [];
+  const filesToWrite: Array<[string, StoredFile]> = [];
   for (const [id, ref] of Object.entries(fileRefs)) {
     const current = fMap.get(id);
     // Rewrite when absent, when the version moved, or when the stored value
@@ -245,6 +248,7 @@ function writeSceneToYDoc(
     if (
       !current ||
       !isPersistedFileRef(current) ||
+      !isPersistedFileRef(ref) ||
       current.assetId !== ref.assetId ||
       current.version !== ref.version
     ) {
@@ -280,7 +284,7 @@ function writeSceneToYDoc(
     for (const [id, ref] of filesToWrite) {
       fMap.set(id, cloneJson(ref));
     }
-  }, LOCAL_ORIGIN);
+  }, origin);
 }
 
 /**
@@ -301,33 +305,75 @@ export function writeCurrentSceneToYDoc(
   writeSceneToYDoc(yDoc, api.getSceneElements(), api.getAppState(), refs);
 }
 
+/** Whether two states of an element differ in nothing but their version. */
+function sameContent(a: ExcalidrawElement, b: ExcalidrawElement): boolean {
+  if (a.isDeleted && b.isDeleted) return true;
+  const plain = { version: 0, versionNonce: 0, updated: 0 };
+  return shallowJsonEqual({ ...a, ...plain }, { ...b, ...plain });
+}
+
+function newerThan(
+  element: ExcalidrawElement,
+  known: ExcalidrawElement = element
+): ExcalidrawElement {
+  return {
+    ...element,
+    version: Math.max(element.version, known.version) + 1,
+    versionNonce: Math.floor(Math.random() * 2 ** 31),
+    updated: Date.now()
+  };
+}
+
+/**
+ * Puts an old version in place of the scene. Other devices with the drawing
+ * open keep the higher version of each element and send it back, so whatever
+ * this changes has to go above all versions known here. `shown` is what the
+ * canvas holds, deleted elements too: it can be ahead of the document.
+ */
 export function replaceSceneInYDoc(
   yDoc: Y.Doc,
-  snapshot: ExcalidrawSceneSnapshot
+  snapshot: ExcalidrawSceneSnapshot,
+  shown: readonly ExcalidrawElement[] = []
 ): void {
-  const meta = metaMap(yDoc);
-  const eMap = elementsMap(yDoc);
-  const fMap = filesMap(yDoc);
+  migrateLegacySnapshot(yDoc);
+  const newest = new Map(elementsMap(yDoc).entries());
+  for (const element of shown) {
+    const stored = newest.get(element.id);
+    if (!stored || element.version > stored.version)
+      newest.set(element.id, element);
+  }
 
-  yDoc.transact(() => {
-    for (const key of Array.from(meta.keys())) meta.delete(key);
-    for (const key of Array.from(eMap.keys())) eMap.delete(key);
-    for (const key of Array.from(fMap.keys())) fMap.delete(key);
-
-    meta.set('version', 2);
-    meta.set(
-      'elementOrder',
-      snapshot.elements.map((element) => element.id)
+  const elements = snapshot.elements.map((element) => {
+    const known = newest.get(element.id);
+    newest.delete(element.id);
+    return known && sameContent(element, known)
+      ? known
+      : newerThan(element, known);
+  });
+  // The rest stays as deleted elements, or the other devices bring it back.
+  for (const element of newest.values()) {
+    const { index } = element;
+    // Excalidraw raises the version of an element whose index is out of order.
+    const next = elements.findIndex(
+      (other) => index && other.index && other.index > index
     );
-    meta.set('appState', cloneJson(snapshot.appState));
+    elements.splice(
+      next < 0 ? elements.length : next,
+      0,
+      element.isDeleted ? element : { ...newerThan(element), isDeleted: true }
+    );
+  }
 
-    for (const element of snapshot.elements) {
-      eMap.set(element.id, cloneJson(element));
-    }
-    for (const [id, file] of Object.entries(snapshot.storedFiles)) {
-      fMap.set(id, cloneJson(file));
-    }
-  }, HISTORY_RESTORE_ORIGIN);
+  const files = filesMap(yDoc);
+  writeSceneToYDoc(
+    yDoc,
+    elements,
+    snapshot.appState,
+    Object.fromEntries(
+      Object.entries(snapshot.storedFiles).filter(([id]) => !files.has(id))
+    ),
+    HISTORY_RESTORE_ORIGIN
+  );
 }
 
 export function bindExcalidrawToLocalYDoc({
@@ -551,6 +597,16 @@ export function bindExcalidrawToLocalYDoc({
       )
     ) {
       return;
+    }
+    // A restore has taken the canvas into account. Writing what waits here
+    // from before it would undo it.
+    if (
+      events.some(
+        (event) => event.transaction.origin === HISTORY_RESTORE_ORIGIN
+      )
+    ) {
+      pending = null;
+      clearFlushTimer();
     }
     applyScene();
   };
