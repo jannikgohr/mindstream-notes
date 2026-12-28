@@ -6,7 +6,8 @@
  * part of the page under the user's eye afterwards. Zooming around a
  * point means converting that point to a page-relative anchor before the
  * layout changes and scrolling back to it after — so the anchor maths and
- * the scroll maths cannot sensibly be separated.
+ * the scroll maths cannot sensibly be separated. The same anchor holds the
+ * view when a page's real size replaces the guess, or when the pane resizes.
  *
  * The gesture bookkeeping is private to the controller; only the values
  * the viewer renders (zoom, mode, menu state) live in the component and
@@ -14,7 +15,10 @@
  */
 
 import { tick } from 'svelte';
-import { PAGE_FIT_MARGIN } from '$lib/layout/page-layout';
+import {
+  PAGE_FIT_MARGIN,
+  PAGE_SCROLL_PADDING_Y
+} from '$lib/layout/page-layout';
 import {
   clampZoom,
   pageFitsViewport,
@@ -31,12 +35,19 @@ export interface ViewerZoomContext {
   zoom: number;
   zoomMode: ZoomMode;
   zoomMenuOpen: boolean;
-  scrollToPage(
-    pageNumber: number,
-    behavior?: ScrollBehavior,
-    options?: { force?: boolean }
-  ): void;
 }
+
+/** A point of a page and where in the scroller it stays. */
+type Hold = {
+  at: 'page-top' | 'middle' | 'pointer';
+  anchor: ZoomAnchor;
+  /** Null leaves the horizontal position alone. */
+  x: number | null;
+  y: number;
+};
+
+/** How long after a scroll event the reader still counts as scrolling. */
+const SCROLL_REST_MS = 200;
 
 export function createViewerZoom(ctx: ViewerZoomContext) {
   // Pinch-zoom gesture bookkeeping, and the token that lets a newer zoom
@@ -56,16 +67,32 @@ export function createViewerZoom(ctx: ViewerZoomContext) {
   // The page whose row gained its gutter, until a centring frame applies it.
   // A later pass can replace the frame before it runs.
   let gutterGainedOn: number | null = null;
+  // The last hold and where the scroller came to rest for it. It counts until
+  // something else scrolls: a hold that was clamped at an end of the document
+  // still has its point to reach when the pages change size again.
+  let held: (Hold & { top: number; left: number }) | null = null;
+  let scrolling = false;
+  let scrollRestTimer: ReturnType<typeof setTimeout> | undefined;
+  let scrollRestFrame = 0;
 
   function setFixedZoom(value: number) {
-    ctx.zoomMode = 'fixed';
-    ctx.zoom = clampZoom(value);
+    const hold = holdAtMiddle();
     ctx.zoomMenuOpen = false;
+    void zoomHolding(() => {
+      ctx.zoomMode = 'fixed';
+      ctx.zoom = clampZoom(value);
+    }, hold);
   }
 
   function setFitWidthZoom() {
-    ctx.zoomMode = 'fit-width';
+    const hold = holdAtMiddle();
     ctx.zoomMenuOpen = false;
+    void zoomHolding(
+      () => {
+        ctx.zoomMode = 'fit-width';
+      },
+      hold && { ...hold, x: null }
+    );
     scheduleHorizontalCenter();
   }
 
@@ -89,28 +116,26 @@ export function createViewerZoom(ctx: ViewerZoomContext) {
     );
   }
 
+  /** The nearest scroll position the scroller can take. */
+  function reachable(left: number, top: number) {
+    const el = ctx.container!;
+    const clamp = (value: number, max: number) =>
+      Math.min(Math.max(0, max), Math.max(0, value));
+    return {
+      left: clamp(left, el.scrollWidth - el.clientWidth),
+      top: clamp(top, el.scrollHeight - el.clientHeight)
+    };
+  }
+
   function clampScrollerPosition() {
     if (!ctx.container) return;
-    const maxLeft = Math.max(
-      0,
-      ctx.container.scrollWidth - ctx.container.clientWidth
-    );
-    const maxTop = Math.max(
-      0,
-      ctx.container.scrollHeight - ctx.container.clientHeight
-    );
+    const { scrollLeft, scrollTop } = ctx.container;
+    const { left, top } = reachable(scrollLeft, scrollTop);
     // Only write when actually out of range. Assigning scrollLeft/scrollTop —
     // even to their current value — aborts any in-flight smooth scroll (e.g.
     // the one started by scrollToPage), which is what broke page navigation.
-    const clampedLeft = Math.min(
-      maxLeft,
-      Math.max(0, ctx.container.scrollLeft)
-    );
-    const clampedTop = Math.min(maxTop, Math.max(0, ctx.container.scrollTop));
-    if (clampedLeft !== ctx.container.scrollLeft)
-      ctx.container.scrollLeft = clampedLeft;
-    if (clampedTop !== ctx.container.scrollTop)
-      ctx.container.scrollTop = clampedTop;
+    if (left !== scrollLeft) ctx.container.scrollLeft = left;
+    if (top !== scrollTop) ctx.container.scrollTop = top;
   }
 
   function offsetInsideScroller(el: HTMLElement): {
@@ -156,11 +181,7 @@ export function createViewerZoom(ctx: ViewerZoomContext) {
     const desired = pageFitsViewportWidth(pageHost)
       ? restingScrollLeft()
       : offsetInsideScroller(pageHost).left - PAGE_FIT_MARGIN;
-    const maxLeft = Math.max(
-      0,
-      ctx.container.scrollWidth - ctx.container.clientWidth
-    );
-    return Math.min(maxLeft, Math.max(0, desired));
+    return reachable(desired, 0).left;
   }
 
   function centerPageHorizontally(pageNumber = ctx.activePageNumber): boolean {
@@ -179,26 +200,31 @@ export function createViewerZoom(ctx: ViewerZoomContext) {
     });
   }
 
+  /** The page under a height of the window, or the nearest one. */
+  function pageHostAtClientY(clientY: number): HTMLElement | null {
+    let nearest: HTMLElement | null = null;
+    let nearestGap = Infinity;
+    for (const host of ctx.container?.querySelectorAll<HTMLElement>(
+      'figure[data-page-number] .pdf-page-host'
+    ) ?? []) {
+      const rect = host.getBoundingClientRect();
+      const gap = Math.max(rect.top - clientY, clientY - rect.bottom, 0);
+      if (gap >= nearestGap) break;
+      nearest = host;
+      nearestGap = gap;
+    }
+    return nearest;
+  }
+
   function zoomAnchorAtClientPoint(
     clientX: number,
     clientY: number
   ): ZoomAnchor | null {
-    if (!ctx.container) return null;
-    const hit = document.elementFromPoint(
-      clientX,
-      clientY
-    ) as HTMLElement | null;
-    const hitFigure = hit?.closest<HTMLElement>('figure[data-page-number]');
-    const figure =
-      hitFigure && ctx.container.contains(hitFigure)
-        ? hitFigure
-        : ctx.container.querySelector<HTMLElement>(
-            `figure[data-page-number="${ctx.activePageNumber}"]`
-          );
-    if (!figure) return null;
-    const pageNumber = Number(figure.dataset.pageNumber);
-    const pageHost = pageHostForFigure(figure);
-    if (!Number.isFinite(pageNumber) || !pageHost) return null;
+    const pageHost = pageHostAtClientY(clientY);
+    const pageNumber = Number(
+      pageHost?.closest<HTMLElement>('figure')?.dataset.pageNumber
+    );
+    if (!pageHost || !Number.isFinite(pageNumber)) return null;
     const rect = pageHost.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
     return {
@@ -208,6 +234,135 @@ export function createViewerZoom(ctx: ViewerZoomContext) {
     };
   }
 
+  function currentHold(): Hold | null {
+    if (!held || held.top !== ctx.container?.scrollTop) return null;
+    return held.left === ctx.container.scrollLeft ? held : { ...held, x: null };
+  }
+
+  function holdAtMiddle(): Hold | null {
+    if (!ctx.container) return null;
+    const x = ctx.container.clientWidth / 2;
+    const y = ctx.container.clientHeight / 2;
+    const current = currentHold();
+    if (current?.at === 'middle' && current.x !== null) return current;
+    const rect = ctx.container.getBoundingClientRect();
+    const anchor = zoomAnchorAtClientPoint(rect.left + x, rect.top + y);
+    const host = anchor && pageHostAtClientY(rect.top + y);
+    if (!host) return null;
+    // Between two pages the anchor is the nearest edge, not the middle itself.
+    const page = host.getBoundingClientRect();
+    return {
+      at: 'middle',
+      anchor,
+      x: page.left - rect.left + anchor.xRatio * page.width,
+      y: page.top - rect.top + anchor.yRatio * page.height
+    };
+  }
+
+  /** Scroll at once so the held point is where the hold wants it. */
+  function place(hold: Hold) {
+    const figure = figureForPage(hold.anchor.pageNumber);
+    const pageHost = figure ? pageHostForFigure(figure) : null;
+    if (!ctx.container || !pageHost) return;
+    const { scrollLeft, scrollTop } = ctx.container;
+    const pageOffset = offsetInsideScroller(pageHost);
+    const { anchor, x, y } = hold;
+    let left = scrollLeft;
+    if (x !== null)
+      left = pageFitsViewportWidth(pageHost)
+        ? restingScrollLeft()
+        : pageOffset.left + anchor.xRatio * pageHost.offsetWidth - x;
+    const target = reachable(
+      left,
+      pageOffset.top + anchor.yRatio * pageHost.offsetHeight - y
+    );
+    // Writing even an equal position ends a smooth scroll that is under way.
+    if (Math.abs(target.top - scrollTop) >= 1)
+      ctx.container.scrollTop = target.top;
+    if (Math.abs(target.left - scrollLeft) >= 1)
+      ctx.container.scrollLeft = target.left;
+    held = {
+      ...hold,
+      top: ctx.container.scrollTop,
+      left: ctx.container.scrollLeft
+    };
+  }
+
+  /** Go to the top of a page at once and stay there while sizes arrive. */
+  function jumpToPage(pageNumber: number) {
+    place({
+      at: 'page-top',
+      anchor: { pageNumber, xRatio: 0, yRatio: 0 },
+      x: PAGE_FIT_MARGIN,
+      y: PAGE_SCROLL_PADDING_Y
+    });
+  }
+
+  /** Hold the middle after a scroll that was not the reader's. */
+  function holdHere() {
+    const middle = holdAtMiddle();
+    if (!middle || !ctx.container) return;
+    const { scrollTop: top, scrollLeft: left } = ctx.container;
+    held = { ...middle, x: null, top, left };
+  }
+
+  /** Forget the last jump, so a later one to the same position replaces it. */
+  function letGo() {
+    held = null;
+  }
+
+  /** The page of the last jump, while the view still rests on it. */
+  function jumpedToPage(): number | null {
+    const hold = currentHold();
+    return hold?.at === 'page-top' ? hold.anchor.pageNumber : null;
+  }
+
+  /** Make a change that moves pages, and keep the view where it was. */
+  async function holdWhile(change: () => void) {
+    let hold = currentHold();
+    if (!hold) {
+      const middle = holdAtMiddle();
+      hold = middle && { ...middle, x: null };
+    }
+    change();
+    await tick();
+    if (hold) place(hold);
+  }
+
+  function noteScroll() {
+    if (currentHold()) return;
+    scrolling = true;
+    clearTimeout(scrollRestTimer);
+    cancelAnimationFrame(scrollRestFrame);
+    // Drawing a page can hold up scroll events for longer than the wait. They
+    // come before the next frame, and start the wait again.
+    scrollRestTimer = setTimeout(() => {
+      scrollRestFrame = requestAnimationFrame(() => (scrolling = false));
+    }, SCROLL_REST_MS);
+  }
+
+  /**
+   * Apply a page's real size. WebKit ends a wheel scroll or a fling when
+   * scrollTop is written, so a view on the move is left to move.
+   */
+  async function applyPageSize(change: () => void) {
+    if (scrolling && !currentHold()) change();
+    else await holdWhile(change);
+  }
+
+  async function zoomHolding(change: () => void, hold: Hold | null) {
+    const token = ++zoomScrollToken;
+    change();
+    await tick();
+    if (token !== zoomScrollToken || !hold) return;
+    place(hold);
+    // The centring pass of this change runs in the next frame. A page zoomed
+    // past the viewport would lose its horizontal place to it.
+    requestAnimationFrame(() => {
+      if (token === zoomScrollToken) place(hold);
+    });
+  }
+
   async function zoomToAnchor(
     nextZoom: number,
     anchor: ZoomAnchor | null,
@@ -215,32 +370,21 @@ export function createViewerZoom(ctx: ViewerZoomContext) {
     clientY: number
   ) {
     if (!ctx.container) return;
-    const previous = ctx.effectiveZoom;
     const next = clampZoom(nextZoom);
-    if (Math.abs(next - previous) < 0.001) return;
-    const token = ++zoomScrollToken;
-
-    ctx.zoomMode = 'fixed';
-    ctx.zoom = next;
-    await tick();
-    requestAnimationFrame(() => {
-      if (token !== zoomScrollToken) return;
-      if (!ctx.container) return;
-      if (!anchor) return;
-      const figure = figureForPage(anchor.pageNumber);
-      const pageHost = figure ? pageHostForFigure(figure) : null;
-      if (!pageHost) return;
-      const scrollerRect = ctx.container.getBoundingClientRect();
-      const pageOffset = offsetInsideScroller(pageHost);
-      const pointerX = clientX - scrollerRect.left;
-      const pointerY = clientY - scrollerRect.top;
-      ctx.container.scrollLeft = pageFitsViewportWidth(pageHost)
-        ? restingScrollLeft()
-        : pageOffset.left + anchor.xRatio * pageHost.offsetWidth - pointerX;
-      ctx.container.scrollTop =
-        pageOffset.top + anchor.yRatio * pageHost.offsetHeight - pointerY;
-      clampScrollerPosition();
-    });
+    if (Math.abs(next - ctx.effectiveZoom) < 0.001) return;
+    const rect = ctx.container.getBoundingClientRect();
+    await zoomHolding(
+      () => {
+        ctx.zoomMode = 'fixed';
+        ctx.zoom = next;
+      },
+      anchor && {
+        at: 'pointer',
+        anchor,
+        x: clientX - rect.left,
+        y: clientY - rect.top
+      }
+    );
   }
 
   async function zoomAroundClientPoint(
@@ -426,8 +570,10 @@ export function createViewerZoom(ctx: ViewerZoomContext) {
     });
   }
 
-  /** Drop any queued centring frame (component teardown). */
-  function cancelPendingCentring() {
+  /** Drop the queued frames and the scroll timer (component teardown). */
+  function cancelPending() {
+    clearTimeout(scrollRestTimer);
+    cancelAnimationFrame(scrollRestFrame);
     cancelAnimationFrame(horizontalCenterFrame);
   }
 
@@ -436,9 +582,16 @@ export function createViewerZoom(ctx: ViewerZoomContext) {
     setFitWidthZoom,
     zoomBy,
     toggleZoomMenu,
+    jumpToPage,
+    jumpedToPage,
+    letGo,
+    holdHere,
+    holdWhile,
+    noteScroll,
+    applyPageSize,
     targetScrollLeftForPage,
     recentreForLayoutChange,
-    cancelPendingCentring,
+    cancelPending,
     touchPinchZoom,
     ctrlWheelZoom
   };

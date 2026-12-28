@@ -70,7 +70,8 @@ export default defineConfig({
       testMatch: [
         'import-notes.spec.ts',
         'long-file-tree.spec.ts',
-        'note-link-clipboard.spec.ts'
+        'note-link-clipboard.spec.ts',
+        'pdf-navigation.spec.ts'
       ],
       use: { ...devices['Desktop Safari'] }
     }

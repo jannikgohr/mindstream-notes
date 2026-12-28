@@ -39,7 +39,7 @@ describe('PDF search controller', () => {
     } as unknown as PDFDocumentProxy;
     controller.search('alpha');
     await vi.advanceTimersByTimeAsync(100);
-    expect(onResults).toHaveBeenLastCalledWith([]);
+    expect(onResults).toHaveBeenLastCalledWith([], true);
     expect(doc.getPage).toHaveBeenCalledTimes(1);
     controller.destroy();
   });
@@ -74,5 +74,48 @@ describe('PDF search controller', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(onResults).toHaveBeenCalledTimes(calls);
     expect(onBusy).toHaveBeenLastCalledWith(false);
+  });
+
+  it('reports hits while later pages are still being read, and only appends', async () => {
+    const reads: ((value: PDFPageProxy) => void)[] = [];
+    const doc = {
+      numPages: 60,
+      getPage: () => new Promise<PDFPageProxy>((r) => reads.push(r))
+    } as unknown as PDFDocumentProxy;
+    const reports: { ids: string[]; first: boolean }[] = [];
+    const onBusy = vi.fn();
+    const controller = createPdfSearchController({
+      getDocument: () => doc,
+      onResults: (matches, first) =>
+        reports.push({ ids: matches.map((match) => match.id), first }),
+      onBusy,
+      delayMs: 100
+    });
+    const read = async (pages: number) => {
+      for (let i = 0; i < pages; i += 1) {
+        reads.at(-1)!(page('word'));
+        await vi.advanceTimersByTimeAsync(0);
+      }
+    };
+    controller.search('word');
+    await vi.advanceTimersByTimeAsync(100);
+    await read(1);
+    expect(reports).toEqual([{ ids: ['0:0'], first: true }]);
+    expect(onBusy).toHaveBeenLastCalledWith(true);
+
+    await read(59);
+    expect(reports.map(({ ids }) => ids.length)).toEqual([1, 24, 49, 60]);
+    for (const [i, { ids, first }] of reports.entries()) {
+      expect(first).toBe(i === 0);
+      expect(reports.at(-1)!.ids.slice(0, ids.length)).toEqual(ids);
+    }
+    expect(onBusy).toHaveBeenLastCalledWith(false);
+
+    // The text is known now, so a new word reports once, when it is done.
+    reports.length = 0;
+    controller.search('ord');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(reports).toHaveLength(1);
+    controller.destroy();
   });
 });

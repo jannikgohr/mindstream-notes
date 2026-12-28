@@ -4,6 +4,8 @@ import { RENDER_DROP_DELAY_MS, RENDER_ROOT_MARGIN } from './viewer-helpers';
 export function createPageRenderWindow(options: {
   getActivePage: () => number;
   setActivePage: (page: number) => void;
+  /** The page of a jump the view still rests on, or null. */
+  getJumpedToPage: () => number | null;
   ensurePageSize: (page: number) => Promise<void>;
   onChange: () => void;
 }) {
@@ -32,8 +34,11 @@ export function createPageRenderWindow(options: {
         }
         let best = options.getActivePage();
         let bestRatio = -1;
+        const jumpedTo = options.getJumpedToPage();
         for (const [page, ratio] of visibility) {
-          if (ratio > bestRatio || (ratio === bestRatio && page < best)) {
+          // The last pages can all be in full view at the end of the document.
+          const wins = page === jumpedTo || (page < best && best !== jumpedTo);
+          if (ratio > bestRatio || (ratio === bestRatio && wins)) {
             best = page;
             bestRatio = ratio;
           }

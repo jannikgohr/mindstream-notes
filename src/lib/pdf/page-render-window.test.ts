@@ -35,6 +35,7 @@ afterEach(() => {
 });
 function setup() {
   let active = 1;
+  let jumpedTo: number | null = null;
   const onChange = vi.fn();
   const ensurePageSize = vi.fn(async () => {});
   const controller = createPageRenderWindow({
@@ -42,12 +43,20 @@ function setup() {
     setActivePage: (page) => {
       active = page;
     },
+    getJumpedToPage: () => jumpedTo,
     ensurePageSize,
     onChange
   });
   const root = document.createElement('div');
   root.innerHTML = '<figure data-page-number="1"></figure>';
-  return { controller, root, onChange, ensurePageSize, active: () => active };
+  return {
+    controller,
+    root,
+    onChange,
+    ensurePageSize,
+    active: () => active,
+    jumpTo: (page: number | null) => (jumpedTo = page)
+  };
 }
 
 describe('PDF page render window', () => {
@@ -84,6 +93,18 @@ describe('PDF page render window', () => {
     expect(active()).toBe(3);
     observers[0].emit(3, 0);
     expect(active()).toBe(2);
+    controller.destroy();
+  });
+
+  it('names the page of a jump when its neighbours are in full view too', () => {
+    const { controller, root, active, jumpTo } = setup();
+    controller.observe(root, Promise.resolve());
+    jumpTo(9);
+    for (const page of [8, 9, 10]) observers[0].emit(page, 1);
+    expect(active()).toBe(9);
+    jumpTo(null); // the reader scrolled
+    observers[0].emit(7, 0.5);
+    expect(active()).toBe(8);
     controller.destroy();
   });
 

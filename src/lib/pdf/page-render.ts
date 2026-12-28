@@ -78,6 +78,8 @@ export interface PageRenderContext {
   openSignaturePad(): void;
   openExternalUrl(url: string): Promise<void> | void;
   followLinkDest(dest: string | unknown[] | null | undefined): Promise<void>;
+  /** The page and its overlays are on screen, the first time or again. */
+  onPageDrawn(pageNumber: number): void;
   /** Drop back to the select tool once a one-shot placement is done. */
   resetToolToSelect(): void;
 }
@@ -382,6 +384,7 @@ export function createPageRenderer(ctx: PageRenderContext) {
         clearPreviewScale();
         gesturesEnabled = true;
         renderAppAnnotations();
+        ctx.onPageDrawn(request.pageNumber);
       } catch (err) {
         clearPendingPageView(nextLayer, nextPageView);
         if (
