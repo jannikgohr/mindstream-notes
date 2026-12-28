@@ -39,6 +39,10 @@
     void currentMarkdown;
     if (renewed) tab = 'diff';
   });
+  // Restore must not remove text the window has not shown yet.
+  let drawnFor = $state<string | null>(null);
+  const drawn = $derived(drawnFor === currentMarkdown);
+  const onDrawn = () => (drawnFor = currentMarkdown);
   const oldLabel = $derived(
     tUi('history.modal.oldTab').replace('{date}', formatNoteDateTime(created))
   );
@@ -103,7 +107,7 @@
             <div class="min-h-0 flex-1">
               <Tabs.Content value="current" class="h-full focus:outline-none">
                 {#if tab === 'current'}
-                  <ReadonlyNoteView markdown={currentMarkdown} />
+                  <ReadonlyNoteView markdown={currentMarkdown} {onDrawn} />
                 {/if}
               </Tabs.Content>
               <Tabs.Content value="diff" class="h-full focus:outline-none">
@@ -111,12 +115,13 @@
                   <MilkdownDiffView
                     {currentMarkdown}
                     snapshotMarkdown={oldMarkdown}
+                    {onDrawn}
                   />
                 {/if}
               </Tabs.Content>
               <Tabs.Content value="old" class="h-full focus:outline-none">
                 {#if tab === 'old'}
-                  <ReadonlyNoteView markdown={oldMarkdown} />
+                  <ReadonlyNoteView markdown={oldMarkdown} {onDrawn} />
                 {/if}
               </Tabs.Content>
             </div>
@@ -131,7 +136,7 @@
         <!-- A double-click must not confirm a comparison it has just renewed. -->
         <Button
           onclick={(e: MouseEvent) => e.detail < 2 && onRestore()}
-          disabled={restoring}
+          disabled={restoring || !drawn}
         >
           {tUi('history.restore')}
         </Button>
