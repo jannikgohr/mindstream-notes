@@ -163,8 +163,10 @@
   interface Props {
     noteId: string;
     onHandwriting?: () => void;
+    /** A sync brought the PDF, which was not here when this opened. */
+    onFileArrived?: () => void;
   }
-  let { noteId, onHandwriting }: Props = $props();
+  let { noteId, onHandwriting, onFileArrived }: Props = $props();
 
   const historyCapture = createHistoryCapture({
     noteId: () => noteId,
@@ -1693,6 +1695,7 @@
       };
       registerEditor(editorListener);
     }
+    let missingFile: string | null = null;
     try {
       const undoKey = `pdf:${noteId}`;
       const [note, savedUndo] = await Promise.all([
@@ -1786,7 +1789,9 @@
       const assetId = pdfAssetIdFromBody(note.body);
       if (!assetId) throw new Error('PDF asset is missing.');
 
+      missingFile = assetId;
       const bytes = await fetchAssetBytes(noteId, assetId, 'application/pdf');
+      missingFile = null;
       if (destroyed) return;
 
       const pdfjs = await loadPdfjs();
@@ -1882,6 +1887,13 @@
     } catch (err) {
       error = toErrorMessage(err);
       loading = false;
+      if (!missingFile || destroyed) return;
+      const file = missingFile;
+      const unlisten = await listen(TauriEventName.SyncCompleted, (sync) => {
+        if (sync.assets_pulled_ids.includes(file)) onFileArrived?.();
+      });
+      if (destroyed) unlisten();
+      else unsubSync = unlisten;
     }
   });
 
