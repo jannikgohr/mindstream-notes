@@ -14,11 +14,23 @@ export function dateLocale(): string {
   return system.split('-')[0] === i18n.language ? system : i18n.language;
 }
 
+let shared: { language: string; format: Intl.DateTimeFormat } | null = null;
+
+/** Making a formatter takes about 0.3 ms, so a list shares one while it draws.
+ *  The next one is new and sees a changed system locale or time zone. */
+function noteDateTimeFormat(): Intl.DateTimeFormat {
+  const { language } = i18n;
+  if (shared?.language !== language) {
+    const format = new Intl.DateTimeFormat(dateLocale(), NOTE_DATE_TIME_FORMAT);
+    shared = { language, format };
+    queueMicrotask(() => (shared = null));
+  }
+  return shared.format;
+}
+
 export function formatNoteDateTime(iso: string): string {
   try {
-    return new Intl.DateTimeFormat(dateLocale(), NOTE_DATE_TIME_FORMAT).format(
-      new Date(iso)
-    );
+    return noteDateTimeFormat().format(new Date(iso));
   } catch {
     return iso;
   }

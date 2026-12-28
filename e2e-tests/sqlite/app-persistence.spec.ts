@@ -1585,6 +1585,12 @@ test('search finds other accent encodings and filters past the best 200 hits', a
   const results = dialog.locator('[data-result-index]');
   const buried = results.filter({ hasText: 'Buried' });
   await input.fill('needle');
+  await expect(dialog.locator('li').first()).toHaveAttribute(
+    'aria-setsize',
+    '200'
+  );
+  // Going up from the first row to the last draws the rows between them.
+  await input.press('ArrowUp');
   await expect(results).toHaveCount(200);
   await expect(buried).toHaveCount(0);
   await input.fill('');
