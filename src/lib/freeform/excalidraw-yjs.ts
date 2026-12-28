@@ -28,6 +28,7 @@
  */
 
 import './asset-path';
+import { listen, TauriEventName } from '$lib/api/events';
 import * as Y from 'yjs';
 import type {
   AppState,
@@ -206,7 +207,6 @@ function writeSceneToYDoc(
   const eMap = elementsMap(yDoc);
   const fMap = filesMap(yDoc);
   const nextIds = new Set(elements.map((element) => element.id));
-  const nextFileIds = new Set(Object.keys(fileRefs));
   const nextOrder = elements.map((element) => element.id);
   const nextAppState = sanitizeAppState(appState);
 
@@ -251,10 +251,8 @@ function writeSceneToYDoc(
       filesToWrite.push([id, ref]);
     }
   }
-  const filesToDelete: string[] = [];
-  for (const id of Array.from(fMap.keys())) {
-    if (!nextFileIds.has(id)) filesToDelete.push(id);
-  }
+  // No reference is ever deleted here. Excalidraw does not know an image whose
+  // bytes have yet to arrive, and an undo can bring back any element.
 
   if (
     !versionNeedsWrite &&
@@ -262,8 +260,7 @@ function writeSceneToYDoc(
     !appStateNeedsWrite &&
     elementsToWrite.length === 0 &&
     elementsToDelete.length === 0 &&
-    filesToWrite.length === 0 &&
-    filesToDelete.length === 0
+    filesToWrite.length === 0
   ) {
     return;
   }
@@ -282,9 +279,6 @@ function writeSceneToYDoc(
 
     for (const [id, ref] of filesToWrite) {
       fMap.set(id, cloneJson(ref));
-    }
-    for (const id of filesToDelete) {
-      fMap.delete(id);
     }
   }, LOCAL_ORIGIN);
 }
@@ -454,6 +448,22 @@ export function bindExcalidrawToLocalYDoc({
     loadFiles(seed.storedFiles);
   }
 
+  // A drawing can be open before its images are here.
+  const unlistenSync = listen(
+    TauriEventName.SyncCompleted,
+    ({ assets_pulled_ids }) => {
+      if (destroyed || assets_pulled_ids.length === 0) return;
+      const shown = api.getFiles();
+      loadFiles(
+        Object.fromEntries(
+          Object.entries(readSceneFromYDoc(yDoc).storedFiles).filter(
+            ([id]) => !(id in shown)
+          )
+        )
+      );
+    }
+  );
+
   function clearFlushTimer(): void {
     if (!flushTimer) return;
     clearTimeout(flushTimer);
@@ -557,6 +567,7 @@ export function bindExcalidrawToLocalYDoc({
       clearFlushTimer();
       unlistenPointerUp();
       unlistenEditor();
+      void unlistenSync.then((off) => off());
       fileStore.destroy();
       metaMap(yDoc).unobserveDeep(observer);
       elementsMap(yDoc).unobserveDeep(observer);
