@@ -12,7 +12,7 @@ describe('mock-store PDF-backed ink notes', () => {
     const asset = await mockApi.uploadDrawingAsset({
       owning_note_id: source.id,
       mime_type: 'image/jpeg',
-      bytes: [1, 2, 3]
+      file: new Blob([new Uint8Array([1, 2, 3])])
     });
     const ink = new InkDocument();
     ink.restorePages([
@@ -35,7 +35,7 @@ describe('mock-store PDF-backed ink notes', () => {
       expect(imported.yrs_state).toEqual(Array.from(ink.encode()));
       expect(
         (await mockApi.fetchDrawingAsset('note_any', asset.id)).bytes
-      ).toEqual([1, 2, 3]);
+      ).toEqual(new Uint8Array([1, 2, 3]));
       expect((await mockApi.loadNote(source.id)).note_kind).toBe('pdf');
       const copied = await mockApi.importInkPdfNote({
         bytes: [4, 5],
@@ -48,7 +48,7 @@ describe('mock-store PDF-backed ink notes', () => {
       ).toBe(copied.id);
       expect(
         (await mockApi.fetchDrawingAsset('note_any', 'new-pdf-asset')).bytes
-      ).toEqual([4, 5]);
+      ).toEqual(new Uint8Array([4, 5]));
       await expect(
         mockApi.importInkPdfNote({
           bytes: [],
@@ -372,11 +372,11 @@ describe('mock-store search', () => {
 describe('mock-store assets', () => {
   it('uploads and fetches a drawing asset', async () => {
     const n = await mockApi.createNote({ title: 'owner' });
-    const bytes = [1, 2, 3, 4];
+    const bytes = new Uint8Array([1, 2, 3, 4]);
     const asset = await mockApi.uploadDrawingAsset({
       owning_note_id: n.id,
       mime_type: 'image/png',
-      bytes
+      file: new Blob([bytes])
     });
     expect(asset.size).toBe(bytes.length);
     const fetched = await mockApi.fetchDrawingAsset('note_any', asset.id);
@@ -388,7 +388,7 @@ describe('mock-store assets', () => {
       mockApi.uploadDrawingAsset({
         owning_note_id: 'nope',
         mime_type: 'image/png',
-        bytes: [0]
+        file: new Blob(['x'])
       })
     ).rejects.toThrow(/not found/);
   });
@@ -404,7 +404,7 @@ describe('mock-store assets', () => {
     const asset = await mockApi.uploadDrawingAsset({
       owning_note_id: n.id,
       mime_type: 'image/png',
-      bytes: [9]
+      file: new Blob(['x'])
     });
     await mockApi.purgeNote(n.id);
     await expect(
@@ -416,7 +416,7 @@ describe('mock-store assets', () => {
     const note = await mockApi.importPdfNote({
       title: 'doc.pdf',
       parent_collection_id: null,
-      bytes: [37, 80, 68, 70]
+      file: new Blob(['%PDF'])
     });
     expect(note.note_kind).toBe('pdf');
     const body = JSON.parse(note.body) as { pdfAssetId: string };
@@ -429,7 +429,7 @@ describe('mock-store assets', () => {
     const note = await mockApi.importPdfNote({
       title: 'Spec',
       parent_collection_id: null,
-      bytes: [37, 80, 68, 70]
+      file: new Blob(['%PDF'])
     });
 
     // Un-indexed: it's listed as missing, needs text, and content isn't found.

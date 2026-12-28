@@ -64,7 +64,14 @@ export interface StorageMethods {
   };
   resetTestVault: { args: { testId: string; language?: string }; result: void };
   invoke: {
-    args: BrowserRequest & { recoveryToken?: string; rawJson?: boolean };
+    args: BrowserRequest & {
+      recoveryToken?: string;
+      /** Answer with JSON text, and a file's bytes beside it. */
+      rawJson?: boolean;
+      /** What an upload or a PDF import stores. A Blob goes to the worker as a
+       *  handle, so the page neither copies the bytes nor gives them away. */
+      file?: Blob;
+    };
     result: unknown;
   };
   receipt: { args: { id: string }; result: string | null };
@@ -152,7 +159,7 @@ export interface StorageError {
 
 export type StorageResponse =
   | { id: number; ok: true; result: unknown }
-  | { id: number; ok: true; json: string }
+  | { id: number; ok: true; json: string; bytes?: Uint8Array }
   | { id: number; ok: false; error: StorageError }
   | { id: number; partial: unknown }
   | { id?: undefined; progress: ImportProgressMessage }
@@ -234,6 +241,12 @@ export function parseRequest(value: unknown): StorageRequest {
       'rawJson' in request.args &&
       request.args.rawJson !== undefined &&
       typeof request.args.rawJson !== 'boolean'
+    )
+      throw new Error('Invalid vault operation');
+    if (
+      'file' in request.args &&
+      request.args.file !== undefined &&
+      !(request.args.file instanceof Blob)
     )
       throw new Error('Invalid vault operation');
   } else if (request.method === 'receipt') {

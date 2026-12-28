@@ -32,6 +32,9 @@
  */
 
 import { fetchDrawingAsset, isTauri, uploadDrawingAsset } from '$lib/api';
+import { toErrorMessage } from '$lib/api/errors';
+import { pushToast } from '$lib/components/toast.svelte';
+import { tUiFormat } from '$lib/settings/i18n.svelte';
 
 /**
  * URL scheme stored in document bodies (for example markdown
@@ -108,9 +111,7 @@ export function createAssetBridge(noteId: string): AssetBridge {
   async function loadAssetBlob(id: string, url: string): Promise<string> {
     try {
       const asset = await fetchDrawingAsset(noteId, id);
-      const blob = new Blob([new Uint8Array(asset.bytes)], {
-        type: asset.mime_type
-      });
+      const blob = new Blob([asset.bytes], { type: asset.mime_type });
       const blobUrl = URL.createObjectURL(blob);
       resolved.set(url, blobUrl);
       return blobUrl;
@@ -127,14 +128,21 @@ export function createAssetBridge(noteId: string): AssetBridge {
 
   return {
     async uploadFile(file: File): Promise<string> {
-      // Tauri IPC takes a number array, not a File / ArrayBuffer.
-      const buf = await file.arrayBuffer();
-      const stored = await uploadDrawingAsset({
-        owning_note_id: noteId,
-        mime_type: file.type || 'application/octet-stream',
-        bytes: Array.from(new Uint8Array(buf))
-      });
-      return `${ASSET_SCHEME}${stored.id}`;
+      try {
+        const stored = await uploadDrawingAsset({
+          owning_note_id: noteId,
+          mime_type: file.type || 'application/octet-stream',
+          file
+        });
+        return `${ASSET_SCHEME}${stored.id}`;
+      } catch (err) {
+        // The editor only logs what its upload hooks throw.
+        pushToast(
+          tUiFormat('editor.imageFailed', { error: toErrorMessage(err) }),
+          { variant: 'error' }
+        );
+        throw err;
+      }
     },
 
     resolveUrl(url: string): Promise<string> | string {

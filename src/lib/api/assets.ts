@@ -43,48 +43,72 @@ export interface AssetSummary {
 }
 
 export interface Asset extends AssetSummary {
-  /**
-   * Raw file bytes. Tauri serialises Vec<u8> as a JS number array;
-   * we round-trip that through a Uint8Array before handing to the
-   * Blob constructor in the resolver. Wasteful for large blobs but
-   * avoids a base64 hop; revisit if a real-world drawing trips the
-   * IPC payload ceiling.
-   */
-  bytes: number[];
+  /** The caller's own copy, free to transfer elsewhere. */
+  bytes: Uint8Array<ArrayBuffer>;
 }
 
 export interface UploadAssetInput {
   owning_note_id: string;
   mime_type: string;
-  bytes: number[];
+  file: Blob;
 }
 
 export interface ImportPdfNoteInput {
   title?: string;
   parent_collection_id?: string | null;
-  bytes: number[];
+  file: Blob;
   tags?: string[];
 }
 
-export interface ImportInkPdfNoteInput extends Omit<
-  ImportPdfNoteInput,
-  'tags'
-> {
+export interface ImportInkPdfNoteInput {
+  title?: string;
+  parent_collection_id?: string | null;
+  bytes: number[];
   asset_id: string;
   yrs_state: number[];
 }
 
-export async function uploadDrawingAssetBytes(
-  input: Omit<UploadAssetInput, 'bytes'> & { bytes: Uint8Array }
+async function readFile(file: Blob): Promise<Uint8Array> {
+  return new Uint8Array(await file.arrayBuffer());
+}
+
+export async function uploadDrawingAsset(
+  input: UploadAssetInput
 ): Promise<AssetSummary> {
-  const { bytes, ...metadata } = input;
-  if (!isTauri())
-    return uploadDrawingAsset({
-      ...metadata,
-      bytes: Array.from(bytes)
-    });
-  return parseAssetSummary(
-    await invokeFile(TauriCommandName.UploadAssetBytes, metadata, bytes)
+  const { file, ...metadata } = input;
+  if (isTauri())
+    return parseAssetSummary(
+      await invokeFile(
+        TauriCommandName.UploadAssetBytes,
+        metadata,
+        await readFile(file)
+      )
+    );
+  return invokeOrFallback(
+    TauriCommandName.UploadDrawingAsset,
+    { input: metadata },
+    () => mockApi.uploadDrawingAsset(input),
+    parseAssetSummary,
+    file
+  );
+}
+
+export async function importPdfNote(input: ImportPdfNoteInput): Promise<Note> {
+  const { file, ...metadata } = input;
+  if (isTauri())
+    return parseNote(
+      await invokeFile(
+        TauriCommandName.ImportPdfNoteBytes,
+        metadata,
+        await readFile(file)
+      )
+    );
+  return invokeOrFallback(
+    TauriCommandName.ImportPdfNote,
+    { input: metadata },
+    () => mockApi.importPdfNote(input),
+    parseNote,
+    file
   );
 }
 
@@ -98,7 +122,7 @@ export async function fetchAssetBytes(
     const asset = await fetchDrawingAsset(noteId, id);
     if (mimeType && asset.mime_type !== mimeType)
       throw new Error('Stored file has an unexpected type.');
-    return new Uint8Array(asset.bytes);
+    return asset.bytes;
   }
   // Mobile Tauri bridges may return a number array instead of an ArrayBuffer.
   return new Uint8Array(
@@ -113,32 +137,12 @@ export async function fetchAssetBytes(
   );
 }
 
-export async function importPdfNoteBytes(
-  input: Omit<ImportPdfNoteInput, 'bytes'> & { bytes: Uint8Array }
-): Promise<Note> {
-  const { bytes, ...metadata } = input;
-  if (!isTauri())
-    return importPdfNote({ ...metadata, bytes: Array.from(bytes) });
-  return parseNote(
-    await invokeFile(TauriCommandName.ImportPdfNoteBytes, metadata, bytes)
-  );
-}
-
 export function importInkPdfNote(input: ImportInkPdfNoteInput): Promise<Note> {
   return invokeOrFallback<Note>(
     TauriCommandName.ImportInkPdfNote,
     { input },
     () => mockApi.importInkPdfNote(input),
     parseNote
-  );
-}
-
-export function uploadDrawingAsset(input: UploadAssetInput): Promise<Asset> {
-  return invokeOrFallback<Asset>(
-    TauriCommandName.UploadDrawingAsset,
-    { input },
-    () => mockApi.uploadDrawingAsset(input),
-    parseAsset
   );
 }
 
@@ -149,15 +153,6 @@ export function fetchDrawingAsset(noteId: string, id: string): Promise<Asset> {
     { noteId, id },
     () => mockApi.fetchDrawingAsset(noteId, id),
     parseAsset
-  );
-}
-
-export function importPdfNote(input: ImportPdfNoteInput): Promise<Note> {
-  return invokeOrFallback<Note>(
-    TauriCommandName.ImportPdfNote,
-    { input },
-    () => mockApi.importPdfNote(input),
-    parseNote
   );
 }
 
@@ -188,6 +183,10 @@ function parseAsset(value: unknown): Asset {
   const raw = assertRecord(value, 'asset');
   return {
     ...parseAssetSummary(value),
-    bytes: assertNumberArray(raw.bytes, 'asset.bytes')
+    // The app answers in JSON, the browser vault with the bytes themselves.
+    bytes:
+      raw.bytes instanceof Uint8Array
+        ? (raw.bytes as Uint8Array<ArrayBuffer>)
+        : new Uint8Array(assertNumberArray(raw.bytes, 'asset.bytes'))
   };
 }

@@ -1,4 +1,7 @@
 export function bytesToBase64(bytes: Uint8Array | number[]): string {
+  // TypeScript's DOM types don't have it yet, nor does every browser.
+  const native = bytes as { toBase64?: () => string };
+  if (native.toBase64) return native.toBase64();
   let binary = '';
   const CHUNK = 0x8000;
   for (let i = 0; i < bytes.length; i += CHUNK) {
@@ -12,7 +15,7 @@ export function bytesToBase64(bytes: Uint8Array | number[]): string {
  * standard base64 via etebase::utils::to_base64; URL-safe handling is
  * defensive in case we ever swap encoders.
  */
-export function base64ToBytes(b64: string): Uint8Array {
+export function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
   const standard = b64.replace(/-/g, '+').replace(/_/g, '/');
   const padded = standard + '='.repeat((4 - (standard.length % 4)) % 4);
   const buffer = (

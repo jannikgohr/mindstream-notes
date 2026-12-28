@@ -16,8 +16,14 @@ import {
   type StorageResponse
 } from './protocol';
 
+interface FetchedFile {
+  json: string;
+  bytes: Uint8Array;
+}
 interface WasmDatabase {
   invoke(requestJson: string, recoveryToken?: string): string;
+  invoke_with_file(requestJson: string, file: Blob): string;
+  fetch_file(noteId: string, id: string): FetchedFile;
   remote?(requestJson: string): Promise<unknown>;
   changed(): boolean;
   receipt(noteId: string): string | undefined;
@@ -80,7 +86,7 @@ const worker = self as unknown as {
   navigator: Pick<Navigator, 'storage' | 'locks' | 'userAgent'>;
   isSecureContext: boolean;
   onmessage: ((event: MessageEvent<unknown>) => void) | null;
-  postMessage(message: StorageResponse): void;
+  postMessage(message: StorageResponse, transfer?: Transferable[]): void;
 };
 let database: WasmDatabase | undefined;
 let scope: 'proof' | 'vault' = 'proof';
@@ -646,15 +652,15 @@ async function handle(request: StorageRequest): Promise<unknown> {
     case 'open':
       return;
     case 'invoke': {
+      const { command, args, recoveryToken, rawJson, file } = request.args;
+      if (command === 'fetch_drawing_asset' && rawJson)
+        return database.fetch_file(args.noteId, args.id);
       // Match Tauri's JSON arguments: undefined object fields are omitted,
       // while null remains an explicit clear for partial note updates.
-      const answer = database.invoke(
-        JSON.stringify({
-          command: request.args.command,
-          args: jsonArgs(request.args.args)
-        }),
-        request.args.recoveryToken
-      );
+      const json = JSON.stringify({ command, args: jsonArgs(args) });
+      const answer = file
+        ? database.invoke_with_file(json, file)
+        : database.invoke(json, recoveryToken);
       // Ahead of the answer: a sync that waited for this request sends it.
       if (database.changed()) worker.postMessage({ changed: true });
       return answer;
@@ -861,7 +867,12 @@ worker.onmessage = (event) => {
       }
       const result = await handle(request);
       if (request.method === 'invoke') {
-        if (request.args.rawJson) {
+        if (typeof result === 'object') {
+          const { json, bytes } = result as FetchedFile;
+          worker.postMessage({ id: request.id, ok: true, json, bytes }, [
+            bytes.buffer
+          ]);
+        } else if (request.args.rawJson) {
           worker.postMessage({
             id: request.id,
             ok: true,

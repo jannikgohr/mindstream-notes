@@ -37,10 +37,11 @@ export async function extractTextFromDocument(
   return pages.join('\n\n');
 }
 
-/** Extract all text from raw PDF bytes, opening (and disposing) a document. */
+/** Extract all text from raw PDF bytes, opening (and disposing) a document.
+ *  pdf.js takes the bytes over, so the caller's array is empty afterwards. */
 export async function extractPdfText(bytes: Uint8Array): Promise<string> {
   const pdfjs = await loadPdfjs();
-  const task = pdfjs.getDocument({ data: bytes.slice() });
+  const task = pdfjs.getDocument({ data: bytes });
   const doc = await task.promise;
   try {
     return await extractTextFromDocument(doc);

@@ -1,11 +1,12 @@
 import type { Page } from '@playwright/test';
 import { strFromU8, unzipSync, zipSync } from 'fflate';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import { PDFDocument } from 'pdf-lib';
 import * as Y from 'yjs';
 import { test, expect } from './fixtures';
 import {
@@ -1122,6 +1123,68 @@ test('a file that is not a sound backup leaves the vault alone', async ({
 
   expect(await noteTitles(page)).toContain('Still here');
   expect(await noteTitles(page)).not.toContain('Portable note');
+});
+
+test('an imported PDF is stored and handed to the page byte for byte', async ({
+  page
+}) => {
+  const pdf = await PDFDocument.create();
+  pdf.addPage([595, 842]);
+  // Several megabytes, so that it crosses more than one chunk on its way.
+  await pdf.attach(randomBytes(3_500_000), 'data.bin');
+  const buffer = Buffer.from(await pdf.save());
+  const chooser = page.waitForEvent('filechooser');
+  await clickFileTreeCreateAction(page, 'Import PDF');
+  await (
+    await chooser
+  ).setFiles({ name: 'Paper.pdf', mimeType: 'application/pdf', buffer });
+  await expect(page.locator('.pdf-page-scroller canvas').first()).toBeVisible();
+
+  const note = await loadNoteTitled(page, 'Paper');
+  const { pdfAssetId } = JSON.parse(note.body) as { pdfAssetId: string };
+  // `rawJson` is how the app asks: the bytes come beside the JSON.
+  const fetched = await page.evaluate(
+    async ({ noteId, id }) => {
+      const worker = (window as unknown as { vaultWorker: Worker }).vaultWorker;
+      const request = 2_000_000_000;
+      const answer = new Promise<{ json: string; bytes: Uint8Array }>(
+        (resolve) =>
+          worker.addEventListener('message', (event) => {
+            if (event.data.id === request) resolve(event.data);
+          })
+      );
+      worker.postMessage({
+        id: request,
+        method: 'invoke',
+        args: {
+          command: 'fetch_drawing_asset',
+          args: { noteId, id },
+          rawJson: true
+        }
+      });
+      const { json, bytes } = await answer;
+      const digest = await crypto.subtle.digest(
+        'SHA-256',
+        bytes as Uint8Array<ArrayBuffer>
+      );
+      return {
+        summary: JSON.parse(json),
+        sha256: Array.from(new Uint8Array(digest), (byte) =>
+          byte.toString(16).padStart(2, '0')
+        ).join('')
+      };
+    },
+    { noteId: note.id, id: pdfAssetId }
+  );
+  expect(fetched.sha256).toBe(
+    createHash('sha256').update(buffer).digest('hex')
+  );
+  expect(fetched.summary).toMatchObject({
+    id: pdfAssetId,
+    mime_type: 'application/pdf',
+    size: buffer.length
+  });
+  expect(fetched.summary).not.toHaveProperty('bytes');
 });
 
 async function importNotes(

@@ -325,6 +325,29 @@ pub fn load_tree_json(conn: &mut Connection) -> AppResult<String> {
     String::from_utf8(out).map_err(|e| AppError::InvalidArg(format!("Cannot encode response: {e}")))
 }
 
+/// The requests that store a file, with its bytes in `file` instead of the
+/// JSON. The answer leaves them out too.
+pub fn dispatch_with_file(
+    conn: &mut Connection,
+    request: VaultRequest,
+    file: Vec<u8>,
+) -> AppResult<String> {
+    match request {
+        VaultRequest::UploadDrawingAsset { input } => {
+            let note = input.owning_note_id;
+            let stored = assets::store_deduped(conn, &note, &input.mime_type, &file)?;
+            result(assets::load_summary_for_note(conn, &note, &stored.id)?)
+        }
+        VaultRequest::ImportPdfNote { mut input } => {
+            input.bytes = file;
+            result(assets::import_pdf_note_inner(conn, input)?)
+        }
+        _ => Err(AppError::InvalidArg(
+            "This operation does not take a file".into(),
+        )),
+    }
+}
+
 /// Dispatch a vault command and serialize its response directly to JSON text
 /// without allocating an intermediate `serde_json::Value` tree.
 pub fn dispatch_json(conn: &mut Connection, request: VaultRequest) -> AppResult<String> {
@@ -706,6 +729,54 @@ mod tests {
             assert_eq!(fetch(note, &shown).unwrap()["bytes"], json!([1, 2, 3]));
         }
         assert!(fetch(&copy, &unused).is_err());
+    }
+
+    #[test]
+    fn a_file_sent_beside_its_request_is_stored_and_not_sent_back() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&mut conn).unwrap();
+        let mut send = |command: &str, input: Value, file: &[u8]| -> AppResult<Value> {
+            let request = json!({"command":command,"args":{"input":input}});
+            let answer = dispatch_with_file(
+                &mut conn,
+                serde_json::from_value(request).unwrap(),
+                file.to_vec(),
+            )?;
+            Ok(serde_json::from_str(&answer).unwrap())
+        };
+        let pdf = [37, 80, 68, 70, 0, 255];
+        let note = send("import_pdf_note", json!({"title":"Paper"}), &pdf).unwrap()["id"].clone();
+        let image = json!({"owning_note_id":note,"mime_type":"image/png"});
+        let uploaded = send("upload_drawing_asset", image, &[0, 255]).unwrap();
+        assert_eq!(uploaded["size"], 2);
+        assert!(uploaded.get("bytes").is_none());
+        assert!(send("create_note", json!({}), &[1]).is_err());
+
+        let body = call(&mut conn, "load_note", json!({"id":note})).unwrap()["body"].clone();
+        let body: Value = serde_json::from_str(body.as_str().unwrap()).unwrap();
+        for (id, bytes) in [
+            (&body["pdfAssetId"], &pdf[..]),
+            (&uploaded["id"], &[0, 255]),
+        ] {
+            let args = json!({"noteId":note,"id":id});
+            let stored = call(&mut conn, "fetch_drawing_asset", args).unwrap();
+            assert_eq!(stored["bytes"], json!(bytes));
+        }
+    }
+
+    #[test]
+    fn a_pdf_that_does_not_fit_leaves_no_note_behind() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&mut conn).unwrap();
+        let pages: i64 = conn
+            .pragma_query_value(None, "page_count", |r| r.get(0))
+            .unwrap();
+        conn.pragma_update(None, "max_page_count", pages + 20)
+            .unwrap();
+        let args = json!({"input":{"title":"Large","bytes":vec![1; 1 << 20]}});
+        assert!(call(&mut conn, "import_pdf_note", args).is_err());
+        let notes = call(&mut conn, "list_notes", json!({})).unwrap();
+        assert_eq!(notes, json!([]));
     }
 
     #[test]

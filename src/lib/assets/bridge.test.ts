@@ -1,5 +1,30 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ASSET_SCHEME, mapAssetUrlToWebview } from './bridge';
+import { mockApi } from '$lib/api/mock-store';
+import { toasts } from '$lib/components/toast.svelte';
+import {
+  ASSET_SCHEME,
+  createAssetBridge,
+  mapAssetUrlToWebview
+} from './bridge';
+
+describe('uploading an image', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    toasts.items = [];
+  });
+
+  it('says why one could not be stored, which the editor only logs', async () => {
+    const failure = new Error('This file is too large.');
+    vi.spyOn(mockApi, 'uploadDrawingAsset').mockRejectedValue(failure);
+    const image = new File(['x'], 'photo.png', { type: 'image/png' });
+    await expect(createAssetBridge('note').uploadFile(image)).rejects.toBe(
+      failure
+    );
+    expect(toasts.items).toMatchObject([
+      { message: expect.stringContaining(failure.message), variant: 'error' }
+    ]);
+  });
+});
 
 describe('mapAssetUrlToWebview', () => {
   afterEach(() => vi.unstubAllGlobals());

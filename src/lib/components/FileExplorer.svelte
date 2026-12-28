@@ -79,7 +79,6 @@
     createCollectionIn,
     createNoteIn,
     emptyTrash,
-    importPdfIn,
     moveManyTo,
     renameCollection,
     renameNote,
@@ -129,7 +128,7 @@
     type TreeItemRef
   } from './file-explorer-helpers';
   import { droppedPdfFiles, isFileDrag, PDF_ACCEPT } from '$lib/file-drop';
-  import { importDroppedPdfs } from '$lib/file-drop-import';
+  import { importPdfs } from '$lib/import-pdfs';
   import {
     openQuarantineDialog,
     quarantine
@@ -470,10 +469,12 @@
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
-    const id = await importPdfIn(pdfImportParentId, file);
+    const parentId = pdfImportParentId;
     pdfImportParentId = null;
-    if (pdfImportFavourite) await setNoteFavourite(id, true);
-    onOpenNote(id);
+    await importPdfs([file], parentId, async (id) => {
+      if (pdfImportFavourite) await setNoteFavourite(id, true);
+      onOpenNote(id);
+    });
   }
   function cancelDraft() {
     draft = null;
@@ -909,7 +910,7 @@
     const pdfs = droppedPdfFiles(e);
     if (pdfs.length === 0 || !canStartDraft(parentId)) return;
     if (parentId) openFolder(parentId);
-    void importDroppedPdfs(pdfs, parentId, onOpenNote);
+    void importPdfs(pdfs, parentId, onOpenNote);
   }
   /** A drop on a note lands next to it. */
   function noteParentId(noteId: string): string | null {

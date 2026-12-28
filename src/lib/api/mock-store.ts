@@ -19,7 +19,7 @@ import type {
   SavedNote,
   UpdateNoteInput
 } from './notes';
-import type { Asset, UploadAssetInput } from './assets';
+import type { Asset, AssetSummary, UploadAssetInput } from './assets';
 import type { ImportPdfNoteInput, ImportInkPdfNoteInput } from './assets';
 import type { SearchFilters, SearchHit } from './search';
 import type { IndexedNoteData } from './plugin-note-data';
@@ -538,7 +538,8 @@ export const mockApi = {
   },
 
   // ---- Drawing assets ----
-  async uploadDrawingAsset(input: UploadAssetInput): Promise<Asset> {
+  async uploadDrawingAsset(input: UploadAssetInput): Promise<AssetSummary> {
+    const bytes = new Uint8Array(await input.file.arrayBuffer());
     if (!notes.has(input.owning_note_id)) {
       throw new Error(`note ${input.owning_note_id} not found`);
     }
@@ -547,20 +548,21 @@ export const mockApi = {
       id: randId('asset'),
       owning_note_id: input.owning_note_id,
       mime_type: input.mime_type,
-      size: input.bytes.length,
+      size: input.file.size,
       created: t,
       modified: t,
       pushed: false,
-      bytes: input.bytes
+      bytes
     };
     assets.set(a.id, a);
-    return { ...a };
+    const { bytes: _bytes, ...summary } = a;
+    return summary;
   },
   // One space here: every note sees every attachment.
   async fetchDrawingAsset(_noteId: string, id: string): Promise<Asset> {
     const a = assets.get(id);
     if (!a) throw new Error(`asset ${id} not found`);
-    return { ...a };
+    return { ...a, bytes: a.bytes.slice() };
   },
   async importPdfNote(input: ImportPdfNoteInput): Promise<Note> {
     const note = await this.createNote({
@@ -572,7 +574,7 @@ export const mockApi = {
     const asset = await this.uploadDrawingAsset({
       owning_note_id: note.id,
       mime_type: 'application/pdf',
-      bytes: input.bytes
+      file: input.file
     });
     note.body = JSON.stringify({ pdfAssetId: asset.id });
     notes.set(note.id, note);
@@ -590,7 +592,7 @@ export const mockApi = {
       id: input.asset_id,
       owning_note_id: note.id,
       mime_type: 'application/pdf',
-      bytes: input.bytes,
+      bytes: new Uint8Array(input.bytes),
       size: input.bytes.length,
       created: nowIso(),
       modified: nowIso(),

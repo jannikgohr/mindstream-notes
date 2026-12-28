@@ -94,6 +94,9 @@ pub struct Asset {
 pub struct UploadAsset {
     pub owning_note_id: String,
     pub mime_type: String,
+    /// Left out of the JSON when the file comes beside it, see
+    /// `vault_api::dispatch_with_file`.
+    #[serde(default)]
     pub bytes: Vec<u8>,
 }
 
@@ -101,6 +104,8 @@ pub struct UploadAsset {
 pub struct ImportPdfNote {
     pub title: Option<String>,
     pub parent_collection_id: Option<String>,
+    /// As in [`UploadAsset`].
+    #[serde(default)]
     pub bytes: Vec<u8>,
     #[serde(default)]
     pub tags: Vec<String>,
@@ -765,10 +770,12 @@ pub fn import_pdf_note_inner(conn: &Connection, input: ImportPdfNote) -> AppResu
         return Err(AppError::InvalidArg("PDF file is empty".into()));
     }
 
+    // One transaction: a file that does not fit takes its note back with it.
+    let tx = conn.unchecked_transaction()?;
     let asset_id = format!("asset_{}", uuid::Uuid::new_v4());
     let body = json!({ "pdfAssetId": asset_id }).to_string();
     let note = notes::create(
-        conn,
+        &tx,
         CreateNote {
             title: input.title,
             body: Some(body),
@@ -780,7 +787,7 @@ pub fn import_pdf_note_inner(conn: &Connection, input: ImportPdfNote) -> AppResu
     )?;
 
     store_with_id(
-        conn,
+        &tx,
         &asset_id,
         UploadAsset {
             owning_note_id: note.summary.id.clone(),
@@ -788,6 +795,7 @@ pub fn import_pdf_note_inner(conn: &Connection, input: ImportPdfNote) -> AppResu
             bytes: input.bytes,
         },
     )?;
+    tx.commit()?;
 
     Ok(note)
 }

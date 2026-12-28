@@ -19,7 +19,7 @@ const {
 } = await import('./excalidraw-files');
 
 /** One-pixel-ish payload; the exact bytes just have to round-trip. */
-const BYTES = [137, 80, 78, 71, 13, 10, 26, 10];
+const BYTES = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 const PNG_DATA_URL = bytesToDataUrl(BYTES, 'image/png');
 
 function file(id: string, overrides: Partial<BinaryFileData> = {}) {
@@ -37,15 +37,14 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 beforeEach(() => {
   uploadDrawingAsset.mockReset();
   fetchDrawingAsset.mockReset();
-  uploadDrawingAsset.mockImplementation(async (input: { bytes: number[] }) => ({
+  uploadDrawingAsset.mockImplementation(async (input: { file: Blob }) => ({
     id: 'asset_1',
     owning_note_id: 'note-1',
     mime_type: 'image/png',
-    size: input.bytes.length,
+    size: input.file.size,
     created: '',
     modified: '',
-    pushed: false,
-    bytes: input.bytes
+    pushed: false
   }));
   fetchDrawingAsset.mockImplementation(async (_noteId: string, id: string) => ({
     id,
@@ -75,7 +74,7 @@ describe('data URL conversion', () => {
   it('handles payloads past the fromCharCode argument limit', () => {
     // The chunked encoder exists because spreading a large array into
     // String.fromCharCode throws.
-    const big = Array.from({ length: 200_000 }, (_, i) => i % 256);
+    const big = Uint8Array.from({ length: 200_000 }, (_, i) => i % 256);
     const decoded = dataUrlToBytes(bytesToDataUrl(big, 'image/png'));
     expect(decoded!.bytes).toEqual(big);
   });
@@ -109,7 +108,7 @@ describe('ExcalidrawFileStore', () => {
     expect(uploadDrawingAsset.mock.calls[0][0]).toMatchObject({
       owning_note_id: 'note-1',
       mime_type: 'image/png',
-      bytes: BYTES
+      file: expect.any(Blob)
     });
     expect(onRefsChanged).toHaveBeenCalled();
     expect(store.refsFor(['file-1'])['file-1']).toMatchObject({

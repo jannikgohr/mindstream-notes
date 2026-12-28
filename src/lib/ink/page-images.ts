@@ -1,5 +1,5 @@
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
-import { uploadDrawingAssetBytes } from '$lib/api/assets';
+import { uploadDrawingAsset } from '$lib/api/assets';
 import type { InkPage } from './page';
 
 export type PageImageProgress = (completed: number, total: number) => void;
@@ -78,15 +78,15 @@ export async function savePageImage(
       .map((item) => ('str' in item ? item.str : ''))
       .join(' ');
     signal?.throwIfAborted();
-    const asset = await uploadDrawingAssetBytes({
+    const asset = await uploadDrawingAsset({
       owning_note_id: noteId,
       mime_type: 'image/jpeg',
-      bytes: new Uint8Array(await imageBlob.arrayBuffer())
+      file: imageBlob
     });
-    const preview = await uploadDrawingAssetBytes({
+    const preview = await uploadDrawingAsset({
       owning_note_id: noteId,
       mime_type: 'image/jpeg',
-      bytes: new Uint8Array(await previewBlob.arrayBuffer())
+      file: previewBlob
     });
     return {
       id: `page_${crypto.randomUUID()}`,

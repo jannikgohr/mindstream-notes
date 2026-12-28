@@ -23,6 +23,12 @@ const MAX_ZIP_ENTRIES = 0xffff;
 /** Text and databases are worth compressing. Images and PDFs are already. */
 const COMPRESSIBLE = /\.(md|json|excalidraw|typ|db)$/i;
 
+/**
+ * How much a streamed archive collects before it writes. Every write to a
+ * picked file goes to another process, and a small note makes several chunks.
+ */
+const SINK_CHUNK_BYTES = 1 << 20;
+
 /** Where a streamed archive goes, such as a picked file's writable stream. */
 export interface ZipSink {
   write(chunk: Uint8Array): Promise<void>;
@@ -91,13 +97,39 @@ export function createExportZip() {
 }
 
 /**
- * An archive streamed to `sink`. Each `write` resolves once its bytes reached
- * the sink, so memory holds one file at a time rather than the whole vault.
+ * An archive streamed to `sink` in chunks of about 1 MiB. A `write` that fills
+ * a chunk resolves once the sink has taken it, so memory holds one file and
+ * one chunk at a time rather than the whole vault.
  */
 export function createStreamingExportZip(sink: ZipSink) {
   let pending: Promise<void> = Promise.resolve();
-  const zip = createZipWriter((chunk) => {
+  let waiting: Uint8Array[] = [];
+  let waitingBytes = 0;
+
+  const send = (chunk: Uint8Array) => {
     pending = pending.then(() => sink.write(chunk));
+  };
+  const sendWaiting = () => {
+    if (waitingBytes === 0) return;
+    const joined = new Uint8Array(waitingBytes);
+    let offset = 0;
+    for (const chunk of waiting) {
+      joined.set(chunk, offset);
+      offset += chunk.length;
+    }
+    waiting = [];
+    waitingBytes = 0;
+    send(joined);
+  };
+  const zip = createZipWriter((chunk) => {
+    if (chunk.length >= SINK_CHUNK_BYTES) {
+      sendWaiting();
+      send(chunk);
+      return;
+    }
+    waiting.push(chunk);
+    waitingBytes += chunk.length;
+    if (waitingBytes >= SINK_CHUNK_BYTES) sendWaiting();
   });
 
   return {
@@ -108,6 +140,7 @@ export function createStreamingExportZip(sink: ZipSink) {
 
     async finish(): Promise<void> {
       zip.end();
+      sendWaiting();
       await pending;
       await sink.close();
     }

@@ -57,6 +57,32 @@ describe('worker transport', () => {
     client.dispose();
   });
 
+  it('hands files over as bytes, not as numbers in the JSON', async () => {
+    const { client, worker } = setup();
+    const upload = client.request('invoke', {
+      command: 'upload_drawing_asset',
+      args: { input: { owning_note_id: 'note', mime_type: 'image/png' } },
+      file: new Blob(['picture'])
+    });
+    expect(worker.postMessage.mock.lastCall![0].args).toEqual({
+      command: 'upload_drawing_asset',
+      args: { input: { owning_note_id: 'note', mime_type: 'image/png' } },
+      file: expect.any(Blob),
+      rawJson: true
+    });
+    worker.reply({ id: 1, ok: true, json: '{"id":"asset"}' });
+    await expect(upload).resolves.toEqual({ id: 'asset' });
+
+    const fetched = client.request('invoke', {
+      command: 'fetch_drawing_asset',
+      args: { noteId: 'note', id: 'asset' }
+    });
+    const bytes = new Uint8Array([0, 255]);
+    worker.reply({ id: 2, ok: true, json: '{"id":"asset"}', bytes });
+    await expect(fetched).resolves.toEqual({ id: 'asset', bytes });
+    client.dispose();
+  });
+
   it('preserves a structured second-tab refusal', async () => {
     const { client, worker } = setup();
     const request = client.request('open', undefined);
@@ -173,6 +199,21 @@ describe('worker transport', () => {
     expect(worker.terminate).not.toHaveBeenCalled();
     worker.reply({ id: 1, ok: true, result: 'stored' });
     await expect(request).resolves.toBe('stored');
+    client.dispose();
+  });
+
+  it('gives a large file longer to be stored', async () => {
+    vi.useFakeTimers();
+    const { client, worker } = setup(100);
+    const request = client.request('invoke', {
+      command: 'import_pdf_note',
+      args: { input: {} },
+      file: new Blob([new Uint8Array(500_000)])
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(worker.terminate).not.toHaveBeenCalled();
+    worker.reply({ id: 1, ok: true, json: '{}' });
+    await expect(request).resolves.toEqual({});
     client.dispose();
   });
 

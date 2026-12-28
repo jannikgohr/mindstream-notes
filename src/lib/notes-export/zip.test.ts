@@ -119,7 +119,7 @@ describe('streamed export zip', () => {
       close: async () => {}
     });
     let done = false;
-    const writing = zip.write('scan.pdf', new Uint8Array(10)).then(() => {
+    const writing = zip.write('scan.pdf', new Uint8Array(2 << 20)).then(() => {
       done = true;
     });
     await Promise.resolve();
@@ -130,14 +130,55 @@ describe('streamed export zip', () => {
     expect(done).toBe(true);
   });
 
-  it('surfaces a failed disk write', async () => {
-    const zip = createStreamingExportZip({
-      write: async () => {
-        throw new Error('disk full');
-      },
-      close: async () => {}
-    });
-    await expect(zip.write('a.md', strToU8('x'))).rejects.toThrow('disk full');
+  it('collects small files into few writes', async () => {
+    const target = collecting();
+    const zip = createStreamingExportZip(target.sink);
+    const photo = crypto.getRandomValues(new Uint8Array(60_000));
+    for (let i = 0; i < 40; i++) await zip.write(`photo ${i}.jpg`, photo);
+    // 40 files of 60 kB are 2.4 MB: two full chunks and the rest.
+    expect(target.chunks.length).toBe(2);
+    await zip.finish();
+    expect(target.chunks.length).toBe(3);
+
+    const files = unzipSync(joined(target.chunks));
+    expect(Object.keys(files)).toHaveLength(40);
+    expect(files['photo 39.jpg']).toEqual(photo);
+  });
+
+  it('keeps the order around a file larger than a chunk', async () => {
+    const target = collecting();
+    const zip = createStreamingExportZip(target.sink);
+    const scan = new Uint8Array(3 << 20).fill(7);
+    await zip.write('a.md', strToU8('before'));
+    await zip.write('scan.pdf', scan);
+    await zip.write('b.md', strToU8('after'));
+    await zip.finish();
+
+    const files = unzipSync(joined(target.chunks));
+    expect(strFromU8(files['a.md'])).toBe('before');
+    expect(files['scan.pdf'].length).toBe(scan.length);
+    expect(strFromU8(files['b.md'])).toBe('after');
+  });
+
+  it('surfaces a failed disk write, at the latest when it finishes', async () => {
+    let closed = false;
+    const full = () =>
+      createStreamingExportZip({
+        write: async () => {
+          throw new Error('disk full');
+        },
+        close: async () => {
+          closed = true;
+        }
+      });
+    await expect(
+      full().write('scan.pdf', new Uint8Array(2 << 20))
+    ).rejects.toThrow('disk full');
+
+    const small = full();
+    await small.write('a.md', strToU8('x'));
+    await expect(small.finish()).rejects.toThrow('disk full');
+    expect(closed).toBe(false);
   });
 
   it('keeps the path and size rules', async () => {
