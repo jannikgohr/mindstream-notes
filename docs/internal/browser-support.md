@@ -617,7 +617,9 @@ storage worker runs `VACUUM INTO` first, which takes longer but keeps the free
 space out of memory. Making a backup takes a few times the vault's size in
 memory, so backups are made one after another, and a vault above 1 GiB is
 refused with a clear error. _Replace_ needs that backup first, so such a vault
-can only be merged into. **Export vault** still works for those.
+can only be merged into. **Export vault** still works for those. While _Replace_
+makes its backup, a dialog keeps the user from editing: an edit made then would
+be in neither the backup nor the new vault.
 
 `src-tauri/src/backup/fixtures/browser-backup.zip` is a real browser backup, and
 a native test imports it. Regenerate it with
