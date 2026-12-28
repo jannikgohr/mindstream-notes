@@ -56,7 +56,7 @@
   );
 
   function thumbAspect(pageNumber: number): number {
-    const size = pageSizes[pageNumber - 1];
+    const size = pageSizes[pageNumber - 1] ?? pageSizes[0];
     if (!size || size.width <= 0) return 1.294; // letter-ish fallback
     return size.height / size.width;
   }

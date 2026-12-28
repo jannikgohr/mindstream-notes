@@ -305,6 +305,7 @@
     setActivePage: (page) => {
       activePageNumber = page;
     },
+    getJumpedToPage: () => viewerZoom.jumpedToPage(),
     ensurePageSize,
     onChange: () => {
       untrack(() => {
@@ -937,16 +938,13 @@
 
   function jumpToAnnotation(id: string) {
     selectAnnotation(id);
-    requestAnimationFrame(() => {
-      const target = document.querySelector<HTMLElement>(
-        `[data-annotation-id="${CSS.escape(id)}"]`
+    const annotation = annotations.find((a) => a.id === id);
+    if (annotation)
+      revealOnPage(
+        annotation.pageIndex + 1,
+        `[data-annotation-id="${CSS.escape(id)}"]`,
+        'center'
       );
-      target?.scrollIntoView({
-        block: 'center',
-        inline: 'center',
-        behavior: reduceMotion ? 'auto' : 'smooth'
-      });
-    });
   }
 
   function syncAnnotationsFromYDoc() {
@@ -959,53 +957,127 @@
 
   // --- Page navigation ------------------------------------------------------
 
-  function scrollToPage(
-    pageNumber: number,
-    behavior: ScrollBehavior = 'smooth'
-  ) {
+  // A smooth scroll takes over a second however far it goes, and draws pages
+  // on its way. Past this distance a jump goes at once.
+  const SMOOTH_SCROLL_PAGES = 3;
+  // Pages measured above a jump, so that scrolling up from there moves over
+  // pages that no longer change size.
+  const MEASURED_PAGES_ABOVE = 15;
+  let jumpToken = 0;
+  let searchJump = 0;
+  // What to centre once the page jumped to for it is drawn.
+  let awaitedReveal: (() => void) | null = null;
+
+  function newJump(): number {
+    awaitedReveal = null;
+    viewerZoom.letGo();
+    return ++jumpToken;
+  }
+
+  function scrollBehaviorTo(pageNumber: number): ScrollBehavior {
+    const distance = Math.abs(pageNumber - activePageNumber);
+    return reduceMotion || distance > SMOOTH_SCROLL_PAGES ? 'auto' : 'smooth';
+  }
+
+  async function scrollToPage(pageNumber: number) {
     const total = pageNumbers.length;
     if (total === 0) return;
-    const clamped = Math.min(total, Math.max(1, pageNumber));
-    const target = container?.querySelector<HTMLElement>(
-      `figure[data-page-number="${clamped}"]`
-    );
-    if (target && container) {
-      const containerRect = container.getBoundingClientRect();
-      const targetRect = target.getBoundingClientRect();
-      const top =
-        container.scrollTop +
-        targetRect.top -
-        containerRect.top -
-        PAGE_SCROLL_PADDING_Y;
-      // Center the target page horizontally in the same animation. Doing it
-      // here (rather than letting the activePageNumber effect react) keeps a
-      // single uninterrupted smooth scroll — separate scrollLeft writes would
-      // abort it.
-      const left = targetScrollLeftForPage(clamped);
-      container.scrollTo({
-        top,
-        left: left ?? container.scrollLeft,
-        behavior: reduceMotion ? 'auto' : behavior
-      });
+    const token = newJump();
+    const target = Math.min(total, Math.max(1, pageNumber));
+    if (scrollBehaviorTo(target) === 'auto') {
+      jumpToPage(target);
+      return;
     }
+    // A size that arrives above the view would move the target of a smooth
+    // scroll under way.
+    await measurePages(
+      Math.min(target, activePageNumber),
+      Math.max(target, activePageNumber)
+    );
+    if (token !== jumpToken) return;
+    const figure = container?.querySelector<HTMLElement>(
+      `figure[data-page-number="${target}"]`
+    );
+    if (!figure || !container) return;
+    const top = Math.min(
+      container.scrollTop +
+        figure.getBoundingClientRect().top -
+        container.getBoundingClientRect().top -
+        PAGE_SCROLL_PADDING_Y,
+      container.scrollHeight - container.clientHeight
+    );
+    if (Math.abs(top - container.scrollTop) < 1) {
+      jumpToPage(target);
+      return;
+    }
+    // Center the target page horizontally in the same animation. Doing it
+    // here (rather than letting the activePageNumber effect react) keeps a
+    // single uninterrupted smooth scroll — separate scrollLeft writes would
+    // abort it.
+    const left = targetScrollLeftForPage(target);
+    container.scrollTo({
+      top,
+      left: left ?? container.scrollLeft,
+      behavior: 'smooth'
+    });
     // Don't set activePageNumber eagerly. The IntersectionObserver advances it
     // as the smooth scroll progresses; eagerly jumping it to the target made
     // the indicator flick to the destination, snap back to the current page
     // for the duration of the animation, then land on the destination again.
   }
 
+  function jumpToPage(pageNumber: number) {
+    const before = container?.scrollTop;
+    viewerZoom.jumpToPage(pageNumber);
+    // At the end of the document several pages share one scroll position, and
+    // the IntersectionObserver has nothing to report between them.
+    if (container && container.scrollTop === before)
+      activePageNumber = pageNumber;
+  }
+
+  /** Centre something drawn on a page, going to the page first if need be. */
+  function revealOnPage(
+    pageNumber: number,
+    selector: string,
+    inline: ScrollLogicalPosition
+  ): number {
+    const token = newJump();
+    const reveal = (behavior: ScrollBehavior) => {
+      const target = container?.querySelector(selector);
+      if (!target) return false;
+      target.scrollIntoView({ block: 'center', inline, behavior });
+      if (behavior === 'auto') viewerZoom.holdHere();
+      return true;
+    };
+    // A frame later the overlays show what was just selected.
+    requestAnimationFrame(async () => {
+      if (token !== jumpToken) return;
+      if (container?.querySelector(selector)) {
+        await measurePages(pageNumber, pageNumber);
+        if (token === jumpToken) reveal(scrollBehaviorTo(pageNumber));
+        return;
+      }
+      jumpToPage(pageNumber);
+      awaitedReveal = () => {
+        if (viewerZoom.jumpedToPage() !== pageNumber || reveal('auto'))
+          awaitedReveal = null;
+      };
+    });
+    return token;
+  }
+
   function goToPreviousPage() {
-    scrollToPage(activePageNumber - 1);
+    void scrollToPage(activePageNumber - 1);
   }
 
   function goToNextPage() {
-    scrollToPage(activePageNumber + 1);
+    void scrollToPage(activePageNumber + 1);
   }
 
   function commitPageInput() {
     const parsed = Number.parseInt(pageInputValue, 10);
     if (Number.isFinite(parsed)) {
-      scrollToPage(parsed);
+      void scrollToPage(parsed);
     }
     pageInputValue = String(activePageNumber);
   }
@@ -1025,7 +1097,7 @@
   async function followLinkDest(dest: string | unknown[] | null | undefined) {
     if (!pdfDoc || dest == null) return;
     const pageIndex = await resolveDestinationPageIndex(pdfDoc, dest);
-    if (pageIndex != null) scrollToPage(pageIndex + 1);
+    if (pageIndex != null) void scrollToPage(pageIndex + 1);
   }
 
   // --- In-document search ---------------------------------------------------
@@ -1043,6 +1115,7 @@
   }
 
   function clearSearchResults() {
+    if (jumpToken === searchJump) newJump();
     searchMatches = [];
     searchMatchesByPage.clear();
     activeMatchIndex = 0;
@@ -1087,18 +1160,11 @@
     const match = searchMatches[wrapped];
     activeSearchMatchId = match.id;
     searchVersion += 1;
-    scrollToPage(match.pageIndex + 1);
-    // The page may still be rendering; if its overlay is already present,
-    // centre the exact hit, otherwise the page-level scroll is enough.
-    requestAnimationFrame(() => {
-      const el = container?.querySelector<HTMLElement>(
-        `[data-search-match-id="${CSS.escape(match.id)}"]`
-      );
-      el?.scrollIntoView({
-        block: 'center',
-        behavior: reduceMotion ? 'auto' : 'smooth'
-      });
-    });
+    searchJump = revealOnPage(
+      match.pageIndex + 1,
+      `[data-search-match-id="${CSS.escape(match.id)}"]`,
+      'nearest'
+    );
   }
 
   function nextMatch() {
@@ -1365,12 +1431,14 @@
 
   // Pages whose natural size has been fetched (or is in flight). Guards
   // ensurePageSize against issuing duplicate getPage() calls for the same page.
-  const pageSizeFetches = new Set<number>();
+  const pageSizeFetches = new Map<number, Promise<void>>();
+  const arrivedPageSizes = new Map<number, PageSize>();
+  let pageSizesApplied: Promise<void> | null = null;
 
   // Seed the size array with just the first page. The rest are filled in
   // lazily by ensurePageSize as they approach the viewport; until then
-  // placeholderSize estimates them from the first page so the scroll height
-  // is approximately right. This replaces an eager loop that round-tripped the
+  // placeholderSize takes them to be like the first page, which is exact for
+  // most PDFs. This replaces an eager loop that round-tripped the
   // worker once per page on open — a 500-page PDF flooded it before the user
   // could interact.
   function seedPageSizes(
@@ -1382,7 +1450,7 @@
     sizes[0] = { width: first.width, height: first.height };
     pageSizes = sizes;
     pageSizeFetches.clear();
-    pageSizeFetches.add(1);
+    arrivedPageSizes.clear();
   }
 
   // Fetch a single page's natural size on demand and patch it into pageSizes,
@@ -1390,34 +1458,59 @@
   async function ensurePageSize(pageNumber: number) {
     const doc = pdfDoc;
     if (!doc || pageNumber < 1 || pageNumber > doc.numPages) return;
-    if (pageSizes[pageNumber - 1] || pageSizeFetches.has(pageNumber)) return;
-    pageSizeFetches.add(pageNumber);
+    if (pageSizes[pageNumber - 1]) return;
+    let fetching = pageSizeFetches.get(pageNumber);
+    if (!fetching) {
+      fetching = fetchPageSize(doc, pageNumber);
+      pageSizeFetches.set(pageNumber, fetching);
+    }
+    await fetching;
+  }
+
+  async function fetchPageSize(doc: PdfDocument, pageNumber: number) {
     try {
       const page = await doc.getPage(pageNumber);
       if (doc !== pdfDoc) return; // document swapped out mid-await
-      const vp = page.getViewport({ scale: 1 });
-      pageSizes[pageNumber - 1] = { width: vp.width, height: vp.height };
+      const { width, height } = page.getViewport({ scale: 1 });
+      await queuePageSize(pageNumber, { width, height });
     } catch (err) {
       pageSizeFetches.delete(pageNumber); // allow a later retry
       console.warn('[PdfNoteViewer] ensurePageSize page', pageNumber, err);
     }
   }
 
+  // Every change of sizes lays out all pages, so those that arrive within a
+  // frame are applied together.
+  function queuePageSize(pageNumber: number, size: PageSize) {
+    arrivedPageSizes.set(pageNumber, size);
+    pageSizesApplied ??= new Promise((resolve) =>
+      requestAnimationFrame(resolve)
+    ).then(() => {
+      pageSizesApplied = null;
+      return viewerZoom.applyPageSize(() => {
+        for (const [page, size] of arrivedPageSizes) pageSizes[page - 1] = size;
+        arrivedPageSizes.clear();
+      });
+    });
+    return pageSizesApplied;
+  }
+
+  /** Fetch the sizes of a run of pages and of those above it. */
+  async function measurePages(first: number, last: number) {
+    const fetches: Promise<void>[] = [];
+    for (let page = last; page >= first - MEASURED_PAGES_ABOVE; page -= 1)
+      fetches.push(ensurePageSize(page));
+    await Promise.all(fetches);
+  }
+
   // Placeholder CSS dimensions for a page that isn't yet rendered. Derived
   // from the pre-fetched natural viewport so layout is correct without a
   // canvas — the rendered PDFPageView fills the same box exactly when it
-  // later mounts. Falls back to a square approximation while sizes are
-  // still loading so the each-block doesn't collapse to zero height.
+  // later mounts. A page not measured yet is taken to be like the first one.
   // Fit width fits each page on its own, as the renderer draws it.
   function placeholderSize(pageNumber: number): PageSize {
-    // Letter-ish fallback so the scroll height is approximately right
-    // during the brief window between `pageNumbers` being populated and
-    // `pageSizes` finishing its pre-fetch.
-    const fallback = firstPageWidth || 612;
-    const size = pageSizes[pageNumber - 1] ?? {
-      width: fallback,
-      height: fallback * 1.294
-    };
+    const size = pageSizes[pageNumber - 1] ??
+      pageSizes[0] ?? { width: 612, height: 792 };
     const scale =
       zoomMode !== 'fit-width'
         ? zoom
@@ -1459,8 +1552,7 @@
     },
     set zoomMenuOpen(value) {
       zoomMenuOpen = value;
-    },
-    scrollToPage
+    }
   });
   const {
     setFixedZoom,
@@ -1849,7 +1941,7 @@
     signatureRefresh.dispose();
     unsubSession?.();
     unsubSession = null;
-    viewerZoom.cancelPendingCentring();
+    viewerZoom.cancelPending();
     destroyed = true;
     resizeObserver?.disconnect();
     pageWindow.destroy();
@@ -1960,6 +2052,11 @@
     openSignaturePad,
     openExternalUrl,
     followLinkDest,
+    onPageDrawn: (pageNumber) => {
+      if (viewerZoom.jumpedToPage() === pageNumber)
+        void measurePages(pageNumber, pageNumber);
+      awaitedReveal?.();
+    },
     resetToolToSelect() {
       activeTool = 'select';
     }
@@ -2281,7 +2378,7 @@
           {pageSizes}
           {activePageNumber}
           {outline}
-          onJump={(page) => scrollToPage(page)}
+          onJump={scrollToPage}
           onClose={() => (navigatorOpen = false)}
         />
       {/if}
@@ -2291,6 +2388,7 @@
           bind:this={container}
           use:ctrlWheelZoom
           use:touchPinchZoom
+          onscroll={viewerZoom.noteScroll}
           class="pdf-page-scroller min-h-0 min-w-0 flex-1 {PAGE_SCROLLER_CLASS} {PAGE_SCROLLER_SCROLLBAR_CLASS}"
         >
           <div

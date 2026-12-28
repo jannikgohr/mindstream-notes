@@ -12,8 +12,7 @@ function harness(container: HTMLDivElement | null = null) {
     zoom: 1,
     zoomMode: 'fixed' as ZoomMode,
     zoomMenuOpen: false,
-    activePageNumber: 1,
-    scrolledTo: [] as unknown[][]
+    activePageNumber: 1
   };
   const ctx: ViewerZoomContext = {
     get container() {
@@ -42,8 +41,7 @@ function harness(container: HTMLDivElement | null = null) {
     },
     set zoomMenuOpen(value) {
       state.zoomMenuOpen = value;
-    },
-    scrollToPage: (...args: unknown[]) => state.scrolledTo.push(args)
+    }
   };
   return { state, zoom: createViewerZoom(ctx) };
 }
@@ -123,7 +121,7 @@ describe('horizontal panning without a laid-out container', () => {
     const { zoom } = harness();
     expect(() => {
       zoom.recentreForLayoutChange(1, false);
-      zoom.cancelPendingCentring();
+      zoom.cancelPending();
     }).not.toThrow();
   });
 });
@@ -316,7 +314,6 @@ describe('gesture-driven zoom', () => {
         viewportWidth: 500
       });
       const { state, zoom } = harness(container);
-      document.elementFromPoint = () => null; // fall back to the active page
       const action = zoom.ctrlWheelZoom(container);
 
       const wasPrevented = dispatch(container, 'wheel', {
@@ -335,38 +332,12 @@ describe('gesture-driven zoom', () => {
       action.destroy();
     });
 
-    it('anchors on the figure hit by elementFromPoint', async () => {
-      const { container, host } = buildScroller({
-        pageWidth: 800,
-        viewportWidth: 500
-      });
-      const { state, zoom } = harness(container);
-      document.elementFromPoint = () => host;
-      const action = zoom.ctrlWheelZoom(container);
-
-      dispatch(container, 'wheel', {
-        ctrlKey: true,
-        deltaY: -100,
-        deltaX: 0,
-        clientX: 250,
-        clientY: 200
-      });
-      await flush();
-
-      expect(state.zoom).toBeGreaterThan(1);
-      // A wider-than-viewport page scrolls to keep the pointer anchored
-      // rather than centring, so scrollLeft moves off zero.
-      expect(container.scrollLeft).toBeGreaterThanOrEqual(0);
-      action.destroy();
-    });
-
     it('centres a narrower-than-viewport page when zooming around it', async () => {
-      const { container, host } = buildScroller({
+      const { container } = buildScroller({
         pageWidth: 300,
         viewportWidth: 1000
       });
       const { state, zoom } = harness(container);
-      document.elementFromPoint = () => host;
       const action = zoom.ctrlWheelZoom(container);
 
       dispatch(container, 'wheel', {
@@ -456,7 +427,6 @@ describe('gesture-driven zoom', () => {
         viewportWidth: 500
       });
       const { state, zoom } = harness(container);
-      document.elementFromPoint = () => null;
       const action = zoom.ctrlWheelZoom(container);
       action.destroy();
 
@@ -496,7 +466,6 @@ describe('gesture-driven zoom', () => {
         viewportWidth: 500
       });
       const { state, zoom } = harness(container);
-      document.elementFromPoint = () => null;
       const action = zoom.touchPinchZoom(container);
 
       // Two fingers 100px apart, then spread to 200px → factor 2.
@@ -552,7 +521,6 @@ describe('gesture-driven zoom', () => {
         viewportWidth: 500
       });
       const { state, zoom } = harness(container);
-      document.elementFromPoint = () => null;
       const action = zoom.touchPinchZoom(container);
 
       pointer(container, 'pointerdown', 1, 100, 100);
@@ -573,7 +541,6 @@ describe('gesture-driven zoom', () => {
         viewportWidth: 500
       });
       const { state, zoom } = harness(container);
-      document.elementFromPoint = () => null;
       const action = zoom.touchPinchZoom(container);
       action.destroy();
 
@@ -707,5 +674,200 @@ describe('gesture-driven zoom', () => {
       expect(state.zoomMode).toBe('fit-width');
       expect(container.scrollLeft).toBe(104);
     });
+  });
+});
+
+/**
+ * A scroller with a column of pages that follows the zoom and the page sizes,
+ * and clamps scrollTop the way a browser does.
+ */
+function pageColumn(heights: number[], viewportHeight = 800) {
+  const GAP = 30;
+  const container = document.createElement('div');
+  const { state, zoom } = harness(container);
+  const tops = () => {
+    let top = 16;
+    return heights.map((height) => {
+      const at = top;
+      top += height * state.zoom + GAP;
+      return at;
+    });
+  };
+  const contentHeight = () =>
+    tops().at(-1)! + heights.at(-1)! * state.zoom + 46;
+  const writes: number[] = [];
+  let scrollTop = 0;
+  const top = () => Math.min(scrollTop, contentHeight() - viewportHeight);
+  const rect = (y: number, width: number, height: number) =>
+    ({ left: 0, top: y, width, height, bottom: y + height }) as DOMRect;
+  Object.defineProperties(container, {
+    clientWidth: { value: 1000 },
+    scrollWidth: { value: 1000 },
+    clientHeight: { value: viewportHeight },
+    scrollHeight: { get: contentHeight },
+    scrollTop: {
+      get: top,
+      set(value: number) {
+        writes.push(value);
+        scrollTop = Math.max(0, value);
+      }
+    },
+    scrollLeft: { get: () => 0, set: (value: number) => writes.push(value) }
+  });
+  container.getBoundingClientRect = () => rect(0, 1000, viewportHeight);
+  heights.forEach((_, index) => {
+    const figure = document.createElement('figure');
+    figure.dataset.pageNumber = String(index + 1);
+    const host = document.createElement('div');
+    host.className = 'pdf-page-host';
+    const height = () => heights[index] * state.zoom;
+    Object.defineProperty(host, 'offsetHeight', { get: height });
+    host.getBoundingClientRect = () =>
+      rect(tops()[index] - top(), 600, height());
+    figure.append(host);
+    container.append(figure);
+  });
+  return {
+    container,
+    zoom,
+    writes,
+    /** Where a page's top edge sits in the view. */
+    pageTop: (page: number) => tops()[page - 1] - top(),
+    /** The page under the middle of the view and how far down it. */
+    middle() {
+      const y = top() + viewportHeight / 2;
+      const index = tops().findLastIndex((pageTop) => pageTop <= y);
+      const height = heights[index] * state.zoom;
+      return { page: index + 1, ratio: (y - tops()[index]) / height };
+    }
+  };
+}
+
+describe('holding the view while pages change size', () => {
+  beforeEach(() => {
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('stays on the page of a jump while real sizes replace the guess', async () => {
+    const heights = Array(50).fill(792);
+    const { zoom, pageTop } = pageColumn(heights);
+
+    zoom.jumpToPage(40);
+    expect(pageTop(40)).toBe(16);
+    expect(zoom.jumpedToPage()).toBe(40);
+    for (const [page, height] of [
+      [39, 1008],
+      [40, 595],
+      [38, 420],
+      [41, 1190]
+    ])
+      await zoom.holdWhile(() => (heights[page - 1] = height));
+
+    expect(pageTop(40)).toBe(16);
+  });
+
+  it('reaches the last page once it turns out taller than the view', async () => {
+    const heights = Array(10).fill(500);
+    const { zoom, pageTop } = pageColumn(heights);
+
+    zoom.jumpToPage(10);
+    expect(pageTop(10)).toBeGreaterThan(16);
+    await zoom.holdWhile(() => (heights[9] = 1200));
+
+    expect(pageTop(10)).toBe(16);
+  });
+
+  it('keeps what the reader sees when a page above gets its size', async () => {
+    const heights = Array(50).fill(792);
+    const { container, zoom, middle } = pageColumn(heights);
+    zoom.jumpToPage(40);
+    container.scrollTop -= 500;
+    expect(zoom.jumpedToPage()).toBeNull();
+    const before = middle();
+
+    await zoom.holdWhile(() => (heights[36] = 1190));
+
+    expect(middle()).toEqual(before);
+  });
+
+  it('leaves the scroll position alone when nothing above moved', async () => {
+    const heights = Array(50).fill(792);
+    const { container, zoom, writes } = pageColumn(heights);
+    container.scrollTop = 5000;
+    writes.length = 0;
+
+    await zoom.holdWhile(() => (heights[20] = 1190));
+
+    // Any write would end a smooth scroll that is under way.
+    expect(writes).toEqual([]);
+  });
+
+  it('leaves it alone too when the middle falls between two pages', async () => {
+    const heights = Array(50).fill(792);
+    const { container, zoom, writes, pageTop } = pageColumn(heights);
+    container.scrollTop += pageTop(10) - 400 - 20;
+    writes.length = 0;
+
+    await zoom.holdWhile(() => (heights[20] = 1190));
+
+    expect(writes).toEqual([]);
+  });
+
+  it('leaves it alone at the end of the document after a jump there', async () => {
+    const heights = Array(50).fill(300);
+    const { zoom, writes } = pageColumn(heights);
+    zoom.jumpToPage(50);
+    writes.length = 0;
+
+    await zoom.holdWhile(() => (heights[49] = 299.5));
+
+    expect(writes).toEqual([]);
+  });
+
+  it('lets a scroll by hand run on when a page above gets its size', async () => {
+    const heights = Array(50).fill(792);
+    const { container, zoom, writes } = pageColumn(heights);
+    vi.useFakeTimers();
+    container.scrollTop = 21_500;
+    zoom.noteScroll();
+    writes.length = 0;
+
+    await zoom.applyPageSize(() => (heights[20] = 1190));
+    expect(writes).toEqual([]);
+
+    vi.runAllTimers();
+    vi.useRealTimers();
+    await zoom.applyPageSize(() => (heights[19] = 1190));
+    expect(writes).toHaveLength(1);
+  });
+
+  it('stays on the page of a jump although the jump itself scrolled', async () => {
+    const heights = Array(50).fill(792);
+    const { zoom, pageTop } = pageColumn(heights);
+    zoom.jumpToPage(40);
+    zoom.noteScroll();
+
+    await zoom.applyPageSize(() => (heights[20] = 1190));
+
+    expect(pageTop(40)).toBe(16);
+  });
+
+  it('keeps a hit in view when a page above it gets its size', async () => {
+    const heights = Array(50).fill(792);
+    const { container, zoom, middle } = pageColumn(heights);
+    zoom.jumpToPage(40);
+    container.scrollTop += 300;
+    zoom.holdHere();
+    zoom.noteScroll();
+    const before = middle();
+
+    await zoom.applyPageSize(() => (heights[36] = 1296));
+
+    expect(middle()).toEqual(before);
   });
 });

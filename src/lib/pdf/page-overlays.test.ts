@@ -74,6 +74,7 @@ function setup(tool: RenderParams['activeTool'] = 'highlight') {
     openSignaturePad: vi.fn(),
     openExternalUrl: vi.fn(),
     followLinkDest: vi.fn(),
+    onPageDrawn: vi.fn(),
     resetToolToSelect: vi.fn()
   };
   const viewport = {
