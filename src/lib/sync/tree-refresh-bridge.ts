@@ -13,6 +13,9 @@
  * the tree renders, so the report's pull counts can't tell. While `runSync`
  * waits for a sync the reload is left to it: two would read the vault twice.
  * A hidden window reloads once when it is shown.
+ *
+ * A long pull says `tree-pulled` as notes arrive, and the tree reloads every
+ * few seconds until the sync ends, see `pacedRefresh`.
  */
 
 import { isTauri } from '$lib/api/core';
@@ -26,10 +29,72 @@ import {
   loadTree
 } from '$lib/stores/tree.svelte';
 
+/** A sync that ends sooner reloads the tree once, at its end. */
+const FIRST_MS = 1_000;
+const GAP_MS = 2_000;
+/** A large tree takes longer to load: it loads for 1/20 of the time. */
+const GAP_PER_LOAD = 20;
+/** The user has let go of the keyboard, the mouse or the list for this long. */
+const QUIET_MS = 1_000;
+const INPUT = ['keydown', 'dragover', 'wheel', 'touchmove'] as const;
+
+/** Reloads the tree while a sync still brings notes. `whenShown` reloads a
+ *  hidden window once it is seen. */
+function pacedRefresh(whenShown: () => void) {
+  let more = false;
+  let loading = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let lastInput = -Infinity;
+  const onInput = () => (lastInput = performance.now());
+  const input = { capture: true, passive: true };
+  for (const type of INPUT) window.addEventListener(type, onInput, input);
+
+  function wait(ms: number) {
+    timer = setTimeout(() => void next(), ms);
+  }
+  async function next() {
+    timer = undefined;
+    if (!more) return;
+    if (document.visibilityState !== 'visible') {
+      more = false;
+      whenShown();
+      return;
+    }
+    const quietIn = lastInput + QUIET_MS - performance.now();
+    if (quietIn > 0) return wait(quietIn);
+    more = false;
+    loading = true;
+    const start = performance.now();
+    await loadTree();
+    loading = false;
+    wait(Math.max(GAP_MS, (performance.now() - start) * GAP_PER_LOAD));
+  }
+
+  return {
+    request() {
+      more = true;
+      if (timer === undefined && !loading) wait(FIRST_MS);
+    },
+    /** The sync ended, and what follows it reloads the tree. */
+    end() {
+      more = false;
+    },
+    dispose() {
+      more = false;
+      clearTimeout(timer);
+      for (const type of INPUT)
+        window.removeEventListener(type, onInput, input);
+    }
+  };
+}
+
 export function installSyncTreeRefreshBridge(): () => void {
   if (!isTauri() && !browserStorageEnabled()) return () => {};
   const refresh = deferWhileHidden(() => void loadTree());
+  const pulled = pacedRefresh(refresh.request);
+  const unlistenPulled = listen(TauriEventName.TreePulled, pulled.request);
   const unlisten = listen(TauriEventName.SyncCompleted, (sync) => {
+    pulled.end();
     if (sync.tree_changed && !reloadFollows(refresh.request)) refresh.request();
   });
   // A rename or edit in a note window, or in the main window while a note
@@ -41,6 +106,8 @@ export function installSyncTreeRefreshBridge(): () => void {
   const unlistenTree = listen(TauriEventName.TreeChanged, applyTreeChange);
   return () => {
     refresh.dispose();
+    pulled.dispose();
+    void unlistenPulled.then((off) => off());
     void unlisten.then((off) => off());
     void unlistenNotes.then((off) => off());
     void unlistenTree.then((off) => off());

@@ -169,7 +169,7 @@ fn sync_seen_by(info: Info) -> (Result<SyncDelta, RunError>, Seen) {
         username: "ann".into(),
         server_url: url,
     };
-    let result = check_and_run(&db, &account, &session, None);
+    let result = check_and_run(&db, &account, &session, None, &|| {});
     (result, seen)
 }
 
@@ -251,7 +251,13 @@ fn a_sync_checks_the_server_its_account_is_on() {
     seen_by_old.lock().unwrap().clear();
     seen_by_new.lock().unwrap().clear();
 
-    let _ = check_and_run(&open_memory_for_tests(), &account, &sign_in.info, None);
+    let _ = check_and_run(
+        &open_memory_for_tests(),
+        &account,
+        &sign_in.info,
+        None,
+        &|| {},
+    );
 
     assert_eq!(asked(&seen_by_old)[0], format!("GET {INFO}"));
     assert!(seen_by_new.lock().unwrap().is_empty());

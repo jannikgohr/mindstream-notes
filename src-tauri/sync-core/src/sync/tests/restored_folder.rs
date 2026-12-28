@@ -13,16 +13,16 @@ use super::quarantine::{new_note, shared_space, signup};
 use super::space_format::run_ok;
 use super::*;
 
-struct Device<'a> {
-    db: Db,
-    account: &'a (Account, String),
+pub(super) struct Device<'a> {
+    pub(super) db: Db,
+    pub(super) account: &'a (Account, String),
 }
 
-fn folder(id: &str) -> Vec<TreeItemRef> {
+pub(super) fn folder(id: &str) -> Vec<TreeItemRef> {
     vec![TreeItemRef::Folder { id: id.into() }]
 }
 
-fn note(id: &str) -> Vec<TreeItemRef> {
+pub(super) fn note(id: &str) -> Vec<TreeItemRef> {
     vec![TreeItemRef::Note { id: id.into() }]
 }
 
@@ -30,16 +30,16 @@ const RENAME: &str = "UPDATE collections SET name = 'G', rev = rev + 1 WHERE id 
 const ALL: [&str; 4] = ["F", "F/N", "F/S", "F/S/M"];
 
 impl<'a> Device<'a> {
-    fn new(account: &'a (Account, String)) -> Self {
+    pub(super) fn new(account: &'a (Account, String)) -> Self {
         let db = open_memory_for_tests();
         Self { db, account }
     }
 
-    fn sync(&self) -> SyncDelta {
+    pub(super) fn sync(&self) -> SyncDelta {
         run_ok(&self.db, &self.account.0, &self.account.1)
     }
 
-    fn add_folder(&self, id: &str, parent: Option<&str>) {
+    pub(super) fn add_folder(&self, id: &str, parent: Option<&str>) {
         self.db
             .with_conn(|c| {
                 c.execute(
@@ -52,7 +52,7 @@ impl<'a> Device<'a> {
             .unwrap();
     }
 
-    fn add_note(&self, id: &str, parent: &str) {
+    pub(super) fn add_note(&self, id: &str, parent: &str) {
         new_note(&self.db, id);
         self.db
             .with_conn(|c| {
@@ -66,7 +66,7 @@ impl<'a> Device<'a> {
     }
 
     /// The first note it is added to is the one its item names.
-    fn add_image(&self, note: &str) {
+    pub(super) fn add_image(&self, note: &str) {
         self.db
             .with_conn(|c| {
                 let image = assets::upload(
@@ -84,29 +84,29 @@ impl<'a> Device<'a> {
             .unwrap();
     }
 
-    fn purge(&self, note: &str) {
+    pub(super) fn purge(&self, note: &str) {
         self.db.with_conn_mut(|c| notes::purge(c, note)).unwrap();
     }
 
-    fn trash(&self, items: Vec<TreeItemRef>) {
+    pub(super) fn trash(&self, items: Vec<TreeItemRef>) {
         self.db
             .with_conn_mut(|c| trash_many_items(c, items))
             .unwrap();
     }
 
-    fn restore(&self, items: Vec<TreeItemRef>) {
+    pub(super) fn restore(&self, items: Vec<TreeItemRef>) {
         self.db
             .with_conn_mut(|c| restore_many_items(c, items))
             .unwrap();
     }
 
-    fn delete_for_good(&self) {
+    pub(super) fn delete_for_good(&self) {
         self.db.with_conn_mut(trash::empty).unwrap();
         assert_eq!(self.holds(), [""; 0]);
     }
 
     /// Every row by its path, with `!` in front when it is in the trash.
-    fn holds(&self) -> Vec<String> {
+    pub(super) fn holds(&self) -> Vec<String> {
         self.db
             .with_conn(|c| {
                 let mut stmt = c.prepare(
@@ -130,12 +130,12 @@ impl<'a> Device<'a> {
             .unwrap()
     }
 
-    fn change(&self, sql: &str) {
+    pub(super) fn change(&self, sql: &str) {
         self.db.with_conn(|c| Ok(c.execute_batch(sql)?)).unwrap();
     }
 
     /// The image in the note N, by the id its body names.
-    fn image(&self) -> Vec<u8> {
+    pub(super) fn image(&self) -> Vec<u8> {
         self.db
             .with_conn(|c| {
                 let body: String =
@@ -146,7 +146,7 @@ impl<'a> Device<'a> {
             .unwrap()
     }
 
-    fn unsent(&self) -> i64 {
+    pub(super) fn unsent(&self) -> i64 {
         self.db
             .with_conn(|c| {
                 Ok(c.query_row(
@@ -182,7 +182,7 @@ fn trashed<'a, const N: usize>(account: &'a (Account, String)) -> [Device<'a>; N
 }
 
 /// Sync until nobody has anything to send, and check that all hold `paths`.
-fn all_hold(devices: &[&Device], paths: &[&str]) {
+pub(super) fn all_hold(devices: &[&Device], paths: &[&str]) {
     for _ in 0..3 {
         for device in devices {
             device.sync();

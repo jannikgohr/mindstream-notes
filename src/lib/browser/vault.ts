@@ -11,6 +11,7 @@ import {
   clearBrowserTestRecovery
 } from './recovery';
 import type { BrowserCommand, BrowserRequest } from './commands';
+import { emit } from '../api/events';
 import type { UpdateNoteInput } from '../api/notes';
 import type { SearchFilters } from '../api/search';
 import { isBrowserDemo } from './demo';
@@ -282,6 +283,7 @@ async function openVault(): Promise<BrowserStorageClient> {
   }
   client = connection;
   connection.onChange = () => changeListener?.();
+  connection.onPulled = () => void emit('tree-pulled', null);
   rememberLastVault();
   askIfCarriedOverReload();
   return connection;

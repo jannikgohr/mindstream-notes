@@ -35,7 +35,7 @@ fn dirty(db: &Db, id: &str) -> bool {
 }
 
 pub(super) fn run_ok(db: &Db, account: &Account, username: &str) -> SyncDelta {
-    match run(db, account, Some(username), None) {
+    match run(db, account, Some(username), None, &|| {}) {
         Ok(delta) => delta,
         Err(RunError::Unreachable(detail)) => panic!("server unreachable: {detail}"),
         Err(RunError::Failed(err)) => panic!("sync failed: {err}"),

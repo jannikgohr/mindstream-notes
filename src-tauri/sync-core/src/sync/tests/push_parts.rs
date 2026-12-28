@@ -113,12 +113,12 @@ fn an_upload_that_was_cut_off_goes_on_where_it_stopped() {
     let here = device_with(PART_ITEMS + 200);
     before_the_second_request(|| limit_bodies(Some((0, Refusal::Cut))));
     requests(|| {
-        assert!(run(&here, &account, Some(&username), Some(&seal)).is_err());
+        assert!(run(&here, &account, Some(&username), Some(&seal), &|| {}).is_err());
     });
     assert_eq!(count(&here, UNSENT), 200);
 
     let sent = requests(|| {
-        let Ok(delta) = run(&here, &account, Some(&username), Some(&seal)) else {
+        let Ok(delta) = run(&here, &account, Some(&username), Some(&seal), &|| {}) else {
             panic!("the next sync failed");
         };
         assert_eq!(delta.report.notes_pulled, 0);

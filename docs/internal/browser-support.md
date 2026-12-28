@@ -269,7 +269,7 @@ secret, as in the app.
 **Around a sync.** `src/lib/browser/account.ts` takes the place of the app's
 Rust scheduler and events: it runs the schedule while the tab is open, emits
 `sync-completed`, `sync-unreachable`, `sync-incompatible` and `session-ended`
-on the page's event bus, and flushes the editors' pending saves first, so
+on the page's event bus (`tree-pulled` comes from `vault.ts`), and flushes the editors' pending saves first, so
 **Sync now** sends what is on screen. No change feed reaches a browser (the
 feed takes the session token in a header), so the invitations are listed again
 after each sync, and what other devices change arrives at the next tick, or

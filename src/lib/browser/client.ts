@@ -36,6 +36,8 @@ export class BrowserStorageClient {
   onProgress?: (progress: ImportProgressMessage) => void;
   /** Called when a request left something for a sync to send. */
   onChange?: () => void;
+  /** Called while a sync runs, when it brought folders or notes. */
+  onPulled?: () => void;
   /** Called once when the worker stops, for whatever reason. */
   onClose?: () => void;
 
@@ -56,6 +58,10 @@ export class BrowserStorageClient {
       }
       if ('changed' in response) {
         this.onChange?.();
+        return;
+      }
+      if ('pulled' in response) {
+        this.onPulled?.();
         return;
       }
       const pending = this.pending.get(response.id);

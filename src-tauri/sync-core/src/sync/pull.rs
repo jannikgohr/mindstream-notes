@@ -66,6 +66,9 @@ pub(super) struct SpacePull<'a> {
     pub(super) root: Option<ShareTop<'a>>,
     /// Opens the room keys kept here. Without it, every note is fetched.
     pub(super) seal: Option<&'a room_keys::Seal>,
+    /// Told of what has arrived, see [`SyncDelta::show`]. `None` for a space
+    /// that is shown once it is all here.
+    pub(super) pulled: Option<&'a dyn Fn()>,
 }
 
 /// What an item is, read from the type in its metadata.
@@ -298,6 +301,7 @@ pub(super) async fn settle_held(
                 .as_ref()
                 .map(|(id, owned)| ShareTop { id, owned: *owned }),
             seal: None,
+            pulled: None,
         };
         let mut applier = Applier::new(db, &pull, delta);
         for kind in ItemKind::IN_ORDER {
@@ -599,6 +603,8 @@ struct Outcome {
     room_keys: Vec<(String, Vec<u8>, String, String)>,
     notes: Vec<String>,
     assets: Vec<String>,
+    /// A folder or note was deleted.
+    deleted: bool,
     reads_again: bool,
 }
 
@@ -824,6 +830,7 @@ impl<'a> Applier<'a> {
     fn note_deletes(&mut self, listed: &[Vec<Listed>]) -> AppResult<()> {
         let space = spaces::id(self.space.scope);
         let deleted = &mut self.delta.deleted;
+        let hold_tree = &mut self.delta.hold_tree;
         self.db.with_conn(|c| {
             let wire = super::claim::wire_space(c, self.space.scope)?;
             for (kind, table) in [(ItemKind::Folder, "collections"), (ItemKind::Note, "notes")] {
@@ -846,8 +853,11 @@ impl<'a> Applier<'a> {
                         let id: Option<String> = of_item
                             .query_row(params![space, item.uid(), kind_of(table)], |r| r.get(0))
                             .optional()?;
-                        let id = id.or_else(|| waiting.get(item.uid()).cloned());
-                        deleted.extend(id.map(|id| (table, id)));
+                        let Some(id) = id.or_else(|| waiting.get(item.uid()).cloned()) else {
+                            continue;
+                        };
+                        *hold_tree |= leaves_rows_astray(c, kind, item, &id)?;
+                        deleted.insert((table, id));
                     }
                 }
             }
@@ -911,7 +921,16 @@ impl<'a> Applier<'a> {
             repair_folder_parents(self.db, &self.folders)?;
             self.folders.clear();
         }
-        Ok(())
+        self.show()
+    }
+
+    /// Say that more has arrived. Not while folders come, which are in their
+    /// places only once all are here.
+    fn show(&mut self) -> AppResult<()> {
+        match self.space.pulled {
+            Some(pulled) => self.delta.show(self.db, pulled),
+            None => Ok(()),
+        }
     }
 
     /// The kind of an item, from its metadata. One whose metadata does not
@@ -992,6 +1011,9 @@ impl<'a> Applier<'a> {
                     // Whoever waited may have written one of the others.
                     for later in &mut ready {
                         later.look_up_history(self.db);
+                    }
+                    if kind != ItemKind::Folder {
+                        self.show()?;
                     }
                     continue;
                 };
@@ -1084,6 +1106,7 @@ impl<'a> Applier<'a> {
             return done;
         }
         self.delta.report = out.report;
+        self.delta.to_show |= out.deleted || !(out.notes.is_empty() && out.folders.is_empty());
         self.delta.unfiled.extend(out.unfiled);
         self.delta.notes_pulled_ids.extend(out.notes);
         self.delta.assets_pulled_ids.extend(out.assets);
@@ -1121,6 +1144,23 @@ async fn let_others_in() {
 /// In the app they come in by themselves, see [`Db::wanted`].
 #[cfg(not(target_arch = "wasm32"))]
 fn let_others_in() {}
+
+/// Whether the delete `item` takes the row `id` off the place it has before
+/// the pull knows its next: one moved to another space is gone until that
+/// space is pulled, and what is in a deleted folder is at the top until its
+/// own delete comes.
+fn leaves_rows_astray(conn: &Connection, kind: ItemKind, item: &Item, id: &str) -> AppResult<bool> {
+    if quarantine::kind_of(item).is_ok_and(|(_, meta)| meta.moved_to.is_some()) {
+        return Ok(true);
+    }
+    Ok(kind == ItemKind::Folder
+        && conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM notes WHERE parent_collection_id = ?1)
+                 OR EXISTS(SELECT 1 FROM collections WHERE parent_collection_id = ?1)",
+            params![id],
+            |r| r.get(0),
+        )?)
+}
 
 /// Write one pulled item. `note_waits` says that a note of the space was
 /// refused before.
@@ -1163,6 +1203,7 @@ fn write(
         // Counted once every space is pulled, see `count_deleted`.
         Body::Deleted => {
             let fate = Fate::of(&meta);
+            out.deleted |= matches!(kind, ItemKind::Folder | ItemKind::Note);
             match kind {
                 ItemKind::Folder => apply_remote_delete(c, "collections", uid, scope, &fate)?,
                 ItemKind::Note => apply_remote_delete(c, "notes", uid, scope, &fate)?,

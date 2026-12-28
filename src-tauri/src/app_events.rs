@@ -23,6 +23,7 @@ pub enum AppEvent {
     SyncIncompatible,
     SyncUnreachable,
     TrayNoteCreated,
+    TreePulled,
     UiSettingsChanged,
     UpdateFailed,
 }
@@ -50,6 +51,7 @@ impl AppEvent {
             Self::SyncIncompatible => "sync-incompatible",
             Self::SyncUnreachable => "sync-unreachable",
             Self::TrayNoteCreated => "tray-note-created",
+            Self::TreePulled => "tree-pulled",
             Self::UiSettingsChanged => "ui-settings-changed",
             Self::UpdateFailed => "update-failed",
         }
@@ -85,6 +87,7 @@ mod tests {
             (AppEvent::SyncIncompatible, "sync-incompatible"),
             (AppEvent::SyncUnreachable, "sync-unreachable"),
             (AppEvent::TrayNoteCreated, "tray-note-created"),
+            (AppEvent::TreePulled, "tree-pulled"),
             (AppEvent::UiSettingsChanged, "ui-settings-changed"),
             (AppEvent::UpdateFailed, "update-failed"),
         ];
