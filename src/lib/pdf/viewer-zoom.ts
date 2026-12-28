@@ -7,7 +7,7 @@
  * point means converting that point to a page-relative anchor before the
  * layout changes and scrolling back to it after — so the anchor maths and
  * the scroll maths cannot sensibly be separated. The same anchor holds the
- * view when a page's real size replaces the guess.
+ * view when a page's real size replaces the guess, or when the pane resizes.
  *
  * The gesture bookkeeping is private to the controller; only the values
  * the viewer renders (zoom, mode, menu state) live in the component and
@@ -76,14 +76,23 @@ export function createViewerZoom(ctx: ViewerZoomContext) {
   let scrollRestFrame = 0;
 
   function setFixedZoom(value: number) {
-    ctx.zoomMode = 'fixed';
-    ctx.zoom = clampZoom(value);
+    const hold = holdAtMiddle();
     ctx.zoomMenuOpen = false;
+    void zoomHolding(() => {
+      ctx.zoomMode = 'fixed';
+      ctx.zoom = clampZoom(value);
+    }, hold);
   }
 
   function setFitWidthZoom() {
-    ctx.zoomMode = 'fit-width';
+    const hold = holdAtMiddle();
     ctx.zoomMenuOpen = false;
+    void zoomHolding(
+      () => {
+        ctx.zoomMode = 'fit-width';
+      },
+      hold && { ...hold, x: null }
+    );
     scheduleHorizontalCenter();
   }
 

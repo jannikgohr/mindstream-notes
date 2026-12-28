@@ -1573,7 +1573,9 @@
       // Drives fit-width placeholder sizing reactively. Without this,
       // placeholder dimensions go stale on window resize even though the
       // canvases redraw fine via the renderVersion bump.
-      containerWidth = node.clientWidth;
+      void viewerZoom.holdWhile(() => {
+        containerWidth = node.clientWidth;
+      });
     });
     resizeObserver.observe(node);
   });

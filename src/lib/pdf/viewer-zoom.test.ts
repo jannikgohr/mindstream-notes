@@ -753,6 +753,29 @@ describe('holding the view while pages change size', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  it('keeps the middle of the view when zooming with the buttons', async () => {
+    const { container, zoom, middle } = pageColumn(Array(50).fill(842));
+    container.scrollTop = 21_500;
+    const before = middle();
+
+    zoom.zoomBy(1.2);
+    await flush();
+
+    expect(middle().page).toBe(before.page);
+    expect(middle().ratio).toBeCloseTo(before.ratio);
+  });
+
+  it('comes back to the top after zooming out and in again there', async () => {
+    const { container, zoom } = pageColumn(Array(5).fill(842));
+
+    zoom.zoomBy(0.5);
+    await flush();
+    zoom.zoomBy(2);
+    await flush();
+
+    expect(container.scrollTop).toBe(0);
+  });
+
   it('stays on the page of a jump while real sizes replace the guess', async () => {
     const heights = Array(50).fill(792);
     const { zoom, pageTop } = pageColumn(heights);

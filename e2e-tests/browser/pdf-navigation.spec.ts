@@ -50,6 +50,22 @@ const pageTop = (page: Page, number: number) =>
     )
   );
 
+/** The page under the middle of the view, and how far down it in percent. */
+const middle = (page: Page) =>
+  page.locator('.pdf-page-scroller').evaluate((scroller) => {
+    const view = scroller.getBoundingClientRect();
+    const y = view.top + scroller.clientHeight / 2;
+    for (const host of scroller.querySelectorAll('.pdf-page-host')) {
+      const rect = host.getBoundingClientRect();
+      if (rect.bottom >= y)
+        return {
+          page: host.closest('figure')!.dataset.pageNumber,
+          percent: Math.round(((y - rect.top) / rect.height) * 100)
+        };
+    }
+    return null;
+  });
+
 /** Resolves once the page is drawn, and so has its real size. */
 async function expectAtTop(page: Page, number: number) {
   await expect(
@@ -88,4 +104,33 @@ test('the page field and the page buttons land on their page', async ({
   await expect(field).toHaveValue(String(PAGES - 1));
   await previous.click();
   await expect(field).toHaveValue(String(PAGES - 2));
+});
+
+test('zooming and fit width keep the middle of the view', async ({ page }) => {
+  const field = page.getByRole('textbox', { name: 'Page number' });
+  await field.fill('41');
+  await field.press('Enter');
+  await expectAtTop(page, 41);
+  const before = await middle(page);
+
+  const zoomLabel = page.getByRole('button', { name: 'Choose zoom' });
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  await expect(zoomLabel).toHaveText('120%');
+  await expect.poll(() => middle(page)).toEqual(before);
+
+  await zoomLabel.click();
+  await page.getByRole('menuitem', { name: '200%' }).click();
+  await expect(zoomLabel).toHaveText('200%');
+  await expect.poll(() => middle(page)).toEqual(before);
+
+  await zoomLabel.click();
+  await page.getByRole('menuitem', { name: 'Fit width' }).click();
+  await expect(zoomLabel).not.toHaveText('200%');
+  await expect.poll(() => middle(page)).toEqual(before);
+
+  await page.getByRole('button', { name: 'Toggle comments' }).click();
+  await expect(
+    page.getByRole('complementary', { name: 'PDF comments' })
+  ).toBeVisible();
+  await expect.poll(() => middle(page)).toEqual(before);
 });
