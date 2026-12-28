@@ -41,6 +41,18 @@ const MAX_TOMBSTONE_META_BYTES: usize = 16 * 1024;
 const ITEM_COLUMNS: &str = "i.uid, i.version, i.encryption_key, i.stoken, \
      r.uid AS rev_uid, r.meta, r.deleted, r.chunk_ids";
 const ITEM_TABLES: &str = "items i JOIN revisions r ON r.item_id = i.id AND r.uid = i.revision_uid";
+/// One page of a collection's items after a cursor. With [`ITEM_TABLES`]
+/// Postgres expects one row in all and may read every revision there is.
+/// Items always have their current revision, so cutting the page before the
+/// join loses none, and `LIMIT 1` holds the join to one lookup per item.
+const ITEMS_AFTER: &str = "FROM (
+         SELECT * FROM items
+         WHERE collection_id = $1 AND stoken > $2 AND ($3 OR NOT is_main)
+         ORDER BY stoken LIMIT $4
+     ) i CROSS JOIN LATERAL (
+         SELECT * FROM revisions WHERE item_id = i.id AND uid = i.revision_uid LIMIT 1
+     ) r
+     ORDER BY i.stoken";
 
 /// What a revision `r` weighs in an answer besides its content, as SQL: its
 /// metadata and the uids of its chunks, each counted as the longest a uid
@@ -685,12 +697,7 @@ pub async fn list_items(
     let mut conn = state.pool.acquire().await?;
     let collection = membership(&mut conn, user.account_id, &collection_uid, false).await?;
 
-    let matching = format!(
-        "FROM {ITEM_TABLES}
-         WHERE i.collection_id = $1 AND i.stoken > $2 AND ($3 OR NOT i.is_main)
-         ORDER BY i.stoken LIMIT $4"
-    );
-    let weights: Vec<i64> = sqlx::query_scalar(&format!("SELECT {ITEM_WEIGHT} {matching}"))
+    let weights: Vec<i64> = sqlx::query_scalar(&format!("SELECT {ITEM_WEIGHT} {ITEMS_AFTER}"))
         .bind(collection.id)
         .bind(since)
         .bind(query.with_collection())
@@ -700,7 +707,7 @@ pub async fn list_items(
     let page = page(&weights, limit, state.config.max_page_bytes);
     room.take(page.weight)?;
     let mut done = page.done;
-    let mut rows: Vec<ItemRow> = sqlx::query_as(&format!("SELECT {ITEM_COLUMNS} {matching}"))
+    let mut rows: Vec<ItemRow> = sqlx::query_as(&format!("SELECT {ITEM_COLUMNS} {ITEMS_AFTER}"))
         .bind(collection.id)
         .bind(since)
         .bind(query.with_collection())
@@ -1811,6 +1818,8 @@ pub async fn transaction(
 mod tests {
     use std::time::Duration;
 
+    use sqlx::Row;
+
     use super::*;
 
     /// The property every cursor depends on. If a second writer could take a
@@ -1842,5 +1851,84 @@ mod tests {
         first.commit().await.unwrap();
         let second_number = second.await.unwrap();
         assert!(second_number >= first_number + 3);
+    }
+
+    /// A page looks up the revisions of its own items and no others, with
+    /// whatever plan Postgres picks. Joined the plain way it goes through
+    /// every item after the cursor, or every revision on the server.
+    #[tokio::test]
+    async fn a_page_of_items_reads_only_its_own_revisions() {
+        fn revision_reads(plan: &serde_json::Value) -> i64 {
+            let number = |name| plan[name].as_i64().unwrap_or(0);
+            let own = if plan["Relation Name"] == "revisions" {
+                number("Actual Loops") * (number("Actual Rows") + number("Rows Removed by Filter"))
+            } else {
+                0
+            };
+            let inner = plan["Plans"].as_array().into_iter().flatten();
+            own + inner.map(revision_reads).sum::<i64>()
+        }
+
+        let pool = crate::testing::pool().await;
+        let mut tx = pool.begin().await.unwrap();
+        let collection: i64 = sqlx::query_scalar(
+            "WITH owner AS (
+                 INSERT INTO accounts (username, username_key, email, version, salt,
+                                       login_pubkey, pubkey, encrypted_content)
+                 VALUES ($1, $1, '', 1, '', '', '', '') RETURNING id
+             )
+             INSERT INTO collections (uid, owner_id, stoken, format)
+             SELECT $1, id, 0, 1 FROM owner RETURNING id",
+        )
+        .bind(crate::blob::BlobStore::new_key("plan"))
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+        sqlx::query(
+            "WITH made AS (
+                 INSERT INTO items (collection_id, uid, version, revision_uid, stoken)
+                 SELECT $1, 'i' || n, 1, 'r' || n, n FROM generate_series(1, 40) n
+                 RETURNING id, revision_uid, stoken
+             )
+             INSERT INTO revisions (item_id, uid, meta, deleted, chunk_ids, stoken)
+             SELECT id, revision_uid, '', false, '{}', stoken FROM made",
+        )
+        .bind(collection)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+
+        sqlx::raw_sql(&format!(
+            "PREPARE page_of_items (bigint, bigint, bool, bigint) AS
+             SELECT {ITEM_COLUMNS} {ITEMS_AFTER}"
+        ))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        // Told to avoid one lookup per item, Postgres takes any other plan the
+        // statement leaves open, whatever its statistics say.
+        sqlx::raw_sql("SET LOCAL enable_nestloop = off; SET LOCAL enable_seqscan = off")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        for mode in ["force_custom_plan", "force_generic_plan"] {
+            sqlx::raw_sql(&format!("SET LOCAL plan_cache_mode = {mode}"))
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            let row = sqlx::raw_sql(&format!(
+                "EXPLAIN (ANALYZE, FORMAT JSON) EXECUTE page_of_items ({collection}, 10, false, 5)"
+            ))
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+            let plan: String = row.try_get_unchecked(0).unwrap();
+            let plan: serde_json::Value = serde_json::from_str(&plan).unwrap();
+            assert_eq!(revision_reads(&plan[0]["Plan"]), 5, "{mode}: {plan:#}");
+        }
+        sqlx::raw_sql("DEALLOCATE page_of_items")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
     }
 }

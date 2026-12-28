@@ -1345,3 +1345,102 @@ async fn responses_are_held_to_the_room_the_server_has() {
     assert_eq!(body.len() as u64, length);
     assert!(body.len() > PAGE / 2, "only {} bytes", body.len());
 }
+
+/// What a list answers with: the uids of its items in order, whether each is
+/// deleted, the cursor, and whether that is all.
+async fn list_page(
+    device: &Device,
+    collection: &str,
+    query: &str,
+) -> (Vec<(String, String, bool)>, Option<String>, bool) {
+    #[derive(Deserialize)]
+    struct Listed {
+        data: Vec<ListedItem>,
+        stoken: Option<String>,
+        done: bool,
+    }
+    #[derive(Deserialize)]
+    struct ListedItem {
+        uid: String,
+        content: ListedRevision,
+    }
+    #[derive(Deserialize)]
+    struct ListedRevision {
+        uid: String,
+        deleted: bool,
+    }
+    let path = format!("/collection/{collection}/item/?prefetch=medium&{query}");
+    let (status, body) = device.call_bytes::<()>(Method::GET, &path, None).await;
+    assert_eq!(status, 200);
+    let listed: Listed = rmp_serde::from_slice(&body).unwrap();
+    let items = listed
+        .data
+        .into_iter()
+        .map(|item| (item.uid, item.content.uid, item.content.deleted))
+        .collect();
+    (items, listed.stoken, listed.done)
+}
+
+/// A list goes through a collection in the order its items last changed,
+/// each at its current revision, for every member alike. A change that
+/// lands between two pages comes at the end, once.
+#[tokio::test]
+async fn pages_of_items_come_in_the_order_they_last_changed() {
+    let owner = Device::signup(common::server(), "list-order").await;
+    let guest = Device::signup(common::server(), "list-order-guest").await;
+    let collection = owner.create_collection().await;
+    owner.share(&collection, &guest, READ_ONLY).await;
+
+    let uids: Vec<String> = (0..7).map(|_| new_uid()).collect();
+    let mut current = Vec::new();
+    let write = async |uid: &String, deleted: bool| {
+        let item = revision(uid, deleted, Vec::new());
+        let row = (uid.clone(), item.content.uid.clone(), deleted);
+        assert_eq!(push(&owner, &collection, vec![item]).await.0, 200);
+        row
+    };
+    for uid in &uids {
+        current.push(write(uid, false).await);
+    }
+    // Item 1 has three revisions, 3 is deleted.
+    for (at, deleted) in [(1, false), (3, true), (1, false)] {
+        let row = write(&uids[at], deleted).await;
+        current.retain(|(uid, ..)| *uid != uids[at]);
+        current.push(row);
+    }
+
+    for device in [&owner, &guest] {
+        let (first, cursor, done) = list_page(device, &collection, "limit=3").await;
+        assert_eq!((&first[..], done), (&current[..3], false));
+        let cursor = format!("limit=4&stoken={}", cursor.unwrap());
+        let (rest, end, done) = list_page(device, &collection, &cursor).await;
+        assert_eq!((&rest[..], done), (&current[3..], true));
+        // Nothing after the last page, and the cursor stays.
+        let after = format!("limit=4&stoken={}", end.clone().unwrap());
+        let nothing = list_page(device, &collection, &after).await;
+        assert_eq!(nothing, (Vec::new(), end, true));
+    }
+    let (all, _, done) = list_page(&owner, &collection, "limit=20&withCollection=true").await;
+    assert_eq!((all[0].0.as_str(), done), (collection.as_str(), true));
+    assert_eq!(all[1..], current);
+
+    // One item that was listed and one that was not change after the first
+    // page. Both come once more, at the end.
+    let (first, cursor, _) = list_page(&owner, &collection, "limit=3").await;
+    let (listed, unlisted) = (first[0].0.clone(), current[4].0.clone());
+    let mut rest: Vec<_> = current[3..].to_vec();
+    rest.retain(|(uid, ..)| *uid != unlisted);
+    rest.push(write(&unlisted, false).await);
+    rest.push(write(&listed, true).await);
+    let mut seen = Vec::new();
+    let mut cursor = cursor.unwrap();
+    loop {
+        let page = list_page(&owner, &collection, &format!("limit=2&stoken={cursor}")).await;
+        seen.extend(page.0);
+        cursor = page.1.unwrap();
+        if page.2 {
+            break;
+        }
+    }
+    assert_eq!(seen, rest);
+}
