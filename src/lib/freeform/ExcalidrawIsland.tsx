@@ -10,7 +10,6 @@ import './asset-path';
 import {
   Excalidraw,
   CaptureUpdateAction,
-  MainMenu,
   languages
 } from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
@@ -40,6 +39,8 @@ import {
   withoutGeneratedHtml
 } from './embed-policy';
 import EmbedPlaceholder from './EmbedPlaceholder';
+import CanvasMenu from './CanvasMenu';
+import { keepOutOtherDrawings } from './separate-drawings';
 import {
   fileDropZoneFor,
   filesClaimedByZone,
@@ -250,6 +251,17 @@ export default function ExcalidrawIsland({
     return () => root.removeEventListener('pointerdown', onPointerDown, true);
   }, [apiReady, penMode]);
 
+  useEffect(() => {
+    const root = rootRef.current;
+    const api = apiRef.current;
+    if (!apiReady || !root || !api) return;
+    return keepOutOtherDrawings(root, api);
+  }, [apiReady]);
+
+  const focusCanvas = useCallback(() => {
+    rootRef.current?.querySelector<HTMLElement>('.excalidraw')?.focus();
+  }, []);
+
   // Excalidraw renders this result in place of the embed's iframe, falling
   // back to its own iframe on null. Deciding here rather than in
   // validateEmbeddable also covers a link a collaborator changes later:
@@ -371,15 +383,7 @@ export default function ExcalidrawIsland({
           }
         }}
       >
-        {/* Excalidraw's stock menu, minus its "Excalidraw links" group
-            (GitHub, X, Discord), which has no place in a notes app. */}
-        <MainMenu>
-          <MainMenu.DefaultItems.SearchMenu />
-          <MainMenu.DefaultItems.Help />
-          <MainMenu.DefaultItems.ClearCanvas />
-          <MainMenu.Separator />
-          <MainMenu.DefaultItems.ChangeCanvasBackground />
-        </MainMenu>
+        <CanvasMenu apiRef={apiRef} focusCanvas={focusCanvas} />
       </Excalidraw>
     </div>
   );
