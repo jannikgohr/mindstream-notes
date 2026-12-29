@@ -85,6 +85,8 @@
     allowedEmbedHosts
   } from '$lib/freeform/embed-allowed-hosts';
   import { i18n, tUi, tUiFormat } from '$lib/settings/i18n.svelte';
+  import LoadingCover from './LoadingCover.svelte';
+  import { waitSign } from '$lib/wait-sign.svelte';
   import { trackDrawingSelection } from '$lib/freeform/drawing-selection';
 
   interface Props {
@@ -127,6 +129,9 @@
     'idle'
   );
   let loading = $state(true);
+  /** The drawing is on screen. Its live room can still be on the way. */
+  let mounted = $state(false);
+  const loadingSign = waitSign(() => loading && !mounted);
 
   // Mobile auto-fullscreen tracking. `fullscreenAcquired` records
   // whether *this* component pushed the window into fullscreen so
@@ -314,6 +319,7 @@
       };
       localYDoc.on('update', yDocUpdateHandler);
       saveReady = true;
+      mounted = true;
 
       lastSeenPushed = tree.notesById[noteId]?.pushed ?? false;
       await collabSession.setup();
@@ -697,12 +703,8 @@
     column height inside the surrounding flex layout.
   -->
   <div class="relative min-h-0 w-full flex-1">
-    {#if loading}
-      <p
-        class="absolute inset-0 flex items-center justify-center text-sm text-muted-foreground"
-      >
-        {tUi('editor.freeform.loading')}
-      </p>
+    {#if loadingSign.shown}
+      <LoadingCover label={tUi('editor.freeform.loading')} />
     {:else if loadError}
       <p
         class="absolute inset-0 flex items-center justify-center px-2 text-sm text-destructive"

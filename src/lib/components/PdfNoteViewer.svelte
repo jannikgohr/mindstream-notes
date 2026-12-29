@@ -16,7 +16,6 @@
     ChevronRight,
     FileText,
     Highlighter,
-    Loader2,
     MessageSquarePlus,
     MessagesSquare,
     Palette,
@@ -65,6 +64,8 @@
   import PageOverlayScrollbar from '$lib/layout/page-overlay-scrollbar.svelte';
   import { getSettingValue } from '$lib/settings/store.svelte';
   import { prefersReducedMotion } from '$lib/reduce-motion.svelte';
+  import LoadingCover from './LoadingCover.svelte';
+  import { waitSign } from '$lib/wait-sign.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
   import { exportAnnotatedPdfNote } from '$lib/note-exporters/pdf';
   import FindBar from '$lib/components/FindBar.svelte';
@@ -185,6 +186,7 @@
   let destroyed = false;
   let pageNumbers = $state<number[]>([]);
   let loading = $state(true);
+  const loadingSign = waitSign(() => loading);
   let error = $state<string | null>(null);
   let renderVersion = $state(0);
   let renderVersionCounter = 0;
@@ -2151,18 +2153,15 @@
   </div>
 {/snippet}
 
+{#snippet loadingCover()}
+  {#if loadingSign.shown}<LoadingCover label={tUi('pdf.loading')} />{/if}
+{/snippet}
+
 <div
   bind:this={hostEl}
   class="relative flex h-full w-full flex-col overflow-hidden bg-background"
 >
-  {#if loading}
-    <div
-      class="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"
-    >
-      <Loader2 class="size-4 animate-spin" aria-hidden="true" />
-      <span>{tUi('pdf.loading')}</span>
-    </div>
-  {:else if error}
+  {#if error}
     <div
       class="flex h-full items-center justify-center gap-2 p-6 text-sm text-destructive"
     >
@@ -2170,7 +2169,11 @@
       <span>{error}</span>
     </div>
   {:else}
-    <div class="shrink-0 border-b border-border bg-background">
+    <div
+      class="shrink-0 border-b border-border bg-background"
+      class:opacity-50={loading && loadingSign.shown}
+      inert={loading}
+    >
       <Toolbar
         bind:ref={toolbarScrollEl}
         dense
@@ -2358,7 +2361,10 @@
                 }
               }}
             />
-            <span class="shrink-0 whitespace-nowrap tabular-nums">
+            <span
+              class="shrink-0 whitespace-nowrap tabular-nums"
+              class:invisible={loading}
+            >
               {tUi('pdf.page.totalLabel').replace(
                 '{total}',
                 String(pageNumbers.length)
@@ -2378,7 +2384,11 @@
       </Toolbar>
       <ToolbarScrollbar target={toolbarScrollEl} />
     </div>
+  {/if}
 
+  {#if loading}
+    <div class="relative flex-1">{@render loadingCover()}</div>
+  {:else if !error}
     {#if searchOpen}
       <FindBar
         bind:this={searchBar}
@@ -2393,7 +2403,8 @@
       />
     {/if}
 
-    <div class="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+    <div class="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+      {@render loadingCover()}
       {#if navigatorOpen && pdfDoc}
         <PdfNavigatorSidebar
           {pdfDoc}

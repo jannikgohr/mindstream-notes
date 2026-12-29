@@ -22,6 +22,7 @@
   import { Button } from '$lib/components/ui/button';
   import { i18n, tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import { deviceLabel, formatDeviceTime, orderDevices } from './devices';
+  import { waitSign } from '$lib/wait-sign.svelte';
   import { describeRefusal } from './refusal';
 
   interface Props {
@@ -36,6 +37,7 @@
   /** The id being signed out, or 'others' for all of them at once. */
   let ending = $state<number | 'others' | null>(null);
   let error = $state<string | null>(null);
+  const loadingSign = waitSign(() => devices === null && !error);
 
   const others = $derived((devices ?? []).filter((device) => !device.current));
 
@@ -78,10 +80,12 @@
     </p>
   </div>
 
-  {#if devices === null && !error}
-    <div class="flex items-center gap-2 text-xs text-muted-foreground">
-      <Loader2 class="size-3.5 animate-spin" />
-      {tUi('account.security.loading')}
+  {#if loadingSign.shown || (devices === null && !error)}
+    <div class="flex h-4 items-center gap-2 text-xs text-muted-foreground">
+      {#if loadingSign.shown}
+        <Loader2 class="size-3.5 animate-spin" />
+        {tUi('account.security.loading')}
+      {/if}
     </div>
   {:else if devices}
     <ul class="@container grid grid-cols-1 gap-1.5">

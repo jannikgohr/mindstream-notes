@@ -26,6 +26,7 @@
   import { tUi } from '$lib/settings/i18n.svelte';
   import { explainSaveFailure } from '$lib/notes/save-failures';
   import { getNoteStatus, saveFailures } from '$lib/stores/note-status.svelte';
+  import { waitSign } from '$lib/wait-sign.svelte';
 
   interface Props {
     noteId?: string | null;
@@ -39,6 +40,7 @@
   // reads Svelte 5 tracks under the runes.
   const status = $derived(getNoteStatus(noteId));
   const failed = $derived(noteId && saveFailures[noteId] ? noteId : null);
+  const savingSign = waitSign(() => status.savingState === 'saving');
 </script>
 
 <div class="flex items-center gap-1.5 px-1 text-muted-foreground">
@@ -91,14 +93,14 @@
       use:tooltip={tUi('editor.saveFailed.why')}
       onclick={() => void explainSaveFailure(failed)}
     >
-      {#if status.savingState === 'saving'}
+      {#if savingSign.shown}
         <Loader2 class="size-3.5 animate-spin" aria-hidden="true" />
       {:else}
         <AlertCircle class="size-3.5" aria-hidden="true" />
       {/if}
       {tUi('editor.status.error')}
     </button>
-  {:else if status.savingState === 'saving'}
+  {:else if savingSign.shown && status.savingState !== 'error'}
     <span
       class="inline-flex"
       use:tooltip={tUi('editor.status.saving')}
@@ -106,7 +108,7 @@
     >
       <Loader2 class="size-3.5 animate-spin" aria-hidden="true" />
     </span>
-  {:else if status.savingState === 'pending'}
+  {:else if status.savingState === 'pending' || status.savingState === 'saving'}
     <span
       class="inline-flex"
       use:tooltip={tUi('editor.status.editing')}
