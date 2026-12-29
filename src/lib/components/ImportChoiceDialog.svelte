@@ -11,8 +11,8 @@
   import { Button } from '$lib/components/ui/button';
   import { importChoiceQueue } from './import-choice-dialog.svelte';
   import type { ImportChoice } from './import-choice-dialog.svelte';
-  import { tUi } from '$lib/settings/i18n.svelte';
-  import { formatBytes } from '$lib/utils';
+  import { formatNumber, tUi } from '$lib/settings/i18n.svelte';
+  import { formatBytes } from '$lib/byte-size';
 
   const current = $derived(importChoiceQueue.items[0] ?? null);
 
@@ -69,14 +69,14 @@
           <div class="text-muted-foreground">
             {tUi('data.import.row.notes')}
           </div>
-          <div>{current.preview.backup_counts.notes}</div>
-          <div>{current.preview.current_counts.notes}</div>
+          <div>{formatNumber(current.preview.backup_counts.notes)}</div>
+          <div>{formatNumber(current.preview.current_counts.notes)}</div>
 
           <div class="text-muted-foreground">
             {tUi('data.import.row.folders')}
           </div>
-          <div>{current.preview.backup_counts.folders}</div>
-          <div>{current.preview.current_counts.folders}</div>
+          <div>{formatNumber(current.preview.backup_counts.folders)}</div>
+          <div>{formatNumber(current.preview.current_counts.folders)}</div>
 
           <div class="text-muted-foreground">
             {tUi('data.import.row.assets')}

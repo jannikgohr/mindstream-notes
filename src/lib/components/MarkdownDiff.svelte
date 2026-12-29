@@ -1,6 +1,6 @@
 <script lang="ts">
   import { lineDiff, diffStats, type DiffOp } from '$lib/diff/line-diff';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { formatNumber, tUi } from '$lib/settings/i18n.svelte';
 
   interface Props {
     /** Source text for the comparison. */
@@ -20,11 +20,12 @@
 
 <div class="text-xs">
   <p class="mb-2 text-[11px] text-muted-foreground">
-    <span class="text-diff-add">+{stats.added} {tUi('history.diff.added')}</span
+    <span class="text-diff-add"
+      >+{formatNumber(stats.added)} {tUi('history.diff.added')}</span
     >
     ·
     <span class="text-diff-remove"
-      >−{stats.removed} {tUi('history.diff.removed')}</span
+      >−{formatNumber(stats.removed)} {tUi('history.diff.removed')}</span
     >
   </p>
   {#if ops.length === 0}

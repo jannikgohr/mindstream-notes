@@ -26,7 +26,7 @@
   import { listen, TauriEventName } from '$lib/api/events';
   import { tUi } from '$lib/settings/i18n.svelte';
   import { tree } from '$lib/stores/tree.svelte';
-  import { formatBytes } from '$lib/utils';
+  import { formatBytes } from '$lib/byte-size';
   import { importNotesQueue } from './import-notes-dialog.svelte';
   import { importActivity } from '$lib/storage/import-activity.svelte';
   import {

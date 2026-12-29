@@ -2,7 +2,7 @@
   /** A vault's account and note count, as its summary last recorded them. */
   import { Cloud, FileText, HardDrive } from '@lucide/svelte';
   import type { VaultSummary } from '$lib/api/vault-summary';
-  import { i18n, tUi, tUiCount, tUiFormat } from '$lib/settings/i18n.svelte';
+  import { tUi, tUiCount, tUiFormat } from '$lib/settings/i18n.svelte';
 
   let {
     summary,
@@ -18,10 +18,7 @@
   }
 
   const notes = $derived(
-    summary &&
-      tUiCount('vault.preview.notes', summary.notes, {
-        count: new Intl.NumberFormat(i18n.language).format(summary.notes)
-      })
+    summary && tUiCount('vault.preview.notes', summary.notes)
   );
 </script>
 

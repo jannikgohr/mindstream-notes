@@ -4,7 +4,7 @@
   import FilterChip from '$lib/components/filter-chips/FilterChip.svelte';
   import FilterGroup from '$lib/components/filter-chips/FilterGroup.svelte';
   import FilterStrip from '$lib/components/filter-chips/FilterStrip.svelte';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import type { KanbanSearchFilters } from '$lib/kanban/kanban-search';
   import type {
     KanbanColumnData,
@@ -53,9 +53,10 @@
   }
 
   const resultLabel = $derived(
-    tUi('editor.kanban.searchResults')
-      .replace('{count}', String(matchCount))
-      .replace('{total}', String(totalCount))
+    tUiFormat('editor.kanban.searchResults', {
+      count: matchCount,
+      total: totalCount
+    })
   );
 
   function update(patch: Partial<KanbanSearchFilters>): void {

@@ -196,7 +196,8 @@ export function tUi(key: UiKey): string {
 /**
  * `tUi` with the bundle's `{placeholder}` slots filled from `vars`. A slot
  * with no matching var is left as written, so a missing value shows up in the
- * UI instead of vanishing.
+ * UI instead of vanishing. A number is written the way the language does; pass
+ * a string for one that must stay as it is.
  *
  * Substitution goes through a replacer function on purpose. With a plain
  * string, `String.replace` expands `$&`, `$1` and friends in the replacement,
@@ -211,9 +212,27 @@ export function tUiFormat(
 }
 
 function fill(text: string, vars: Record<string, string | number>): string {
-  return text.replace(/\{(\w+)\}/g, (slot, name: string) =>
-    name in vars ? String(vars[name]) : slot
-  );
+  return text.replace(/\{(\w+)\}/g, (slot, name: string) => {
+    if (!(name in vars)) return slot;
+    const value = vars[name];
+    return typeof value === 'number' ? formatNumber(value) : value;
+  });
+}
+
+const numberFormats = new Map<string, Intl.NumberFormat>();
+
+/** A number as the active language writes it: 12,345.6 or 12.345,6. */
+export function formatNumber(value: number, decimals?: number): string {
+  const key = `${i18n.language}:${decimals}`;
+  let format = numberFormats.get(key);
+  if (!format) {
+    format = new Intl.NumberFormat(i18n.language, {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals
+    });
+    numberFormats.set(key, format);
+  }
+  return format.format(value);
 }
 
 type PluralBase<K> = K extends `${infer Base}.other` ? Base : never;

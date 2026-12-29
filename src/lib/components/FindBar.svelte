@@ -34,7 +34,7 @@
   import type { Component } from 'svelte';
   import { tooltip } from '$lib/actions/tooltip';
   import { Button } from '$lib/components/ui/button';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
 
   interface Props {
     query: string;
@@ -141,9 +141,10 @@
     if (busy) return tUi('find.searching');
     if (!hasQuery) return '';
     if (matchCount === 0) return tUi('find.noResults');
-    return tUi('find.count')
-      .replace('{index}', String(activeIndex + 1))
-      .replace('{total}', String(matchCount));
+    return tUiFormat('find.count', {
+      index: activeIndex + 1,
+      total: matchCount
+    });
   });
 
   function toggleReplace() {
@@ -290,7 +291,7 @@
       </div>
 
       <span
-        class="w-20 shrink-0 px-1 text-right text-[11px] tabular-nums text-muted-foreground"
+        class="min-w-20 shrink-0 whitespace-nowrap px-1 text-right text-[11px] tabular-nums text-muted-foreground"
       >
         {#if busy}
           <Loader2 class="ml-auto size-3 animate-spin" aria-hidden="true" />

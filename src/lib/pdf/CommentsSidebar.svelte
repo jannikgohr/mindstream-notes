@@ -20,7 +20,7 @@
   } from '@lucide/svelte';
   import { Button } from '$lib/components/ui/button';
   import { formatNoteDateTime } from '$lib/date-time';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import {
     browserSpellcheckEnabled,
     usesBrowserSpellcheck
@@ -80,7 +80,7 @@
   );
 
   const withCount = (key: Parameters<typeof tUi>[0], count: number) =>
-    tUi(key).replace('{count}', String(count));
+    tUiFormat(key, { count });
 
   const pageLabel = (page: number) =>
     tUi('pdf.comments.page').replace('{page}', String(page));

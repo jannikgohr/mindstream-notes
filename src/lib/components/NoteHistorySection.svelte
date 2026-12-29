@@ -23,7 +23,7 @@
   import { formatNoteDateTime } from '$lib/date-time';
   import { isMobile } from '$lib/platform';
   import { SectionHeader } from '$lib/components/ui/section-header';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import {
     clearRestoreUndo,
     getNoteHistory,
@@ -423,14 +423,16 @@
       return v.action === 'created' ? '' : tUi('history.magnitudeChanged');
     }
     if (v.words_added !== 0 || v.words_removed !== 0) {
-      return tUi('history.magnitude')
-        .replace('{added}', String(v.words_added))
-        .replace('{removed}', String(v.words_removed));
+      return tUiFormat('history.magnitude', {
+        added: v.words_added,
+        removed: v.words_removed
+      });
     }
     if (v.tokens_added !== 0 || v.tokens_removed !== 0) {
-      return tUi('history.magnitudeTokens')
-        .replace('{added}', String(v.tokens_added))
-        .replace('{removed}', String(v.tokens_removed));
+      return tUiFormat('history.magnitudeTokens', {
+        added: v.tokens_added,
+        removed: v.tokens_removed
+      });
     }
     return v.action === 'created' ? '' : tUi('history.magnitudeMinor');
   }
@@ -581,7 +583,7 @@
       >
         {showAllVersions
           ? tUi('history.showLess')
-          : tUi('history.showAll').replace('{count}', String(versions.length))}
+          : tUiFormat('history.showAll', { count: versions.length })}
       </button>
     {/if}
   {/if}

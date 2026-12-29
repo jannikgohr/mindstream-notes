@@ -32,7 +32,12 @@
     DataResultTone
   } from './export-result-dialog.svelte';
   import { openFolder } from '$lib/api';
-  import { tUi, tUiCount, type UiKey } from '$lib/settings/i18n.svelte';
+  import {
+    tUi,
+    tUiCount,
+    type UiKey,
+    formatNumber
+  } from '$lib/settings/i18n.svelte';
   import { prefersReducedMotion } from '$lib/reduce-motion.svelte';
   import type { Component } from 'svelte';
 
@@ -144,7 +149,7 @@
   function chipValue(chip: DataResultChip): string {
     if (chip.countTextKey) return tUi(chip.countTextKey);
     if (chip.countText) return chip.countText;
-    return String(chip.count ?? 0);
+    return formatNumber(chip.count ?? 0);
   }
 
   function chipLabel(chip: DataResultChip): string {

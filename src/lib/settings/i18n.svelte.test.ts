@@ -186,6 +186,15 @@ describe('tUiCount', () => {
     ).toMatch(/^This folder has 2 open invite links\. ada can't/);
   });
 
+  it('writes numbers the way the language does, and strings as given', () => {
+    expect(tUiCount('metadata.content.wordCount', 12345)).toBe('12,345 words');
+    setLanguage('de');
+    expect(tUiCount('metadata.content.wordCount', 12345)).toBe('12.345 Wörter');
+    expect(tUiFormat('mobile.moveTo.target', { name: '12345' })).toContain(
+      '12345'
+    );
+  });
+
   it("uses the language's own forms, then its other form", () => {
     i18n.language = 'pl';
     i18n.bundle = {

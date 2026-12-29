@@ -35,6 +35,9 @@ language for exactly the forms its rules have: Polish adds `few` and `many`,
 Japanese keeps only `other`. A form a language lacks falls back to its `other`,
 never to English.
 
+`tUiFormat` and `tUiCount` write a number in the language's own form, `12,345`
+or `12.345`. Pass a string for a number that has to stay as it is.
+
 ## Text for one platform
 
 A key with a `:variant` suffix replaces the plain key where the variant applies:
