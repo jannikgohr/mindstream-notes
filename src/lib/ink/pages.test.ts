@@ -102,16 +102,16 @@ describe('explicit ink pages', () => {
       mine.doc.getMap('pdf_form_values').set('name', 'old');
       const version = device(mine);
       const other = device(mine);
-      let receiving = false;
       let answers = 0;
       const connect = (from: InkDocument, to: InkDocument) =>
-        from.doc.on('update', (update: Uint8Array) => {
-          if (receiving) return;
-          if (from === other) answers += 1;
-          receiving = true;
-          to.applyRemoteUpdate(update);
-          receiving = false;
-        });
+        from.doc.on(
+          'update',
+          (update: Uint8Array, _origin, _doc, { local }: Y.Transaction) => {
+            if (!local) return;
+            if (from === other) answers += 1;
+            to.applyRemoteUpdate(update);
+          }
+        );
       connect(mine, other);
       connect(other, mine);
 
