@@ -24,7 +24,9 @@
   import { Search as SearchIcon } from '@jis3r/icons';
   import CuedIcon from '$lib/components/icons/CuedIcon.svelte';
   import { searchNotes, type SearchHit } from '$lib/api';
+  import { toErrorMessage } from '$lib/api/errors';
   import { splitByRanges } from '$lib/api/search-matcher';
+  import LoadFailed from '$lib/components/LoadFailed.svelte';
   import NoteKindIcon from '$lib/components/NoteKindIcon.svelte';
   import FilterChip from '$lib/components/filter-chips/FilterChip.svelte';
   import { formatNoteDateTime } from '$lib/date-time';
@@ -32,7 +34,7 @@
   import { folderPathLabel } from '$lib/notes/folder-path';
   import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
   import { tree } from '$lib/stores/tree.svelte';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import { closeSearch, searchDialog } from './store.svelte';
   import {
     EMPTY_NOTE_SEARCH_FILTERS,
@@ -70,6 +72,9 @@
   let debouncedQuery = $state('');
   let hits = $state<SearchHit[]>([]);
   let loading = $state(false);
+  let failure = $state<string | null>(null);
+  // Counted up to run the same search again.
+  let attempt = $state(0);
   let selectedIndex = $state(0);
   let drawnRows = $state(ROWS_AT_A_TIME);
   let inputEl: HTMLInputElement | null = $state(null);
@@ -275,7 +280,9 @@
   $effect(() => {
     const q = debouncedQuery.trim();
     const wanted = searchFilters;
+    void attempt;
     inflightSeq += 1;
+    failure = null;
     if (!q) {
       hits = [];
       loading = false;
@@ -302,9 +309,16 @@
         if (mine !== inflightSeq) return;
         console.error('[search] failed', err);
         hits = [];
+        failure = toErrorMessage(err);
         loading = false;
       });
   });
+
+  function retry() {
+    attempt += 1;
+    // The button goes away, and the focus with it.
+    inputEl?.focus();
+  }
 
   /**
    * Wipe the previous session's state so the dialog opens clean every
@@ -586,6 +600,12 @@
           />
         {:else if !browsing && (loading || debouncedQuery !== searchText) && rows.length === 0}
           <p class="px-4 py-8 text-center text-sm text-muted-foreground">…</p>
+        {:else if !browsing && failure !== null}
+          <LoadFailed
+            class="items-center px-4 py-8 text-center text-sm"
+            message={tUiFormat('search.failed', { error: failure })}
+            onRetry={retry}
+          />
         {:else if rows.length === 0}
           <p class="px-4 py-8 text-center text-sm text-muted-foreground">
             {#if filtering}
