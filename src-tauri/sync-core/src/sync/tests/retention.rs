@@ -4,7 +4,7 @@
 use mindstream_storage_core::trash;
 use mindstream_storage_core::trash_retention::{self, Retention};
 
-use super::quarantine::signup;
+use super::quarantine::{server_url, shared_space, signup, signup_with_key, sync};
 use super::space_format::run_ok;
 use super::*;
 
@@ -211,5 +211,83 @@ fn a_later_apps_record_is_carried_and_an_unreadable_one_left_alone() {
             assert_eq!(device.sweep(), None);
         }
         assert_eq!(b.record(), record);
+    }
+}
+
+/// Deleting it for good with the notes that are here would leave the rest at
+/// the top, out of the trash.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_trashed_folder_stays_until_a_sync_has_brought_all_its_notes() {
+    for (shared, paused) in [(false, false), (true, false), (true, true)] {
+        let (account, username, key) = signup_with_key("trash-half");
+        let account = (account, username);
+        let (a, b) = (Device::new(&account, None), Device::new(&account, None));
+        let scope = if shared {
+            shared_space(&a.db, &account.0, &account.1, "T")
+        } else {
+            "vault".into()
+        };
+        a.sync();
+        b.sync();
+        let at = mindstream_storage_core::time::now_ms() - 40 * 86_400_000;
+        a.db.with_conn(|c| {
+            c.execute(
+                "INSERT INTO collections (id, name, parent_collection_id, space_id, created,
+                                          modified, trashed_at, moved_at)
+                 VALUES ('F', 'F', ?1, ?2, 1, ?3, ?3, ?3)",
+                params![shared.then_some("T"), scope, at],
+            )?;
+            for i in 0..60 {
+                c.execute(
+                    "INSERT INTO notes (id, title, parent_collection_id, space_id, created, modified)
+                     VALUES (?1, ?1, 'F', ?2, 1, 1)",
+                    params![format!("n{i:02}"), scope],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        a.sync();
+
+        let run_sql = |sql: &str| b.db.with_conn(|c| Ok(c.execute_batch(sql)?)).unwrap();
+        run_sql(
+            "CREATE TRIGGER refuse BEFORE INSERT ON notes
+             WHEN (SELECT COUNT(*) FROM notes) = 30
+             BEGIN SELECT RAISE(ABORT, 'simulated'); END;",
+        );
+        // A share that fails doesn't fail the sync.
+        assert_eq!(sync(&b.db, &account.0, &account.1).is_ok(), shared);
+        assert_eq!(b.sweep(), None, "shared: {shared}");
+        run_sql("DROP TRIGGER refuse");
+        if shared {
+            // Fails again, before the folder comes once more.
+            run_sql(
+                "CREATE TRIGGER refuse BEFORE INSERT ON spaces
+                 BEGIN SELECT RAISE(ABORT, 'simulated'); END;",
+            );
+            b.sync();
+            assert_eq!(b.sweep(), None);
+            run_sql("DROP TRIGGER refuse");
+        }
+        if paused {
+            let client = etebase::Client::new_with_format(
+                "trash-half-newer",
+                &server_url(),
+                format::SPACE_FORMAT + 1,
+            )
+            .unwrap();
+            let newer = Account::login_key(client, &account.1, &key).unwrap();
+            newer.mindstream().raise_format(&scope).unwrap();
+            b.sync();
+            assert_eq!(b.sweep(), None, "the share waits for a newer app");
+            continue;
+        }
+        b.sync();
+        assert_eq!(b.sweep(), Some(1), "shared: {shared}");
+        let left: i64 =
+            b.db.with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0))?))
+                .unwrap();
+        assert_eq!(left, 0);
     }
 }

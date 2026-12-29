@@ -35,6 +35,7 @@ use mindstream_storage_core::asset_links::AssetLinks;
 use super::quarantine::{self, Body};
 use crate::error::from_server;
 use mindstream_storage_core::sync_items::kind_of;
+use mindstream_storage_core::trash_retention;
 
 /// How many items a listing without content asks for at a time. The server
 /// caps what it will send.
@@ -1222,6 +1223,11 @@ fn write(
             ItemKind::Asset | ItemKind::Signature | ItemKind::Favourite => {}
         },
         Body::Folder(payload) => {
+            // Its notes come later, and the clean-up of the trash would
+            // delete it for good with those that are here.
+            if payload.trashed_at.is_some() {
+                trash_retention::forget_reading(c)?;
+            }
             match claim_folder_in(c, payload, uid, etag, scope, space.root, preserve)? {
                 Pulled::Done(payload) => {
                     if let Some(payload) = &payload {
