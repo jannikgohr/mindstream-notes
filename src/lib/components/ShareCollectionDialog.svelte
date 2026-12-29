@@ -11,7 +11,7 @@
     collectionUserCanManageSharing,
     trashedNotesIn
   } from '$lib/stores/note-source.svelte';
-  import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
+  import { tUi, tUiCount } from '$lib/settings/i18n.svelte';
   import {
     closeCollectionShareDialog,
     setShareDialogView,
@@ -216,9 +216,7 @@
 
         {#if trashedGoingAlong > 0}
           <p class="text-xs text-muted-foreground">
-            {tUiFormat('sharing.dialog.trashedNotes', {
-              count: trashedGoingAlong
-            })}
+            {tUiCount('sharing.dialog.trashedNotes', trashedGoingAlong)}
           </p>
         {/if}
 

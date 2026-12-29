@@ -86,7 +86,7 @@
   } from '$lib/edge-auto-scroll';
   import { markNoteSaved, tree } from '$lib/stores/tree.svelte';
   import { getSettingValue } from '$lib/settings/store.svelte';
-  import { i18n, tUi } from '$lib/settings/i18n.svelte';
+  import { i18n, tUi, tUiCount } from '$lib/settings/i18n.svelte';
   import { confirm } from '$lib/components/confirm-dialog.svelte';
   import AppContextMenu from '$lib/components/ContextMenu.svelte';
   import type { MenuItem } from '$lib/components/context-menu-types';
@@ -1141,9 +1141,9 @@
     if (cardCount > 0) {
       const ok = await confirm({
         title: tUi('editor.kanban.deleteListTitle'),
-        message: tUi('editor.kanban.deleteListBody')
-          .replace('{list}', column.label)
-          .replace('{count}', String(cardCount)),
+        message: tUiCount('editor.kanban.deleteListBody', cardCount, {
+          list: column.label
+        }),
         confirmLabel: tUi('editor.kanban.deleteListConfirm'),
         cancelLabel: tUi('editor.kanban.deleteListCancel'),
         destructive: true

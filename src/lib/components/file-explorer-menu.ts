@@ -49,7 +49,7 @@ import {
   moveDestinations
 } from '$lib/stores/move-destinations';
 import { authSession } from '$lib/api/auth.svelte';
-import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
+import { tUi, tUiFormat, tUiCount } from '$lib/settings/i18n.svelte';
 import {
   collectionIsSharedByMe,
   collectionUserCanManageSharing,
@@ -389,7 +389,7 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
             if (
               await confirm({
                 title: tUi('fileTree.confirm.purge.title'),
-                message: tUiFormat('fileTree.confirm.purge.batch', count),
+                message: tUiCount('fileTree.confirm.purge.batch', items.length),
                 confirmLabel: tUi('fileTree.menu.delete'),
                 destructive: true
               })

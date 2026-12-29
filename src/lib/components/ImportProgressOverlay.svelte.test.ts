@@ -28,7 +28,7 @@ describe('ImportProgressOverlay', () => {
     importProgressed({ phase: 'importing', done: 500, total: 2000 });
     flushSync();
     expect(screen.getByRole('alertdialog').textContent).toContain(
-      'Imported 500 of 2000 notes'
+      'Imported 500 of 2,000 notes'
     );
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe(
       '25'

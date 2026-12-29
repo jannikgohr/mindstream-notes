@@ -85,7 +85,7 @@
     setNoteFavourite
   } from '$lib/stores/tree.svelte';
   import { setSortDirection, setSortStrategy, ui } from '$lib/state.svelte';
-  import { tUi, tUiCount, tUiFormat } from '$lib/settings/i18n.svelte';
+  import { tUi, tUiCount } from '$lib/settings/i18n.svelte';
   import type { TreeNode } from '$lib/api';
   import {
     collectionIsSharedByMe,
@@ -606,9 +606,7 @@
         title: tUi('fileTree.emptyTrash'),
         message: notes
           ? tUiCount('fileTree.confirm.emptyFilteredTrash', notes.length)
-          : tUiFormat('fileTree.confirm.emptyTrash', {
-              count: trashItemCount
-            }),
+          : tUiCount('fileTree.confirm.emptyTrash', trashItemCount),
         confirmLabel: tUi('fileTree.emptyTrash'),
         destructive: true
       })
