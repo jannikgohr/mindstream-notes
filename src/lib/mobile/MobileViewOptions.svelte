@@ -10,10 +10,16 @@
    */
   import { Dialog } from 'bits-ui';
   import { Check, X } from '@lucide/svelte';
+  import EmptyState from '$lib/components/EmptyState.svelte';
   import SortGlyph from '$lib/components/SortGlyph.svelte';
   import { tooltip } from '$lib/actions/tooltip';
   import { holdAppHeight, keyboardInset } from '$lib/layout/app-height';
-  import { tUi, tUiCount, type UiKey } from '$lib/settings/i18n.svelte';
+  import {
+    tUi,
+    tUiCount,
+    tUiFormat,
+    type UiKey
+  } from '$lib/settings/i18n.svelte';
   import { SORT_STRATEGIES, type SortDirection } from '$lib/sort';
   import { setSortDirection, setSortStrategy, ui } from '$lib/state.svelte';
   import {
@@ -232,11 +238,23 @@
             >
           </button>
         {:else}
-          <p class="px-4 py-3 text-sm text-muted-foreground">
-            {options.length === 0
-              ? tUi('tagFilter.empty')
-              : tUi('tags.noMatches')}
-          </p>
+          {#if options.length === 0}
+            <EmptyState
+              class="px-4 py-3 text-sm"
+              title={tUi('tagFilter.empty')}
+              message={tUi('tagFilter.empty.hint')}
+            />
+          {:else}
+            <EmptyState
+              class="px-4 py-3 text-sm"
+              message={tUiFormat('search.suggest.noTags', {
+                query: query.trim()
+              })}
+              actions={[
+                { label: tUi('search.clear'), run: () => (query = '') }
+              ]}
+            />
+          {/if}
         {/each}
       </div>
     </Dialog.Content>

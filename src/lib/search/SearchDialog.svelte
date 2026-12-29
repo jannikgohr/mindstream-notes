@@ -23,6 +23,7 @@
   } from '@lucide/svelte';
   import { Search as SearchIcon } from '@jis3r/icons';
   import CuedIcon from '$lib/components/icons/CuedIcon.svelte';
+  import EmptyState from '$lib/components/EmptyState.svelte';
   import { searchNotes, type SearchHit } from '$lib/api';
   import { toErrorMessage } from '$lib/api/errors';
   import { splitByRanges } from '$lib/api/search-matcher';
@@ -243,6 +244,14 @@
       next += 1;
     }
     void setQuery(text, next);
+  }
+
+  function clearFilters() {
+    setFilters(EMPTY_NOTE_SEARCH_FILTERS);
+  }
+
+  function clearQuery() {
+    void setQuery('', 0);
   }
 
   function addTagWord() {
@@ -560,7 +569,7 @@
             title={tUi('search.filter.clear')}
             aria-label={tUi('search.filter.clear')}
             onmousedown={(e) => e.preventDefault()}
-            onclick={() => setFilters(EMPTY_NOTE_SEARCH_FILTERS)}
+            onclick={clearFilters}
           >
             <RotateCcw class="size-4" />
           </button>
@@ -607,15 +616,23 @@
             onRetry={retry}
           />
         {:else if rows.length === 0}
-          <p class="px-4 py-8 text-center text-sm text-muted-foreground">
-            {#if filtering}
-              {tUi('search.filter.noMatches')}
-            {:else if browsing}
-              {tUi('search.empty')}
-            {:else}
-              {tUi('search.noResults')}
-            {/if}
-          </p>
+          <EmptyState
+            class="px-4 py-8 text-sm"
+            message={browsing
+              ? tUi(filtering ? 'search.filter.noMatches' : 'search.empty')
+              : tUiFormat(
+                  filtering ? 'search.noResults.filtered' : 'search.noResults',
+                  { query: searchText }
+                )}
+            actions={[
+              ...(browsing
+                ? []
+                : [{ label: tUi('search.clear'), run: clearQuery }]),
+              ...(filtering
+                ? [{ label: tUi('search.filter.clear'), run: clearFilters }]
+                : [])
+            ]}
+          />
         {:else}
           {#if browsing}
             <h3

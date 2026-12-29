@@ -17,7 +17,8 @@
   import { X } from '@lucide/svelte';
   import { SquareChevronRight } from '@jis3r/icons';
   import CuedIcon from '$lib/components/icons/CuedIcon.svelte';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import EmptyState from '$lib/components/EmptyState.svelte';
+  import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import { closeCommandPalette, commandPalette } from './store.svelte';
   import {
     paletteCommands,
@@ -110,6 +111,11 @@
     el?.scrollIntoView({ block: 'nearest' });
   }
 
+  function clearQuery() {
+    query = '';
+    inputEl?.focus();
+  }
+
   function activate(index: number) {
     const cmd = visible[index];
     if (!cmd) return;
@@ -127,6 +133,8 @@
       e.preventDefault();
       moveSelection(-1);
     } else if (e.key === 'Enter') {
+      // Enter on a focused button presses that button.
+      if (e.target !== inputEl) return;
       e.preventDefault();
       activate(selectedIndex);
     }
@@ -184,9 +192,13 @@
             {tUi('commandPalette.empty')}
           </p>
         {:else if visible.length === 0}
-          <p class="px-4 py-8 text-center text-sm text-muted-foreground">
-            {tUi('commandPalette.noResults')}
-          </p>
+          <EmptyState
+            class="px-4 py-8 text-sm"
+            message={tUiFormat('commandPalette.noResults', {
+              query: query.trim()
+            })}
+            actions={[{ label: tUi('search.clear'), run: clearQuery }]}
+          />
         {:else}
           <div class="py-1">
             {#each groups as group (group.section)}

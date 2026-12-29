@@ -3,7 +3,8 @@
   import { Popover } from 'bits-ui';
   import { Check, Tag } from '@lucide/svelte';
   import { tooltip } from '$lib/actions/tooltip';
-  import { tUi, tUiCount } from '$lib/settings/i18n.svelte';
+  import EmptyState from '$lib/components/EmptyState.svelte';
+  import { tUi, tUiCount, tUiFormat } from '$lib/settings/i18n.svelte';
   import {
     clearTagFilter,
     showTagFilterControl,
@@ -17,6 +18,7 @@
 
   let open = $state(false);
   let query = $state('');
+  let inputEl = $state<HTMLInputElement>();
 
   // Selected tags stay listed after their last note loses them, so they can
   // still be unchecked. Built only while the popover is open so a large
@@ -74,6 +76,7 @@
     >
       <div class="border-b border-border p-2">
         <input
+          bind:this={inputEl}
           bind:value={query}
           type="text"
           placeholder={tUi('tagFilter.search')}
@@ -111,11 +114,29 @@
             >
           </button>
         {:else}
-          <p class="px-3 py-2 text-muted-foreground">
-            {options.length === 0
-              ? tUi('tagFilter.empty')
-              : tUi('tags.noMatches')}
-          </p>
+          {#if options.length === 0}
+            <EmptyState
+              class="px-3 py-3"
+              title={tUi('tagFilter.empty')}
+              message={tUi('tagFilter.empty.hint')}
+            />
+          {:else}
+            <EmptyState
+              class="px-3 py-3"
+              message={tUiFormat('search.suggest.noTags', {
+                query: query.trim()
+              })}
+              actions={[
+                {
+                  label: tUi('search.clear'),
+                  run: () => {
+                    query = '';
+                    inputEl?.focus();
+                  }
+                }
+              ]}
+            />
+          {/if}
         {/each}
       </div>
       {#if count > 0}

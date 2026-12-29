@@ -192,7 +192,7 @@ describe('a search that fails', () => {
     expect((await screen.findByRole('alert')).textContent).toContain(
       'disk I/O error'
     );
-    expect(screen.queryByText('No notes match your search.')).toBeNull();
+    expect(screen.queryByText(/No notes match/)).toBeNull();
 
     vi.mocked(searchNotes).mockResolvedValueOnce(hits('one', 1));
     await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
@@ -201,5 +201,30 @@ describe('a search that fails', () => {
     );
     expect(screen.queryByRole('alert')).toBeNull();
     expect(document.activeElement).toBe(input);
+  });
+});
+
+describe('a search that finds nothing', () => {
+  const input = () =>
+    screen.getByRole('textbox', { name: 'Search notes' }) as HTMLInputElement;
+
+  beforeEach(() => {
+    vi.mocked(searchNotes).mockResolvedValue([]);
+  });
+  afterEach(() => {
+    closeSearch();
+    cleanup();
+  });
+
+  it('names what was searched and clears it, in the field', async () => {
+    render(SearchDialog);
+    openSearch();
+    await screen.findByRole('textbox', { name: 'Search notes' });
+    await fireEvent.input(input(), { target: { value: 'zebra' } });
+    await screen.findByText(/“zebra”/);
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+    expect(input().value).toBe('');
+    expect(screen.queryByText(/“zebra”/)).toBeNull();
   });
 });
