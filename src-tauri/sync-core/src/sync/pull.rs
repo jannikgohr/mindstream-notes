@@ -281,7 +281,8 @@ fn save_holds(db: &Db, scope: Option<&str>, holds: u32) -> AppResult<()> {
 /// pulls the same items again and tries again. That covers a device that
 /// pulled the space a row moved into before the move, and the space it
 /// moved out of after. It is bounded by [`MAX_HOLDS`].
-pub(super) fn settle_held(
+#[maybe_async::maybe_async]
+pub(super) async fn settle_held(
     db: &Db,
     held: Vec<Held>,
     pulled_all: bool,
@@ -302,7 +303,7 @@ pub(super) fn settle_held(
         for kind in ItemKind::IN_ORDER {
             let of_kind = space.items.iter().filter(|(of, _)| *of == kind);
             let items: Vec<Item> = of_kind.map(|(_, item)| item.clone()).collect();
-            applier.apply(kind, &items)?;
+            applier.apply(kind, &items).await?;
             applier.after(kind)?;
         }
         if let (Some(scope), Some(root)) = (pull.scope, pull.root) {
@@ -649,7 +650,7 @@ impl<'a> Applier<'a> {
                 // Asked only now: what was applied before may have taken a
                 // row off the revision it had, a folder's delete its notes.
                 if ready.iter().any(Item::is_deleted) {
-                    room.wrote(self.apply(kind, &std::mem::take(&mut ready))?);
+                    room.wrote(self.apply(kind, &std::mem::take(&mut ready)).await?);
                 }
                 if self.holds(kind, &uid, &etag)? {
                     skipped.push((uid, etag));
@@ -658,7 +659,7 @@ impl<'a> Applier<'a> {
                 listed.push_front(Listed::Changed(uid, etag));
                 break;
             }
-            room.wrote(self.apply(kind, &ready)?);
+            room.wrote(self.apply(kind, &ready).await?);
             drop(ready);
             if listed.is_empty() {
                 // A later delete may have taken the row of one skipped: a
@@ -965,7 +966,8 @@ impl<'a> Applier<'a> {
     /// When one item fails, or the commit does, nothing of that commit stays,
     /// and its items are applied one by one: a commit that fails for one item
     /// costs no other. Returns how much content was written.
-    fn apply(&mut self, kind: ItemKind, items: &[Item]) -> AppResult<usize> {
+    #[maybe_async::maybe_async]
+    async fn apply(&mut self, kind: ItemKind, items: &[Item]) -> AppResult<usize> {
         let mut written = 0;
         let mut items = items.iter();
         loop {
@@ -1007,6 +1009,7 @@ impl<'a> Applier<'a> {
                 }
                 break;
             }
+            let_others_in().await;
         }
     }
 
@@ -1093,6 +1096,31 @@ impl<'a> Applier<'a> {
         Ok(())
     }
 }
+
+/// Let the browser's worker answer what it was asked meanwhile. It answers
+/// nothing while a commit runs, and the page gives it up after 30 seconds.
+#[cfg(target_arch = "wasm32")]
+async fn let_others_in() {
+    // Behind the requests that wait, which are messages too. A timer would
+    // cost 4 ms each time.
+    let Ok(channel) = web_sys::MessageChannel::new() else {
+        return;
+    };
+    let port = channel.port1();
+    let turn = js_sys::Promise::new(&mut |resolve, _| port.set_onmessage(Some(&resolve)));
+    if channel
+        .port2()
+        .post_message(&wasm_bindgen::JsValue::NULL)
+        .is_ok()
+    {
+        let _ = wasm_bindgen_futures::JsFuture::from(turn).await;
+    }
+    port.close();
+}
+
+/// In the app they come in by themselves, see [`Db::wanted`].
+#[cfg(not(target_arch = "wasm32"))]
+fn let_others_in() {}
 
 /// Write one pulled item. `note_waits` says that a note of the space was
 /// refused before.

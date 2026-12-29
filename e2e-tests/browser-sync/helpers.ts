@@ -54,6 +54,14 @@ export class NativeDevice {
   note(title: string, body: string, folder = '', tag?: string) {
     this.run('note', title, body, folder, ...(tag ? [tag] : []));
   }
+  /** Create the notes "Note 1" to "Note `count`". */
+  notes(count: number) {
+    this.run('notes', String(count));
+  }
+  /** Delete the notes whose title starts with `prefix` for good. */
+  purge(prefix: string) {
+    this.run('purge', prefix);
+  }
   /** Put the note `title` in the trash as if that had been `days` ago. */
   trash(title: string, days: number) {
     const db = new DatabaseSync(this.database);
@@ -134,6 +142,12 @@ async function askVault<T>(
     },
     { command, args }
   ) as Promise<T>;
+}
+
+/** The titles of the notes outside the trash, as the vault holds them. */
+export async function noteTitles(page: Page): Promise<string[]> {
+  const notes = await askVault<{ title: string }[]>(page, 'list_notes', {});
+  return notes.map((note) => note.title);
 }
 
 /** The saved body of the note titled `title`, as the vault holds it. */
