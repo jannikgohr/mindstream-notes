@@ -111,6 +111,36 @@ describe('SpellcheckDictionaries', () => {
     expect(screen.queryByText('German (Germany)')).toBeNull();
   });
 
+  it('keeps the list for a search that names no language', async () => {
+    await renderPanel('spellcheck');
+    expect(screen.getByText('German (Germany)')).toBeTruthy();
+    expect(
+      screen.queryByText('No dictionaries installed on this device yet.')
+    ).toBeNull();
+  });
+
+  it('calls nothing missing before the list is read, and lets a failed read be tried again', async () => {
+    let fail!: (reason: Error) => void;
+    availableDictionaries.mockReturnValueOnce(
+      new Promise((_, reject) => (fail = reject))
+    );
+    vi.spyOn(console, 'error').mockImplementationOnce(() => {});
+    render(SpellcheckDictionaries, {});
+    expect(
+      screen.queryByText('No dictionaries installed on this device yet.')
+    ).toBeNull();
+
+    fail(new Error('offline'));
+    await screen.findByRole('alert');
+    expect(
+      screen.queryByText('No dictionaries installed on this device yet.')
+    ).toBeNull();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await screen.findByText('English (US)');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('says so when this device has no dictionaries at all', async () => {
     selectedLanguages.mockReturnValue([]);
     availableDictionaries.mockResolvedValue([

@@ -41,6 +41,7 @@
     Loader2,
     Trash2
   } from '@lucide/svelte';
+  import FieldError from '$lib/components/FieldError.svelte';
   import { Button } from '$lib/components/ui/button';
   import {
     spellcheckAvailableDictionaries,
@@ -59,7 +60,9 @@
 
   let { searchQuery = '' }: Props = $props();
 
-  let dictionaries = $state<AvailableDictionary[]>([]);
+  /** Null until the list has been read. */
+  let dictionaries = $state<AvailableDictionary[] | null>(null);
+  let loadFailed = $state(false);
   let busy = $state<string | null>(null);
   let failed = $state<string | null>(null);
   let browsing = $state(false);
@@ -71,15 +74,18 @@
 
   const query = $derived(searchQuery.trim().toLowerCase());
 
-  const visible = $derived.by(() => {
-    if (!query) return dictionaries;
-    return dictionaries.filter(
-      (entry) =>
-        entry.id.toLowerCase().includes(query) ||
-        entry.bcp47.toLowerCase().includes(query) ||
-        label(entry).toLowerCase().includes(query)
-    );
-  });
+  const matches = $derived(
+    query
+      ? (dictionaries ?? []).filter(
+          (entry) =>
+            entry.id.toLowerCase().includes(query) ||
+            entry.bcp47.toLowerCase().includes(query) ||
+            label(entry).toLowerCase().includes(query)
+        )
+      : []
+  );
+  // A search that names no language found this setting by its own words.
+  const visible = $derived(matches.length > 0 ? matches : (dictionaries ?? []));
 
   /**
    * Selected languages whose dictionary is missing. Spellcheck silently does
@@ -93,18 +99,24 @@
     visible.filter((entry) => !entry.installed && !selected.includes(entry.id))
   );
 
-  const expanded = $derived(browsing || query.length > 0);
+  const expanded = $derived(browsing || matches.length > 0);
 
   function label(entry: AvailableDictionary): string {
     return tValue('language.spellcheck.languages', entry.id);
   }
 
-  async function refresh() {
-    dictionaries = await spellcheckAvailableDictionaries();
+  async function load() {
+    loadFailed = false;
+    try {
+      dictionaries = await spellcheckAvailableDictionaries();
+    } catch (err) {
+      console.error('[spellcheck] listing dictionaries failed', err);
+      loadFailed = true;
+    }
   }
 
   $effect(() => {
-    void refresh();
+    void load();
   });
 
   async function install(entry: AvailableDictionary) {
@@ -115,7 +127,7 @@
       // Awaited: the new dictionary's word characters have to be loaded
       // before the re-check runs, or it tokenizes with the old ones.
       await reloadSpellcheckConfig();
-      await refresh();
+      await load();
     } catch (err) {
       console.error('[spellcheck] install failed', err);
       failed = entry.id;
@@ -130,7 +142,7 @@
     try {
       await spellcheckRemoveDictionary(entry.id);
       await reloadSpellcheckConfig();
-      await refresh();
+      await load();
     } finally {
       busy = null;
     }
@@ -168,7 +180,16 @@
     {@render row(entry, false)}
   {/each}
 
-  {#if missing.length === 0 && installed.length === 0}
+  {#if loadFailed}
+    <div class="flex flex-col items-start gap-2 px-3 py-2">
+      <FieldError>
+        {tUi('language.spellcheck.dictionaries.loadFailed')}
+      </FieldError>
+      <Button variant="outline" size="sm" onclick={load}>
+        {tUi('vault.windows.retry')}
+      </Button>
+    </div>
+  {:else if dictionaries && missing.length === 0 && !dictionaries.some((entry) => entry.installed)}
     <p class="px-3 py-2 text-xs text-muted-foreground">
       {tUi('language.spellcheck.dictionaries.noneInstalled')}
     </p>
@@ -238,9 +259,9 @@
           </div>
         {/if}
         {#if failed === entry.id}
-          <p class="mt-0.5 text-xs text-destructive">
+          <FieldError class="mt-0.5">
             {tUi('language.spellcheck.dictionaries.failed')}
-          </p>
+          </FieldError>
         {:else if unmet}
           <!-- The one combination that silently does nothing, so it is said
                out loud rather than left for the user to work out. -->

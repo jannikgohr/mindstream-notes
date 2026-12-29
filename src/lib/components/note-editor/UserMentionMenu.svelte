@@ -10,7 +10,7 @@
    */
 
   import { AtSign } from '@lucide/svelte';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import { rankSubstringMatches } from '$lib/search/substring-rank';
   import type {
     MentionUser,
@@ -35,7 +35,7 @@
     if (!bridge.state.open) return [];
     const q = bridge.state.query.trim().toLowerCase();
     return rankSubstringMatches(
-      bridge.state.users,
+      bridge.state.users ?? [],
       q,
       (user) => user.username,
       MAX_RESULTS
@@ -86,8 +86,18 @@
     aria-label={tUi('editor.userMention.menu.label')}
   >
     {#if candidates.length === 0}
-      <p class="px-3 py-3 text-sm text-muted-foreground">
-        {tUi('editor.userMention.menu.empty')}
+      <p
+        class="px-3 py-3 text-sm text-muted-foreground [overflow-wrap:anywhere]"
+      >
+        {#if bridge.state.users === null}
+          {tUi('editor.userMention.menu.loading')}
+        {:else if bridge.state.users.length > 0}
+          {tUiFormat('editor.userMention.menu.noMatch', {
+            query: bridge.state.query.trim()
+          })}
+        {:else}
+          {tUi('editor.userMention.menu.empty')}
+        {/if}
       </p>
     {:else}
       <div
