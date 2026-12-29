@@ -55,6 +55,7 @@ use mindstream_storage_core::spaces;
 use mindstream_storage_core::sync_items::{
     self, has_live_sql, live_uid_sql, unchanged, EDITED, SYNCED,
 };
+use mindstream_storage_core::trash_retention;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -539,7 +540,11 @@ pub async fn run(
         }
     }
 
-    retention.confirm(db)?;
+    // A share whose pull failed may hold a trashed folder with a part of its
+    // notes, see `pull::write`. What was taken away then stays away.
+    if shared.complete || db.with_conn(trash_retention::get)?.read {
+        retention.confirm(db)?;
+    }
 
     // The account's cursor moves last, and only when everything the list
     // named was applied. A folder that failed, or a space still waiting for
