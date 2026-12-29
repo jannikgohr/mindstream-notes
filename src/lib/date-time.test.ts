@@ -30,6 +30,23 @@ describe('dateLocale', () => {
 describe('formatNoteDateTime', () => {
   const iso = '2024-10-24T13:05:00';
 
+  it('shows the year unless it is the current one', () => {
+    vi.useFakeTimers({
+      now: new Date('2026-01-01T09:00:00'),
+      toFake: ['Date']
+    });
+    try {
+      systemLocale('en-GB');
+      expect(formatNoteDateTime('2026-03-03T10:12:00')).toBe('03 Mar, 10:12');
+      expect(formatNoteDateTime('2025-12-31T23:59:00')).toBe(
+        '31 Dec 2025, 23:59'
+      );
+      expect(formatNoteDateTime('2027-01-01T00:00:00')).toContain('2027');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('makes one formatter for a list of dates', () => {
     const made = vi.spyOn(Intl, 'DateTimeFormat');
     for (let i = 0; i < 200; i++) formatNoteDateTime(iso);

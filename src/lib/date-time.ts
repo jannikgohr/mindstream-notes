@@ -14,23 +14,42 @@ export function dateLocale(): string {
   return system.split('-')[0] === i18n.language ? system : i18n.language;
 }
 
-let shared: { language: string; format: Intl.DateTimeFormat } | null = null;
+let shared: {
+  language: string;
+  locale: string;
+  thisYear: number;
+  withoutYear?: Intl.DateTimeFormat;
+  withYear?: Intl.DateTimeFormat;
+} | null = null;
 
 /** Making a formatter takes about 0.3 ms, so a list shares one while it draws.
  *  The next one is new and sees a changed system locale or time zone. */
-function noteDateTimeFormat(): Intl.DateTimeFormat {
+function noteDateTimeFormat(date: Date): Intl.DateTimeFormat {
   const { language } = i18n;
   if (shared?.language !== language) {
-    const format = new Intl.DateTimeFormat(dateLocale(), NOTE_DATE_TIME_FORMAT);
-    shared = { language, format };
+    shared = {
+      language,
+      locale: dateLocale(),
+      thisYear: new Date().getFullYear()
+    };
     queueMicrotask(() => (shared = null));
   }
-  return shared.format;
+  if (date.getFullYear() === shared.thisYear)
+    return (shared.withoutYear ??= new Intl.DateTimeFormat(
+      shared.locale,
+      NOTE_DATE_TIME_FORMAT
+    ));
+  return (shared.withYear ??= new Intl.DateTimeFormat(shared.locale, {
+    ...NOTE_DATE_TIME_FORMAT,
+    year: 'numeric'
+  }));
 }
 
+/** Day, month and time, with the year when it is not the current one. */
 export function formatNoteDateTime(iso: string): string {
   try {
-    return noteDateTimeFormat().format(new Date(iso));
+    const date = new Date(iso);
+    return noteDateTimeFormat(date).format(date);
   } catch {
     return iso;
   }
