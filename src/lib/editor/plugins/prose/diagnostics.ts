@@ -165,13 +165,36 @@ export function diagnosticDecorations(
   diagnostics: Diagnostic[]
 ): DecorationSet {
   const decorations = withinDocument(doc, diagnostics).map((d) =>
-    Decoration.inline(d.from, d.to, {
-      class: `cm-diagnostic diagnostic-${d.kind}`,
-      'data-diagnostic-source': d.source,
-      'data-diagnostic-kind': d.kind
-    })
+    Decoration.inline(
+      d.from,
+      d.to,
+      {
+        class: `cm-diagnostic diagnostic-${d.kind}`,
+        'data-diagnostic-source': d.source,
+        'data-diagnostic-kind': d.kind
+      },
+      { kind: d.kind, source: d.source }
+    )
   );
   return DecorationSet.create(doc, decorations);
+}
+
+/**
+ * Compared with the decorations, not with the stored diagnostics: text typed
+ * at the end of a word stretches its diagnostic but not its squiggle.
+ */
+function alreadyDrawn(deco: DecorationSet, diagnostics: Diagnostic[]): boolean {
+  const drawn = deco.find();
+  return (
+    drawn.length === diagnostics.length &&
+    diagnostics.every(
+      (d, i) =>
+        drawn[i].from === d.from &&
+        drawn[i].to === d.to &&
+        drawn[i].spec.kind === d.kind &&
+        drawn[i].spec.source === d.source
+    )
+  );
 }
 
 export interface ProseDiagnosticsOptions {
@@ -262,7 +285,9 @@ export function diagnosticsPlugin(
           const usable = withinDocument(tr.doc, incoming);
           return {
             diagnostics: usable,
-            deco: diagnosticDecorations(tr.doc, usable)
+            deco: alreadyDrawn(value.deco, usable)
+              ? value.deco
+              : diagnosticDecorations(tr.doc, usable)
           };
         }
         if (!tr.docChanged) return value;
