@@ -16,7 +16,10 @@
    */
   import { Dialog } from 'bits-ui';
   import { ArrowLeft, Check, ListTree, X } from '@lucide/svelte';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { isTauri } from '$lib/api/core';
+  import { toErrorMessage } from '$lib/api/errors';
+  import LoadFailed from '$lib/components/LoadFailed.svelte';
+  import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import ReadonlyNoteView from '$lib/components/history/ReadonlyNoteView.svelte';
   import { isMobile } from '$lib/platform';
   import { useNavOverlay } from '$lib/mobile/state.svelte';
@@ -44,18 +47,23 @@
   let loaded = $state<LoadedDocSection[]>([]);
   let selected = $state(0);
   let loading = $state(false);
+  let failure = $state<string | null>(null);
+  // Counted up to load the same docs again.
+  let attempt = $state(0);
 
   // (Re)load whenever the dialog opens for a plugin. Keyed on open + pluginId so
   // switching plugins without closing (unlikely, but cheap) still refreshes.
   let loadToken = 0;
   $effect(() => {
     if (!open) return;
+    void attempt;
     const token = ++loadToken;
     const id = pluginId;
     const secs = sections;
     const file = initialFile;
     loaded = [];
     selected = 0;
+    failure = null;
     loading = true;
     void loadPluginDocs(id, secs)
       .then((result) => {
@@ -67,9 +75,10 @@
         );
         loading = false;
       })
-      .catch(() => {
+      .catch((err) => {
+        console.error('[plugins] loading docs failed', id, err);
         if (token !== loadToken) return;
-        loaded = [];
+        failure = toErrorMessage(err);
         loading = false;
       });
   });
@@ -183,9 +192,7 @@
             </div>
           </section>
         {:else}
-          <p class="py-8 text-center text-sm text-muted-foreground">
-            {tUi('plugins.docs.empty')}
-          </p>
+          {@render noDocs()}
         {/if}
       </Dialog.Content>
     {:else}
@@ -244,9 +251,7 @@
                 {/key}
               </div>
             {:else}
-              <p class="py-8 text-center text-sm text-muted-foreground">
-                {tUi('plugins.docs.empty')}
-              </p>
+              {@render noDocs()}
             {/if}
           </section>
         </div>
@@ -254,6 +259,24 @@
     {/if}
   </Dialog.Portal>
 </Dialog.Root>
+
+{#snippet noDocs()}
+  {#if failure !== null}
+    <!-- The web build ships the docs as script chunks, and Chromium does not
+         fetch a chunk again once it failed. -->
+    <LoadFailed
+      class="items-center px-4 py-8 text-center text-sm"
+      message={isTauri()
+        ? tUiFormat('plugins.docs.failed', { error: failure })
+        : tUi('plugins.docs.failedReload')}
+      onRetry={isTauri() ? () => (attempt += 1) : undefined}
+    />
+  {:else}
+    <p class="py-8 text-center text-sm text-muted-foreground">
+      {tUi('plugins.docs.empty')}
+    </p>
+  {/if}
+{/snippet}
 
 <style>
   /* The reused read-only view scrolls internally with an unthemed bar; let this

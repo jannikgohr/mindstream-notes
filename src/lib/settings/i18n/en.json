@@ -1197,6 +1197,8 @@
     "plugins.docs.contents": "Contents",
     "plugins.docs.loading": "Loading documentation…",
     "plugins.docs.empty": "No documentation available.",
+    "plugins.docs.failed": "Couldn't load the documentation: {error}",
+    "plugins.docs.failedReload": "Couldn't load the documentation. Check your connection and reload the page.",
     "plugins.permissions.title": "Permissions",
     "plugins.permissions.none": "No special permissions",
     "plugins.permission.notes.create": "Create notes from its templates",

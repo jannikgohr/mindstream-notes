@@ -1197,6 +1197,8 @@
     "plugins.docs.contents": "Inhalt",
     "plugins.docs.loading": "Dokumentation wird geladen…",
     "plugins.docs.empty": "Keine Dokumentation verfügbar.",
+    "plugins.docs.failed": "Die Dokumentation konnte nicht geladen werden: {error}",
+    "plugins.docs.failedReload": "Die Dokumentation konnte nicht geladen werden. Prüfe deine Verbindung und lade die Seite neu.",
     "plugins.permissions.title": "Berechtigungen",
     "plugins.permissions.none": "Keine besonderen Berechtigungen",
     "plugins.permission.notes.create": "Notizen aus seinen Vorlagen erstellen",
