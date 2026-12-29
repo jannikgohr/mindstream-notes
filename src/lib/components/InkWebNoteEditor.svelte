@@ -2392,15 +2392,35 @@
     if (value.length > 0) applyDocumentMutation(update);
   }
 
+  let askingToClear = false;
   async function confirmClearCanvas() {
-    if (!doc || isTrashed || strokeCount === 0) return;
-    const ok = await confirm({
-      title: tUi('ink.toolbar.clearConfirm.title'),
-      message: tUi('ink.toolbar.clearConfirm.message'),
-      confirmLabel: tUi('ink.toolbar.clearConfirm.button'),
-      destructive: true
-    });
-    if (ok) clearCanvas();
+    if (askingToClear || !doc || isTrashed || strokeCount === 0) return;
+    askingToClear = true;
+    try {
+      const ok = await confirm({
+        title: tUi('ink.toolbar.clearConfirm.title'),
+        message: tUi('ink.toolbar.clearConfirm.message'),
+        confirmLabel: tUi('ink.toolbar.clearConfirm.button'),
+        destructive: true
+      });
+      // The note may have been closed, trashed or emptied meanwhile.
+      if (!ok || !doc || isTrashed || strokeCount === 0) return;
+      flushQueuedEraserSamples();
+      await historyCapture.captureThenClear(
+        {
+          noteKind: allowPageEditing ? 'ink' : 'pdf',
+          snapshot: currentInkSnapshot,
+          save: inkSave.flush
+        },
+        () => {
+          if (!doc) return false;
+          clearCanvas();
+          return true;
+        }
+      );
+    } finally {
+      askingToClear = false;
+    }
   }
 
   function isEditableShortcutTarget(target: EventTarget | null): boolean {

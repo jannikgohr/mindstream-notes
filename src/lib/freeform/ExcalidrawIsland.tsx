@@ -62,6 +62,9 @@ export interface ExcalidrawIslandProps {
   reduceMotion: boolean;
   allowedEmbedHosts: readonly string[];
   onAllowEmbedHost: (host: string) => void;
+  /** Stores the drawing as a version, then runs `clear`, which returns
+   *  whether it still could. */
+  keepThenClear: (clear: () => boolean) => Promise<void>;
   /** Surfaces the Excalidraw API up to the Svelte parent, which feeds
    *  it to the excalidraw-room client. Receives null on unmount. */
   onApiReady?: (api: ExcalidrawImperativeAPI | null) => void;
@@ -174,6 +177,7 @@ export default function ExcalidrawIsland({
   reduceMotion,
   allowedEmbedHosts,
   onAllowEmbedHost,
+  keepThenClear,
   onApiReady
 }: ExcalidrawIslandProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -383,7 +387,11 @@ export default function ExcalidrawIsland({
           }
         }}
       >
-        <CanvasMenu apiRef={apiRef} focusCanvas={focusCanvas} />
+        <CanvasMenu
+          apiRef={apiRef}
+          focusCanvas={focusCanvas}
+          keepThenClear={keepThenClear}
+        />
       </Excalidraw>
     </div>
   );

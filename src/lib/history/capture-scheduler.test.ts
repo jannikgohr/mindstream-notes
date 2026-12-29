@@ -15,6 +15,7 @@ const captureNoteVersion =
 const origins: string[] = [];
 const bumpNoteHistory = vi.fn<(noteId: string) => void>();
 const getSettingValue = vi.fn<(key: string) => unknown>();
+const pushToast = vi.fn<(message: string) => void>();
 
 vi.mock('$lib/api/history', () => ({
   captureCurrentNoteVersion: (
@@ -45,6 +46,11 @@ vi.mock('$lib/settings/store.svelte', () => ({
   getSettingValue: (key: string) => getSettingValue(key)
 }));
 
+vi.mock('$lib/components/toast.svelte', () => ({
+  pushToast: (message: string) => pushToast(message)
+}));
+vi.mock('$lib/settings/i18n.svelte', () => ({ tUi: (key: string) => key }));
+
 const { HISTORY_IDLE_DEFAULT_S, createHistoryCapture, historyIdleMs } =
   await import('./capture-scheduler');
 
@@ -65,6 +71,7 @@ beforeEach(() => {
   captureCurrentNoteVersion.mockReset().mockResolvedValue(true);
   captureNoteVersion.mockReset().mockResolvedValue(true);
   bumpNoteHistory.mockReset();
+  pushToast.mockReset();
   origins.length = 0;
   getSettingValue.mockReset().mockReturnValue(undefined);
 });
@@ -316,6 +323,122 @@ describe('snapshotNow', () => {
     const history = make({ snapshotNowRequiresDirty: false });
     await history.snapshotNow();
     expect(captureCurrentNoteVersion).not.toHaveBeenCalled();
+  });
+});
+
+describe('captureThenClear', () => {
+  /** An editor whose note is a string, and what happened to it in order. */
+  function editor(overrides: Parameters<typeof make>[0] = {}) {
+    const log: string[] = [];
+    const state = { note: 'strokes', closed: false };
+    captureCurrentNoteVersion.mockImplementation(async () => {
+      log.push('version');
+      return true;
+    });
+    captureNoteVersion.mockImplementation(async (_id, _kind, _action, body) => {
+      log.push(`version of ${body}`);
+      return true;
+    });
+    const note = {
+      noteKind: 'ink' as const,
+      snapshot: () => state.note,
+      save: vi.fn(async () => void log.push('save'))
+    };
+    const clear = () => {
+      if (state.closed) return false;
+      log.push(`clear ${state.note}`);
+      state.note = '';
+      return true;
+    };
+    const history = make(overrides);
+    return {
+      log,
+      state,
+      note,
+      history,
+      run: () => history.captureThenClear(note, clear)
+    };
+  }
+
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  it('saves and keeps a version before it clears', async () => {
+    const { log, history, run } = editor();
+    history.schedule();
+    await run();
+    expect(log).toEqual(['save', 'version', 'clear strokes']);
+    expect(bumpNoteHistory).toHaveBeenCalledWith('note-1');
+
+    // The idle timer of the kept edits is gone.
+    await vi.advanceTimersByTimeAsync(HISTORY_IDLE_DEFAULT_S * 1000);
+    expect(captureCurrentNoteVersion).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['save', 'version'])(
+    'clears nothing and says so when the %s fails',
+    async (step) => {
+      const { state, note, history, run } = editor();
+      if (step === 'save') note.save.mockRejectedValue(new Error('disk full'));
+      else captureCurrentNoteVersion.mockRejectedValue(new Error('disk full'));
+      await run();
+      expect(state.note).toBe('strokes');
+      expect(pushToast.mock.calls).toEqual([['history.checkpointFailed']]);
+      // The edits are still in no version.
+      expect(history.dirty).toBe(true);
+    }
+  );
+
+  it('keeps what came in while the version was stored', async () => {
+    const { log, state, run } = editor();
+    captureCurrentNoteVersion.mockImplementation(async () => {
+      state.note = 'strokes and one more';
+      return true;
+    });
+    await run();
+    expect(log).toEqual([
+      'save',
+      'clear strokes and one more',
+      'version of strokes and one more'
+    ]);
+
+    captureNoteVersion.mockRejectedValue(new Error('disk full'));
+    state.note = 'strokes';
+    await run();
+    expect(pushToast.mock.calls).toEqual([['history.lateCheckpointFailed']]);
+  });
+
+  it('keeps a stroke that was undone while the note was saved', async () => {
+    const { log, state, note, run } = editor();
+    note.save.mockImplementation(async () => {
+      state.note = 'fewer strokes';
+    });
+    await run();
+    expect(log).toEqual([
+      'version of strokes',
+      'clear fewer strokes',
+      'version of fewer strokes'
+    ]);
+  });
+
+  it('leaves a note alone that was closed or trashed meanwhile', async () => {
+    let trashed = false;
+    const { log, state, run } = editor({ isTrashed: () => trashed });
+    captureCurrentNoteVersion.mockImplementation(async () => {
+      trashed = true;
+      return true;
+    });
+    await run();
+    trashed = false;
+    captureCurrentNoteVersion.mockImplementation(async () => {
+      state.closed = true;
+      state.note = '';
+      return true;
+    });
+    await run();
+    expect(log).toEqual(['save', 'save']);
+    expect(pushToast).not.toHaveBeenCalled();
   });
 });
 

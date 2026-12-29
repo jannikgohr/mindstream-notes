@@ -15,6 +15,8 @@ import {
   type VersionOrigin
 } from '$lib/api/history';
 import type { NoteKind } from '$lib/api';
+import { pushToast } from '$lib/components/toast.svelte';
+import { tUi } from '$lib/settings/i18n.svelte';
 import { bumpNoteHistory } from '$lib/stores/note-history-bridge.svelte';
 
 /** Idle delay used when the setting is missing or not a positive number. */
@@ -63,6 +65,15 @@ export interface HistoryCaptureOptions {
    */
   snapshot?: () => string;
   noteKind?: () => NoteKind;
+}
+
+/** What {@link createHistoryCapture}'s `captureThenClear` needs of an editor. */
+export interface ClearableNote {
+  noteKind: NoteKind;
+  /** The note as it is on screen, with what is not saved yet. */
+  snapshot(): string;
+  /** Save all of that. Rejects when it could not be saved. */
+  save(): Promise<void>;
 }
 
 /** The configured idle delay in milliseconds. */
@@ -116,28 +127,76 @@ export function createHistoryCapture(options: HistoryCaptureOptions) {
   async function capture(action: VersionAction, force = false) {
     if (!options.isReady()) return;
     if (action === 'edited' && !dirty && !force) return;
+    try {
+      await store(action);
+    } catch (err) {
+      console.debug(`[${options.label}] history capture failed`, err);
+    }
+  }
+
+  /** Store a version. Rejects when that fails. */
+  async function store(action: VersionAction) {
     const origin: VersionOrigin =
       action === 'edited' && dirty && !localEdit ? 'remote' : 'local';
     dirty = false;
     localEdit = false;
-    try {
-      const noteId = options.noteId();
-      // Body-backed editors hand us the snapshot text directly; everyone else
-      // lets the backend read the note's latest saved (Yjs) state.
-      const created =
-        options.snapshot && options.noteKind
-          ? await captureNoteVersion(
-              noteId,
-              options.noteKind(),
-              action,
-              options.snapshot(),
-              null,
-              origin
-            )
-          : await captureCurrentNoteVersion(noteId, action, null, origin);
+    const noteId = options.noteId();
+    // Body-backed editors hand us the snapshot text directly; everyone else
+    // lets the backend read the note's latest saved (Yjs) state.
+    const created =
+      options.snapshot && options.noteKind
+        ? await captureNoteVersion(
+            noteId,
+            options.noteKind(),
+            action,
+            options.snapshot(),
+            null,
+            origin
+          )
+        : await captureCurrentNoteVersion(noteId, action, null, origin);
+    if (created) bumpNoteHistory(noteId);
+  }
+
+  /**
+   * Keep the note as it is now as a version, then `clear` it. When it cannot
+   * be kept, the user is told and nothing is cleared. `clear` returns whether
+   * it still could: the note may be closed or read-only by then.
+   */
+  async function captureThenClear(note: ClearableNote, clear: () => boolean) {
+    const noteId = options.noteId();
+    const keep = async (snapshot: string) => {
+      const created = await captureNoteVersion(
+        noteId,
+        note.noteKind,
+        'edited',
+        snapshot
+      );
       if (created) bumpNoteHistory(noteId);
+    };
+    const before = note.snapshot();
+    clearTimer();
+    try {
+      await note.save();
+      // The saved state, as in every other capture: the same content from the
+      // open document can differ in its bytes, and would be a second version.
+      // Unless the save took in a later change, such as an undone stroke.
+      if (note.snapshot() === before) await store('edited');
+      else await keep(before);
     } catch (err) {
-      console.debug(`[${options.label}] history capture failed`, err);
+      console.error(`[${options.label}] version before clearing failed`, err);
+      schedule();
+      pushToast(tUi('history.checkpointFailed'), { variant: 'error' });
+      return;
+    }
+    // A stroke, a sync or a peer can add to the note while the version is
+    // stored.
+    const last = note.snapshot();
+    if (options.isTrashed() || !clear() || last === before) return;
+    try {
+      await keep(last);
+    } catch (err) {
+      console.error(`[${options.label}] late version failed`, err);
+      pushToast(tUi('history.lateCheckpointFailed'), { variant: 'error' });
     }
   }
 
@@ -168,6 +227,7 @@ export function createHistoryCapture(options: HistoryCaptureOptions) {
     capture,
     snapshotNow,
     baseline,
+    captureThenClear,
     cancel,
     get dirty() {
       return dirty;
