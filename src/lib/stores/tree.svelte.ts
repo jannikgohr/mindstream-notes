@@ -68,6 +68,8 @@ class TreeState {
   unsupported = $state(false);
   /** Has loadTree() ever resolved? Used by Layout to gate the dock setup. */
   ready = $state(false);
+  /** How many loads have ended, one way or the other. */
+  loads = $state(0);
 
   get notesById(): Record<string, NoteSummary> {
     void this.#notesVersion;
@@ -177,6 +179,7 @@ export function loadTree(): Promise<void> {
     } finally {
       tree.ready = true;
       tree.loading = false;
+      tree.loads++;
       inFlight = null;
     }
   })();
@@ -606,19 +609,9 @@ export async function restoreNote(id: string): Promise<void> {
   await restoreMany([{ kind: 'note', id }]);
 }
 
-/** Permanently delete a note from the database. */
-export async function purgeNote(id: string): Promise<void> {
-  await purgeMany([{ kind: 'note', id }]);
-}
-
 /** Take a folder out of the trash, see `restore_many_items` in Rust. */
 export async function restoreCollection(id: string): Promise<void> {
   await restoreMany([{ kind: 'folder', id }]);
-}
-
-/** Permanently delete a folder (cascades to its notes via FK). */
-export async function purgeCollection(id: string): Promise<void> {
-  await purgeMany([{ kind: 'folder', id }]);
 }
 
 export function restoreMany(items: TreeItemRef[]): Promise<api.BatchCounts> {

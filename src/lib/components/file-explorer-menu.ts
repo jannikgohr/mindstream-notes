@@ -29,15 +29,13 @@ import {
   moveManyTo,
   moveCollectionTo,
   moveNoteTo,
-  purgeMany as purgeManyItems,
-  purgeCollection,
-  purgeNote,
   restoreMany as restoreManyItems,
   restoreCollection,
   restoreNote,
   convertMarkdownNote
 } from '$lib/stores/tree.svelte';
 import { getSettingValue } from '$lib/settings/store.svelte';
+import { purgeItems } from './file-tree-actions';
 import { trashWithUndo } from './trash-with-undo';
 import { toastNameFailure, toastRefusal } from '$lib/account/refusal';
 import { pushToast } from './toast.svelte';
@@ -397,7 +395,7 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
                 destructive: true
               })
             ) {
-              void purgeManyItems(items);
+              void purgeItems(items);
             }
           }
         }
@@ -580,7 +578,7 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
                   destructive: true
                 })
               ) {
-                void purgeNote(id);
+                void purgeItems([target]);
               }
             }
           }
@@ -744,7 +742,7 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
                   destructive: true
                 })
               ) {
-                void purgeCollection(id);
+                void purgeItems([target]);
               }
             }
           }

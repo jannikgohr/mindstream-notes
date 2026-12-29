@@ -1321,8 +1321,8 @@
   const openedOutsideTrash = new Set<string>();
 
   // Close dock panels whose backing note has been removed from the tree.
-  // Covers the local permanent-delete paths (purgeNote / purgeCollection /
-  // emptyTrash all take the rows out of the tree) and remote pulls (`runSync`
+  // Covers the local permanent-delete paths (purgeMany and
+  // emptyTrash take the rows out of the tree) and remote pulls (`runSync`
   // reloads the tree after sync, so a peer's hard-delete propagates the same
   // way).
   // A note that moves into the trash, by itself or with its folder, closes
