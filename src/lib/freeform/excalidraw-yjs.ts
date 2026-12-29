@@ -8,10 +8,9 @@
  * the FreeformNoteEditor can serialise it as `yrs_state` into etebase
  * (and load it back unchanged on a different device).
  *
- * The observer is therefore only ever triggered by `Y.applyUpdate`
- * calls that the Svelte component makes when sync pulls a fresher
- * yrs_state from etebase — there's no peer who can push Y.Doc ops over
- * a socket any more.
+ * The observer therefore only acts on two things: a fresher yrs_state
+ * that sync pulled, and a version restored from the history. No peer
+ * pushes Y.Doc ops over a socket.
  *
  * Performance note: Excalidraw calls `onChange` frequently while
  * drawing. Don't write a full scene snapshot on each callback. That
@@ -306,11 +305,24 @@ export function writeShownElements(
   );
 }
 
+// Another device's copy, or one the Rust side merged, can list the same
+// fields in another order.
+function sortedFields(_key: string, value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))
+  );
+}
+
 /** Whether two states of an element differ in nothing but their version. */
 function sameContent(a: ExcalidrawElement, b: ExcalidrawElement): boolean {
   if (a.isDeleted && b.isDeleted) return true;
-  const plain = { version: 0, versionNonce: 0, updated: 0 };
-  return shallowJsonEqual({ ...a, ...plain }, { ...b, ...plain });
+  const content = (element: ExcalidrawElement) =>
+    JSON.stringify(
+      { ...element, version: 0, versionNonce: 0, updated: 0 },
+      sortedFields
+    );
+  return content(a) === content(b);
 }
 
 function newerThan(
@@ -352,6 +364,8 @@ export function replaceSceneInYDoc(
       : newerThan(element, known);
   });
   // The rest stays as deleted elements, or the other devices bring it back.
+  // Without its bound elements: on opening, Excalidraw would bind a text that
+  // stands alone in the old version to its later, deleted container.
   for (const element of newest.values()) {
     const { index } = element;
     // Excalidraw raises the version of an element whose index is out of order.
@@ -361,7 +375,9 @@ export function replaceSceneInYDoc(
     elements.splice(
       next < 0 ? elements.length : next,
       0,
-      element.isDeleted ? element : { ...newerThan(element), isDeleted: true }
+      element.isDeleted && !element.boundElements?.length
+        ? element
+        : { ...newerThan(element), isDeleted: true, boundElements: null }
     );
   }
 
@@ -585,10 +601,9 @@ export function bindExcalidrawToLocalYDoc({
     lastKnownApp = snapshot.appState;
   };
 
-  // Fires when something other than our own write touches the Y.Doc.
-  // The only such "something" today is the FreeformNoteEditor calling
-  // `Y.applyUpdate(yDoc, fresh.yrs_state)` after sync pulls a newer
-  // copy from etebase. Live collab no longer flows through here.
+  // Fires when something other than our own write touches the Y.Doc: a
+  // newer copy that sync pulled, or a restored version. Live collab does
+  // not flow through here.
   const observer = (events: Y.YEvent<Y.AbstractType<unknown>>[]) => {
     if (
       events.every(

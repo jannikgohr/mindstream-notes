@@ -147,6 +147,7 @@ function device(name: string, state: Uint8Array) {
       return Y.encodeStateAsUpdate(yDoc);
     },
     shows: () => holds(elements),
+    order: () => elements.map((el) => el.id),
     stores: () => holds(readSceneFromYDoc(yDoc).elements)
   };
 }
@@ -236,6 +237,20 @@ describe('restoring a drawing that another device has open', () => {
     expect(bob.stores()).toEqual(old);
   });
 
+  it('keeps the order when a device with a later one comes back', async () => {
+    const { ann, bob, version } = await changedTogether(
+      [element('box', 9, { index: 'a3' })],
+      false
+    );
+    expect(ann.order()).toEqual(['kept', 'image', 'box']);
+    ann.restore(version);
+    await quiet();
+    ann.connect();
+    await quiet();
+    expect(ann.order()).toEqual(['kept', 'box', 'image']);
+    expect(bob.order()).toEqual(['kept', 'box', 'image']);
+  });
+
   it('holds against a change that waits to be written', async () => {
     const { ann, version } = await changedTogether([]);
     ann.draw(element('box', 8, { index: 'a1', x: 10 }));
@@ -291,6 +306,39 @@ describe('restoring a drawing that another device has open', () => {
     await quiet();
     expect(kept()).toEqual(before);
     expect([...files.keys()].sort()).toEqual(['file', 'later']);
+  });
+
+  // On opening, Excalidraw binds a free text to whatever still lists it.
+  it.each([false, true])(
+    'lets go of a text in a later rectangle (deleted: %s)',
+    async (isDeleted) => {
+      const { ann, version } = await changedTogether([
+        element('later', 5, {
+          index: 'a3',
+          isDeleted,
+          boundElements: [{ id: 'box', type: 'text' }]
+        })
+      ]);
+      ann.restore(version);
+      await quiet();
+      const later = readSceneFromYDoc(ann.yDoc).elements.find(
+        (el) => el.id === 'later'
+      );
+      expect(later).toMatchObject({ isDeleted: true, boundElements: null });
+    }
+  );
+
+  it('leaves alone an element whose fields are stored in another order', async () => {
+    const { ann, version } = await changedTogether([]);
+    const stored = ann.yDoc.getMap<ExcalidrawElement>('excalidraw:elements');
+    const reordered = Object.fromEntries(
+      Object.entries(stored.get('box')!).reverse()
+    ) as unknown as ExcalidrawElement;
+    stored.set('box', reordered);
+    await quiet();
+    ann.restore(version);
+    await quiet();
+    expect(stored.get('box')!.version).toBe(reordered.version);
   });
 
   it('puts deleted elements where Excalidraw expects their index', async () => {
