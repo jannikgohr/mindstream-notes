@@ -11,6 +11,8 @@
  * the moment it fires.
  */
 
+import { SIGN_AFTER_MS, SIGN_STAY_MS } from '$lib/wait-sign.svelte';
+
 export type ToastVariant = 'success' | 'error' | 'info' | 'progress';
 
 /** A single follow-up the toast offers, such as Undo. Running it dismisses
@@ -76,4 +78,27 @@ export function dismissToast(id: number): void {
 export function updateToast(id: number, message: string): void {
   const toast = toasts.items.find((entry) => entry.id === id);
   if (toast) toast.message = message;
+}
+
+/** Run something that can take a while, with a toast that says so if it does. */
+export async function withProgressToast<T>(
+  message: string,
+  run: () => Promise<T>
+): Promise<T> {
+  let toast: number | null = null;
+  let since = 0;
+  const show = setTimeout(() => {
+    toast = pushToast(message, { variant: 'progress', durationMs: 0 });
+    since = performance.now();
+  }, SIGN_AFTER_MS);
+  try {
+    return await run();
+  } finally {
+    clearTimeout(show);
+    if (toast !== null) {
+      const id = toast;
+      const left = since + SIGN_STAY_MS - performance.now();
+      setTimeout(() => dismissToast(id), Math.max(0, left));
+    }
+  }
 }
