@@ -16,6 +16,8 @@
   import { Button } from '$lib/components/ui/button';
   import VaultTile from '$lib/components/VaultTile.svelte';
   import { currentProfile } from '$lib/stores/profiles.svelte';
+  import { accountNeedsAttention } from '$lib/notifications/problems';
+  import ProblemMark from '$lib/notifications/ProblemMark.svelte';
   import { shownNotifications } from '$lib/notifications/store.svelte';
   import { openSearch } from '$lib/search/store.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
@@ -35,6 +37,7 @@
   let surface = $state<Surface | null>(null);
 
   const vault = $derived(currentProfile());
+  const problem = $derived(accountNeedsAttention());
   const notificationCount = $derived(shownNotifications().length);
   const countLabel = $derived(
     notificationCount > 99 ? '99+' : String(notificationCount)
@@ -113,9 +116,11 @@
     onclick={showSettings}
     title={tUi('options.settings')}
     aria-label={tUi('options.settings')}
-    class="size-11 shrink-0 text-muted-foreground [&_svg]:size-5"
+    aria-describedby={problem ? 'settings-problem' : undefined}
+    class="relative size-11 shrink-0 text-muted-foreground [&_svg]:size-5"
   >
     <Settings />
+    {#if problem}<ProblemMark dotId="settings-problem" />{/if}
   </Button>
 </header>
 

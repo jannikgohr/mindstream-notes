@@ -24,11 +24,18 @@
     Loader2,
     MoreVertical,
     Trash2,
+    TriangleAlert,
     X
   } from '@lucide/svelte';
   import FavouriteStar from '$lib/components/FavouriteStar.svelte';
   import LoadFailed from '$lib/components/LoadFailed.svelte';
   import type { TreeNode } from '$lib/api';
+  import {
+    explainFolderProblems,
+    folderProblems,
+    folderProblemsLabel
+  } from '$lib/notifications/problems';
+  import { markersByRow, shownTree } from '$lib/sync/quarantine-markers';
   import NoteKindIcon from '$lib/components/NoteKindIcon.svelte';
   import {
     emptyTrash as emptyTrashStore,
@@ -208,6 +215,15 @@
     );
     return folderId === null ? homeRoots : childrenOf(folderId, homeRoots);
   });
+
+  // Nothing is open in this list, so a folder deeper down is marked on the
+  // row that leads to it.
+  const heldFolders = $derived(folderProblems());
+  const heldMarkers = $derived(
+    heldFolders.length === 0
+      ? null
+      : markersByRow(heldFolders, shownTree(nodes, {}))
+  );
 
   // Free-text search lives in the global SearchDialog now (mobile and
   // desktop share the Rust-backed scorer). The list itself stays a plain
@@ -853,6 +869,9 @@
                 <div
                   class="absolute right-1 top-1 flex flex-col items-center gap-0.5"
                 >
+                  {#if node.kind === 'folder'}
+                    {@render heldMarker(node.id, 'size-10')}
+                  {/if}
                   {#if node.kind === 'note'}
                     <button
                       type="button"
@@ -943,6 +962,9 @@
                   {/if}
                 </span>
               </button>
+              {#if !batchMode && node.kind === 'folder'}
+                {@render heldMarker(node.id, 'size-11')}
+              {/if}
               {#if !batchMode && node.kind === 'note'}
                 <button
                   type="button"
@@ -1018,6 +1040,22 @@
     {/if}
   </div>
 {/if}
+
+{#snippet heldMarker(folderId: string, size: string)}
+  {@const held = heldMarkers?.get(`folder:${folderId}`)}
+  {#if held}
+    <button
+      type="button"
+      class="grid {size} shrink-0 place-items-center rounded-full text-warning"
+      data-held-marker="folder:{folderId}"
+      use:tooltip={folderProblemsLabel(held)}
+      aria-label={folderProblemsLabel(held)}
+      onclick={() => explainFolderProblems(held)}
+    >
+      <TriangleAlert class="size-4" />
+    </button>
+  {/if}
+{/snippet}
 
 {#snippet selectionToggle(node: TreeNode, selected: boolean, extraClass = '')}
   <button

@@ -13,21 +13,63 @@
  * `sync-unreachable`, which just refreshes it in place.
  */
 
+import { untrack } from 'svelte';
 import { knownRefusal } from '$lib/account/refusal';
-import { refreshAuthSession } from '$lib/api/auth.svelte';
+import { authSession, refreshAuthSession } from '$lib/api/auth.svelte';
 import { isTauri } from '$lib/api/core';
 import { browserStorageEnabled } from '$lib/browser/commands';
 import { listen, TauriEventName } from '$lib/api/events';
 import type { SyncFormatHold, SyncLimitReached } from '$lib/api/events';
 import { syncNow } from '$lib/api/sync';
 import { describeStorageFailure } from '$lib/notes/storage-failure';
+import { isMobile } from '$lib/platform';
 import { tUi, tUiFormat, type UiKey } from '$lib/settings/i18n.svelte';
+import {
+  closeSettings,
+  getSettingValue,
+  openSettings,
+  setSettingValue
+} from '$lib/settings/store.svelte';
+import { requestShowFolder } from '$lib/stores/show-folder-intent';
 import {
   clearNotificationsByKind,
   notificationState,
   removeNotification,
   upsertNotification
 } from './store.svelte';
+import type { AppNotification } from './types';
+
+type NoticeAction = Pick<
+  AppNotification,
+  'action' | 'onOpen' | 'retry' | 'opensAccount' | 'folderId'
+>;
+
+const openAccount = (action: string): NoticeAction => ({
+  action,
+  opensAccount: true,
+  onOpen: () => openSettings('account')
+});
+
+const showFolder = (folderId: string): NoticeAction => ({
+  action: tUi('notifications.action.showFolder'),
+  folderId,
+  onOpen: () => {
+    closeSettings();
+    requestShowFolder(folderId);
+  }
+});
+
+/** A browser runs the app its server hands out, and updates with it. */
+const checkForUpdates = (): NoticeAction | null =>
+  isTauri() && !isMobile()
+    ? {
+        action: tUi('notifications.action.checkForUpdates'),
+        onOpen: async () => {
+          const { checkForUpdatesInteractively } = await import('$lib/updater');
+          await checkForUpdatesInteractively();
+        }
+      }
+    : null;
 
 const SYNC_OFFLINE_KIND = 'sync-offline' as const;
 /** Stable id so repeated probes refresh one notification, not stack. */
@@ -144,13 +186,56 @@ export function reportSessionEnded(serverUrl: string): void {
         '{server}',
         serverUrl
       )
-    }
+    },
+    ...openAccount(tUi('notifications.action.signIn'))
   });
 }
 
 /** Drop the signed-out notification (the device is syncing again). */
 export function clearSessionEnded(): void {
   clearNotificationsByKind(SESSION_ENDED_KIND);
+}
+
+/** The server that ended the session of this vault, while nobody has signed
+ *  in again. The notice comes back from it after a restart. */
+const ENDED_SESSION_SETTING = 'account.endedSession';
+
+function rememberEndedSession(serverUrl: string): void {
+  if ((getSettingValue(ENDED_SESSION_SETTING) ?? '') === serverUrl) return;
+  void setSettingValue(ENDED_SESSION_SETTING, serverUrl).catch((err) =>
+    console.warn('[sync-status] could not remember the ended session', err)
+  );
+}
+
+/** Bring the notices in line with who is signed in. Runs in an effect. */
+export function followSession(): void {
+  if (!authSession.known) return;
+  if (authSession.current !== null) {
+    // Untracked: a write that fails puts the old value back, which would run
+    // this again, and that would write again.
+    untrack(() => {
+      clearSessionEnded();
+      rememberEndedSession('');
+    });
+    return;
+  }
+  const ended = getSettingValue(ENDED_SESSION_SETTING);
+  const localOnly = getSettingValue('account.serverType') === 'local-only';
+  untrack(() => {
+    dropAccountNotices();
+    if (localOnly) clearSessionEnded();
+    else if (typeof ended === 'string' && ended) reportSessionEnded(ended);
+  });
+}
+
+/** They were of an account this device no longer syncs. */
+function dropAccountNotices(): void {
+  failedInARow = 0;
+  clearSyncFailed();
+  clearServerUnreachable();
+  clearSyncLimits();
+  clearNotificationsByKind(SYNC_PROTOCOL_KIND);
+  clearNotificationsByKind(SYNC_FORMAT_KIND);
 }
 
 const SYNC_LIMIT_KIND = 'sync-limit' as const;
@@ -217,7 +302,10 @@ export function reportSyncLimits(limits: readonly SyncLimitReached[]): void {
       kind: SYNC_LIMIT_KIND,
       widgetType: 'generic',
       createdAt: shown?.createdAt ?? Date.now(),
-      data
+      data,
+      ...(limit.owner !== null && limit.folder_id !== null
+        ? showFolder(limit.folder_id)
+        : openAccount(tUi('notifications.action.openAccount')))
     });
   }
 }
@@ -280,7 +368,9 @@ export function reportFormatHolds(holds: readonly SyncFormatHold[]): void {
       data: {
         title: tUiFormat(`${base}.title`, words),
         message: tUiFormat(`${base}.message`, words)
-      }
+      },
+      ...(hold.folder_id === null ? {} : showFolder(hold.folder_id)),
+      ...(hold.reason === 'waiting_for_owner' ? {} : checkForUpdates())
     });
   }
 }
@@ -317,7 +407,19 @@ export function reportServerIncompatible(reason: string): void {
     kind: SYNC_PROTOCOL_KIND,
     widgetType: 'generic',
     createdAt: shown?.createdAt ?? Date.now(),
-    data: { title: tUi(sentence.title), message: tUi(sentence.message) }
+    data: { title: tUi(sentence.title), message: tUi(sentence.message) },
+    ...(reason === 'server_protocol_too_old'
+      ? {
+          action: tUi('notifications.action.tryAgain'),
+          retry: true,
+          // The sync reports what it finds.
+          onOpen: () =>
+            syncNow().then(
+              () => {},
+              () => {}
+            )
+        }
+      : checkForUpdates())
   });
 }
 
@@ -347,16 +449,17 @@ export function installSyncStatusBridge(): () => void {
     }
   );
   const unlistenEnded = listen(TauriEventName.SessionEnded, (payload) => {
+    dropAccountNotices();
+    // "Signed in" no longer holds.
+    clearNotificationsByKind('account');
     reportSessionEnded(payload.server_url);
-    failedInARow = 0;
-    clearSyncFailed();
-    clearNotificationsByKind(SYNC_PROTOCOL_KIND);
-    // The limits were those of an account this device no longer syncs.
-    clearSyncLimits();
-    clearNotificationsByKind(SYNC_FORMAT_KIND);
     // The session is gone on the Rust side already. Have the UI catch up,
-    // so the sign-in form shows and the sync schedule stops.
-    void refreshAuthSession();
+    // so the sign-in form shows and the sync schedule stops. Remembered only
+    // then: `followSession` forgets it while somebody is signed in.
+    void refreshAuthSession()
+      // It may have joined a read from before the session ended.
+      .then(() => (authSession.current ? refreshAuthSession() : undefined))
+      .then(() => rememberEndedSession(payload.server_url));
   });
   const unlistenCompleted = listen(TauriEventName.SyncCompleted, (payload) => {
     failedInARow = 0;

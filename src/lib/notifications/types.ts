@@ -30,6 +30,10 @@ export interface AppNotification<TData = unknown> {
   action?: string;
   /** `onOpen` tries again. The list stays open to show how that went. */
   retry?: boolean;
+  /** `onOpen` leads to the account page, which lists the notice itself. */
+  opensAccount?: boolean;
+  /** The shared folder it is about, which the file list marks. */
+  folderId?: string;
   /** Asks before what the notice holds is given up. Without one the notice
    *  is only hidden. */
   onDismiss?: () => void | Promise<void>;

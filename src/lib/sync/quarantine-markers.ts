@@ -41,11 +41,13 @@ export function shownTree(
   };
 }
 
+/** Where the thing to mark is, most precise first. */
+type Placed = Partial<
+  Pick<QuarantinedItem, 'note_id' | 'folder_id' | 'space_top'>
+>;
+
 /** The row that carries the mark of `item`, or `null` for none. */
-export function markerRow(
-  item: QuarantinedItem,
-  tree: ShownTree
-): RowKey | null {
+export function markerRow(item: Placed, tree: ShownTree): RowKey | null {
   const candidates: RowKey[] = [];
   if (item.note_id) candidates.push(`note:${item.note_id}`);
   if (item.folder_id) candidates.push(`folder:${item.folder_id}`);
@@ -67,11 +69,11 @@ export function markerRow(
 }
 
 /** Every marked row and the items it stands for. */
-export function markersByRow(
-  items: readonly QuarantinedItem[],
+export function markersByRow<T extends Placed>(
+  items: readonly T[],
   tree: ShownTree
-): Map<RowKey, QuarantinedItem[]> {
-  const rows = new Map<RowKey, QuarantinedItem[]>();
+): Map<RowKey, T[]> {
+  const rows = new Map<RowKey, T[]>();
   for (const item of items) {
     const row = markerRow(item, tree);
     if (!row) continue;

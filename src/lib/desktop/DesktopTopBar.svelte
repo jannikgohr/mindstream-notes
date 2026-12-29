@@ -18,6 +18,8 @@
     toggleRightSidebar,
     rightSidebarShown
   } from '$lib/state.svelte';
+  import { accountNeedsAttention } from '$lib/notifications/problems';
+  import ProblemMark from '$lib/notifications/ProblemMark.svelte';
   import { openSettings } from '$lib/settings/store.svelte';
   import { openSearch } from '$lib/search/store.svelte';
   import { openCommandPalette } from '$lib/command-palette/store.svelte';
@@ -30,6 +32,8 @@
   onMount(() => {
     initWindowChrome();
   });
+
+  const problem = $derived(accountNeedsAttention());
 </script>
 
 {#if windowChrome.customDecorations}
@@ -109,11 +113,14 @@
     <Button
       variant="ghost"
       size="icon"
+      class="relative"
       onclick={() => openSettings()}
       title={tUi('topBar.settings')}
       aria-label={tUi('topBar.openSettings')}
+      aria-describedby={problem ? 'settings-problem' : undefined}
     >
       <CuedIcon icon={SettingsIcon} size={16} />
+      {#if problem}<ProblemMark dotId="settings-problem" />{/if}
     </Button>
     <ThemeToggle />
     <Button

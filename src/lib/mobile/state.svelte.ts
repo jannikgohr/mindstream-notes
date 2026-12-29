@@ -598,6 +598,11 @@ export function setCurrentFolder(id: string | null) {
   });
 }
 
+/** Show a folder's contents in the list, from wherever the user is. */
+export function navigateToFolder(view: MobileView, folderId: string) {
+  pushBase({ view, folderId, side: null, detail: null });
+}
+
 export function setDisplayMode(mode: DisplayMode) {
   mobileState.displayMode = mode;
   if (isTauri()) return writeNativeDeviceUi('ui.mobileDisplayMode', mode);

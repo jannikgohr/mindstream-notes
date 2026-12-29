@@ -60,7 +60,10 @@
   } from '$lib/stores/profiles.svelte';
   import { installWorkerCloseBridge } from '$lib/vaults/close-bridge';
   import { retainUndoWhileHidden } from '$lib/editor/retained-undo';
-  import { installSyncStatusBridge } from '$lib/notifications/sync-status';
+  import {
+    followSession,
+    installSyncStatusBridge
+  } from '$lib/notifications/sync-status';
   import { installReplacedNotesBridge } from '$lib/sync/replaced-notes';
   import { installSyncTreeRefreshBridge } from '$lib/sync/tree-refresh-bridge';
   import { installQuarantineBridge } from '$lib/sync/quarantine.svelte';
@@ -294,6 +297,10 @@
     if (!session || !profilesState.loaded) return;
     if (getSettingValue('account.serverType') !== 'local-only') return;
     void setSettingValue('account.serverType', serverTypeForSession(session));
+  });
+
+  $effect(() => {
+    if (backgroundReady && profilesState.loaded) followSession();
   });
 
   // Native startup injects the root appearance before paint. Keep it until

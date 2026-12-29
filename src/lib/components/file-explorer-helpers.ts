@@ -322,16 +322,14 @@ export function dragPayloadFromTransfer(
 }
 
 /** The folders above note `id`, outermost first, or null when it is not in `nodes`. */
-export function foldersAboveNote(
+export function foldersAbove(
   nodes: TreeNode[],
-  id: string
+  item: TreeItemRef
 ): string[] | null {
   for (const node of nodes) {
-    if (node.kind === 'note') {
-      if (node.id === id) return [];
-      continue;
-    }
-    const below = foldersAboveNote(node.children, id);
+    if (node.kind === item.kind && node.id === item.id) return [];
+    if (node.kind === 'note') continue;
+    const below = foldersAbove(node.children, item);
     if (below) return [node.id, ...below];
   }
   return null;

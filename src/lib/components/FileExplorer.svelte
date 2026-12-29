@@ -114,7 +114,7 @@
     emptyStateMessageForSource,
     dragItemsForStart,
     folderIds,
-    foldersAboveNote,
+    foldersAbove,
     itemFromSelectionKey,
     nodeKey,
     selectedItemsFromKeys,
@@ -141,6 +141,11 @@
     shownTree,
     type RowKey
   } from '$lib/sync/quarantine-markers';
+  import {
+    explainFolderProblems,
+    folderProblems,
+    folderProblemsLabel
+  } from '$lib/notifications/problems';
   import { markStartupShellReady } from '$lib/startup-ready';
   import {
     drawnKey,
@@ -289,8 +294,21 @@
   );
   const quarantineMarkers = $derived(
     quarantineTree === null
-      ? new Map()
+      ? null
       : markersByRow(quarantine.items, quarantineTree)
+  );
+  // Shared folders that do not sync for now, marked the same way.
+  const heldFolders = $derived(folderProblems());
+  const heldTree = $derived(
+    heldFolders.length === 0 ? null : shownTree(sourceNodes, openFolders)
+  );
+  const heldMarkers = $derived(
+    heldTree === null ? null : markersByRow(heldFolders, heldTree)
+  );
+  const unplacedHeld = $derived(
+    heldTree === null
+      ? []
+      : heldFolders.filter((held) => markerRow(held, heldTree) === null)
   );
   // Items of shared folders this view has no row for, as Home has none for
   // a folder someone else shares.
@@ -1077,12 +1095,21 @@
     setFoldersOpen(folderIds(sourceNodes), !anyFolderOpen);
   }
 
+  export function showFolder(id: string) {
+    // The filter hides a folder without the tag.
+    clearTagFilter();
+    void reveal({ kind: 'folder', id });
+  }
+
   const HEADER_BUTTON_CLASS =
     'inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50';
 
-  async function locateActiveNote() {
+  function locateActiveNote() {
     const id = ui.activeNoteId;
-    if (!id) return;
+    if (id) void reveal({ kind: 'note', id });
+  }
+
+  async function reveal(item: TreeItemRef) {
     const viewNodes = (view: DesktopNoteSource) =>
       view === source
         ? sourceNodes
@@ -1098,9 +1125,15 @@
             tagFilter.tags
           );
     const views: DesktopNoteSource[] = [source, 'home', 'shared'];
-    const view = views.find((v) => foldersAboveNote(viewNodes(v), id));
+    const view = views.find((v) => foldersAbove(viewNodes(v), item));
     if (!view) {
-      pushToast(tUi('fileTree.locate.missing'));
+      pushToast(
+        tUi(
+          item.kind === 'note'
+            ? 'fileTree.locate.missing'
+            : 'fileTree.locate.folderMissing'
+        )
+      );
       return;
     }
     if (view !== source) {
@@ -1108,13 +1141,13 @@
       onSourceChange(view);
       await tick();
     }
-    setFoldersOpen(foldersAboveNote(sourceNodes, id) ?? [], true);
-    const key = selectionKeyForItem({ kind: 'note', id });
+    setFoldersOpen(foldersAbove(sourceNodes, item) ?? [], true);
+    const key = selectionKeyForItem(item);
     selectedKeys = [key];
     selectionAnchor = key;
     activeKey = key;
     await tick();
-    const row = treeEl?.querySelector(`[data-note-id="${CSS.escape(id)}"]`);
+    const row = treeEl?.querySelector(`[data-row="${CSS.escape(key)}"]`);
     row?.scrollIntoView({ block: 'nearest' });
     row?.animate(
       [
@@ -1341,7 +1374,7 @@
           type="button"
           class={HEADER_BUTTON_CLASS}
           disabled={!ui.activeNoteId}
-          onclick={() => void locateActiveNote()}
+          onclick={locateActiveNote}
           use:tooltip={tUi('fileTree.locate')}
           aria-label={tUi('fileTree.locate')}
         >
@@ -1441,6 +1474,7 @@
   <!-- What of a shared folder has no row here is marked on the entry that
        leads to it. -->
   {@const hiddenShared = id === 'shared' && !active ? unplacedShared : []}
+  {@const hiddenHeld = id === 'shared' && !active ? unplacedHeld : []}
   <div class="relative flex min-w-0 shrink-0">
     <button
       type="button"
@@ -1458,18 +1492,32 @@
       {@render icon()}
       <span class="truncate">{label}</span>
     </button>
-    {#if hiddenShared.length}
+    {#if hiddenShared.length || hiddenHeld.length}
       <div class="absolute inset-y-0 right-1 flex items-center">
-        <button
-          type="button"
-          class="grid size-6 place-items-center rounded-md text-destructive hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          data-quarantine-marker="nav:shared"
-          use:tooltip={tUi('quarantine.marker')}
-          aria-label={tUi('quarantine.marker')}
-          onclick={() => openQuarantineDialog(hiddenShared)}
-        >
-          <TriangleAlert class="size-3.5 shrink-0" />
-        </button>
+        {#if hiddenHeld.length}
+          <button
+            type="button"
+            class="grid size-6 place-items-center rounded-md text-warning hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            data-held-marker="nav:shared"
+            use:tooltip={folderProblemsLabel(hiddenHeld)}
+            aria-label={folderProblemsLabel(hiddenHeld)}
+            onclick={() => explainFolderProblems(hiddenHeld)}
+          >
+            <TriangleAlert class="size-3.5 shrink-0" />
+          </button>
+        {/if}
+        {#if hiddenShared.length}
+          <button
+            type="button"
+            class="grid size-6 place-items-center rounded-md text-destructive hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            data-quarantine-marker="nav:shared"
+            use:tooltip={tUi('quarantine.marker')}
+            aria-label={tUi('quarantine.marker')}
+            onclick={() => openQuarantineDialog(hiddenShared)}
+          >
+            <TriangleAlert class="size-3.5 shrink-0" />
+          </button>
+        {/if}
       </div>
     {/if}
     {#if view && inline.length}
@@ -1554,7 +1602,7 @@
 {/snippet}
 
 {#snippet quarantineMarker(row: RowKey)}
-  {@const items = quarantineMarkers.get(row)}
+  {@const items = quarantineMarkers?.get(row)}
   {#if items}
     <button
       type="button"
@@ -1571,29 +1619,55 @@
 
 <!-- Inside the folder's row button, which a button cannot be: the row's
      next sibling has to stay its children, and it opens on a click. -->
-{#snippet folderQuarantineMarker(row: RowKey, alone: boolean)}
-  {@const items = quarantineMarkers.get(row)}
-  {#if items}
-    <span
-      role="button"
-      tabindex="0"
-      class="shrink-0 rounded p-0.5 text-destructive hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      class:ml-auto={alone}
-      data-quarantine-marker={row}
-      use:tooltip={tUi('quarantine.marker')}
-      aria-label={tUi('quarantine.marker')}
-      onclick={(e) => {
-        e.stopPropagation();
-        openQuarantineDialog(items);
-      }}
-      onkeydown={(e) => {
-        if (e.key !== 'Enter' && e.key !== ' ') return;
-        e.preventDefault();
-        e.stopPropagation();
-        openQuarantineDialog(items);
-      }}
-    >
-      <TriangleAlert size={14} />
+{#snippet folderMarker(
+  label: string,
+  tone: string,
+  open: () => void,
+  marks: Record<string, string>
+)}
+  <span
+    role="button"
+    tabindex="0"
+    class="shrink-0 rounded p-0.5 {tone} hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    {...marks}
+    use:tooltip={label}
+    aria-label={label}
+    onclick={(e) => {
+      e.stopPropagation();
+      open();
+    }}
+    onkeydown={(e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      e.stopPropagation();
+      open();
+    }}
+  >
+    <TriangleAlert size={14} />
+  </span>
+{/snippet}
+
+{#snippet folderMarkers(row: RowKey, alone: boolean)}
+  {@const items = quarantineMarkers?.get(row)}
+  {@const held = heldMarkers?.get(row)}
+  {#if items || held}
+    <span class="flex shrink-0 items-center" class:ml-auto={alone}>
+      {#if held}
+        {@render folderMarker(
+          folderProblemsLabel(held),
+          'text-warning',
+          () => explainFolderProblems(held),
+          { 'data-held-marker': row }
+        )}
+      {/if}
+      {#if items}
+        {@render folderMarker(
+          tUi('quarantine.marker'),
+          'text-destructive',
+          () => openQuarantineDialog(items),
+          { 'data-quarantine-marker': row }
+        )}
+      {/if}
     </span>
   {/if}
 {/snippet}
@@ -1663,7 +1737,7 @@
             aria-label={tUi('nav.shared')}
           />
         {/if}
-        {@render folderQuarantineMarker(`folder:${node.id}`, !sharedByMe)}
+        {@render folderMarkers(`folder:${node.id}`, !sharedByMe)}
       {/if}
     </button>
     {#if openFolders[node.id]}

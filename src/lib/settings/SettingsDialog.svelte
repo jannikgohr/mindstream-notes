@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { accountNeedsAttention } from '$lib/notifications/problems';
+  import ProblemMark from '$lib/notifications/ProblemMark.svelte';
   import { tick } from 'svelte';
   import { Dialog } from 'bits-ui';
   import { isTauri } from '$lib/api/core';
@@ -408,6 +410,9 @@
                     : 'text-muted-foreground'}"
                 />
                 <span class="truncate">{tLabel('categories', cat.id)}</span>
+                {#if cat.id === 'account' && accountNeedsAttention()}
+                  <ProblemMark />
+                {/if}
               </button>
             {/if}
           {/each}

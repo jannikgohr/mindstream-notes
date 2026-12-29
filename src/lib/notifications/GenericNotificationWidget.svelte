@@ -14,9 +14,11 @@
   interface Props {
     notification: AppNotification<GenericData>;
     onClose?: () => void;
+    /** On the account page, where the problem stays listed. */
+    onAccountPage?: boolean;
   }
 
-  let { notification, onClose }: Props = $props();
+  let { notification, onClose, onAccountPage = false }: Props = $props();
 
   let busy = $state(false);
   let failedAgain = $state(false);
@@ -66,7 +68,7 @@
   {:else}
     <div class="min-w-0 flex-1 px-3 py-2">
       {@render text()}
-      {#if notification.action}
+      {#if notification.action && !(onAccountPage && notification.opensAccount)}
         <div class="mt-2 flex flex-wrap items-center gap-2">
           <Button
             class="h-7 px-2 text-xs"
@@ -89,13 +91,15 @@
       {/if}
     </div>
   {/if}
-  <button
-    type="button"
-    class="mr-1 mt-1.5 shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-    use:tooltip={tUi('notifications.dismiss')}
-    aria-label={tUi('notifications.dismiss')}
-    onclick={() => dismissNotification(notification.id)}
-  >
-    <X class="size-3.5" />
-  </button>
+  {#if !onAccountPage}
+    <button
+      type="button"
+      class="mr-1 mt-1.5 shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      use:tooltip={tUi('notifications.dismiss')}
+      aria-label={tUi('notifications.dismiss')}
+      onclick={() => dismissNotification(notification.id)}
+    >
+      <X class="size-3.5" />
+    </button>
+  {/if}
 </div>

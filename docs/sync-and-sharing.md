@@ -106,8 +106,8 @@ pause, and about every ten seconds while you keep going. On the slower
 settings a change waits for the next check.
 
 You can keep writing offline. Changes wait on the device and go out at the
-next sync. A notification says when the server can't be reached or has signed
-the device out.
+next sync. When something is wrong, see [when sync has a
+problem](#when-sync-has-a-problem).
 
 When two devices change the same note, edits to its content merge. Renames,
 moves, deletes and version history follow the rules in
@@ -156,6 +156,22 @@ nothing is deleted.
 While you're signed out, a vault that has synced with an account deletes no old
 trash. It goes on after you sign in again. You can still empty the trash
 yourself. A vault that never had an account goes by the device's own setting.
+
+### When sync has a problem
+
+A notification says what is wrong and has a button for what you can do about
+it. You hear at once when the server can't be reached, has signed the device
+out or takes nothing more. A sync on the schedule that fails for another
+reason is tried again first, and you hear of it when it fails twice in a row.
+
+While a problem lasts, it stays marked, also after you dismiss the
+notification:
+
+- A dot on the settings button and a sign on **Account & Sync** stand for a
+  problem of your account. The page lists it. Being offline is listed there
+  too, but has no dot.
+- A sign on a shared folder means that changes to it wait on this device, for
+  example because its owner's storage is full. Click it to read why.
 
 ### Items sync can't read
 

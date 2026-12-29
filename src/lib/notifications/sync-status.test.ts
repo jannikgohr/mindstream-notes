@@ -1,3 +1,5 @@
+import { flushSync } from 'svelte';
+import { toStore } from 'svelte/store';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The bridge pulls tUi (i18n), syncNow (Tauri invoke), isTauri and the
@@ -39,13 +41,24 @@ vi.mock('$lib/api/events', () => ({
   }
 }));
 vi.mock('$lib/api/sync', () => ({ syncNow }));
-vi.mock('$lib/api/auth.svelte', () => ({ refreshAuthSession }));
+const authSession = vi.hoisted(() => ({
+  known: true,
+  current: null as object | null
+}));
+vi.mock('$lib/api/auth.svelte', () => ({ authSession, refreshAuthSession }));
 // tUi is left real: it resolves synchronously from the bundled en.json,
 // so the offline message keeps its `{server}` placeholder for us to assert
 // on — and the real module still provides `setLanguage`, which the
 // settings store's import-time hydration reaches for.
 
 import type { SyncFormatHold, SyncLimitReached } from '$lib/api/events';
+import { getSettingValue, setSettingValue } from '$lib/settings/store.svelte';
+import { subscribeShowFolder } from '$lib/stores/show-folder-intent';
+import {
+  accountNeedsAttention,
+  accountProblems,
+  folderProblems
+} from './problems';
 import {
   dismissNotification,
   notificationState,
@@ -55,6 +68,7 @@ import {
   clearServerUnreachable,
   clearSessionEnded,
   clearSyncLimits,
+  followSession,
   installSyncStatusBridge,
   reportServerUnreachable,
   reportSessionEnded,
@@ -325,6 +339,87 @@ describe('reportFormatHolds', () => {
     ]);
     reportFormatHolds([]);
     expect(notificationState.items).toHaveLength(0);
+  });
+});
+
+describe('the marks of a lasting problem', () => {
+  const ids = (items: { id: string }[]) => items.map((item) => item.id);
+
+  it('marks the account for its own limit, the folder for its owner’s', () => {
+    reportSyncLimits([VAULT_FULL, ADAS_FOLDER_FULL]);
+    expect(ids(accountProblems())).toEqual(['sync:limit:own:storage_full']);
+    expect(folderProblems().map((held) => held.folder_id)).toEqual(['root_1']);
+
+    // Dismissing the notice settles nothing.
+    for (const { id } of notificationState.items) dismissNotification(id);
+    expect(accountNeedsAttention()).toBe(true);
+    expect(folderProblems()).toHaveLength(1);
+
+    const shown: string[] = [];
+    const stop = subscribeShowFolder((id) => shown.push(id));
+    void folderProblems()[0].notification.onOpen?.();
+    stop();
+    expect(shown).toEqual(['root_1']);
+
+    reportSyncLimits([]);
+    expect(accountNeedsAttention()).toBe(false);
+  });
+
+  it('lists being offline on the account page, without a mark on the way', () => {
+    reportServerUnreachable('https://a/');
+    expect(accountProblems()).toHaveLength(1);
+    expect(accountNeedsAttention()).toBe(false);
+  });
+});
+
+describe('an ended session', () => {
+  it('is told again after a restart, until someone signs in', async () => {
+    await setSettingValue('account.serverType', 'self-hosted');
+    isTauri.mockReturnValue(true);
+    const teardown = installSyncStatusBridge();
+    await Promise.resolve();
+    isTauri.mockReturnValue(false);
+    handlers['session-ended']?.({ username: 'ann', server_url: 'https://a/' });
+    await vi.waitFor(() =>
+      expect(getSettingValue('account.endedSession')).toBe('https://a/')
+    );
+    teardown();
+
+    notificationState.items = [];
+    followSession();
+    expect(accountNeedsAttention()).toBe(true);
+
+    authSession.current = {};
+    followSession();
+    expect(accountNeedsAttention()).toBe(false);
+    authSession.current = null;
+    followSession();
+    expect(accountNeedsAttention()).toBe(false);
+  });
+
+  it('does not keep writing to settings it cannot save', async () => {
+    await setSettingValue('account.endedSession', 'https://a/');
+    authSession.current = {};
+    let runs = 0;
+    const stop = toStore(() => {
+      runs += 1;
+      followSession();
+    }).subscribe(() => {});
+    flushSync();
+    runs = 0;
+    // What a failed write leaves behind.
+    await setSettingValue('account.endedSession', 'https://a/');
+    flushSync();
+    expect(runs).toBe(0);
+    stop();
+    authSession.current = null;
+  });
+
+  it('is no problem in a vault that is no longer meant to sync', async () => {
+    await setSettingValue('account.endedSession', 'https://a/');
+    await setSettingValue('account.serverType', 'local-only');
+    followSession();
+    expect(accountNeedsAttention()).toBe(false);
   });
 });
 

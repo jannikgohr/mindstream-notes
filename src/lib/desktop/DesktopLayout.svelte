@@ -72,6 +72,7 @@
     setLeftSidebarWidth,
     setRightSidebarWidth,
     ui,
+    toggleLeftSidebar,
     toggleRightSidebar,
     rightSidebarShown
   } from '$lib/state.svelte';
@@ -90,6 +91,7 @@
     setDesktopNoteSource
   } from '$lib/stores/note-source.svelte';
   import { subscribeOpenNoteRequest } from '$lib/stores/open-note-intent.svelte';
+  import { subscribeShowFolder } from '$lib/stores/show-folder-intent';
   import { takeOnboardingNote } from '$lib/onboarding/store.svelte';
   import { runSync } from '$lib/sync/runner';
   import {
@@ -113,6 +115,7 @@
   let dockHost: HTMLDivElement | null = $state(null);
   let dock: DockviewApi | null = null;
   let lastActiveGroup: DockviewGroupPanel | null = null;
+  let fileExplorer = $state<FileExplorer>();
   const openPanels = new Map<string, IDockviewPanel>();
   let openPanelCount = $state(0);
   // Plugin tab views, by panel id.
@@ -1077,6 +1080,11 @@
     const unsub = subscribeOpenNoteRequest((id, { preview }) => {
       void openNote(id, { preview });
     });
+    const stopFolders = subscribeShowFolder(async (id) => {
+      if (!ui.leftSidebarOpen) await toggleLeftSidebar();
+      await tick();
+      fileExplorer?.showFolder(id);
+    });
     const stopTabViews = onOpenTabView(openTabViewPanel);
     const stopCopies = onNotesReplaced(carryOnInCopies);
     // The note waits in Rust: this window may have been loading when it was
@@ -1189,6 +1197,7 @@
       stopCloseFlush();
       unsub();
       stopTabViews();
+      stopFolders();
       stopCopies();
       void trayUnlisten.then((unlisten) => unlisten());
       void showAppUnlisten.then((unlisten) => unlisten());
@@ -1405,6 +1414,7 @@
         style="width: {ui.leftSidebarWidth}px;"
       >
         <FileExplorer
+          bind:this={fileExplorer}
           source={desktopNoteSource.active}
           onSourceChange={setDesktopNoteSource}
           {onOpenNote}

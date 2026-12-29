@@ -884,6 +884,20 @@ fn context(
     Ok((crate::paths::app_data_root(app)?, profile.dir.clone()))
 }
 
+/// Keep for the UI which server ended the session. No window may be open to
+/// be told: the main one is unloaded after a while in the tray.
+pub fn remember_ended_session(app: &AppHandle, server_url: &str) -> AppResult<()> {
+    let vault_id = app.state::<crate::paths::ActiveProfile>().id.clone();
+    let (root, vault) = context(app, &vault_id)?;
+    let patch = ("account.endedSession".into(), Some(server_url.into()));
+    access(&root, &vault, Some(patch))?;
+    let event_name = crate::app_events::AppEvent::UiSettingsChanged.as_str();
+    if let Err(err) = app.emit(event_name, ()) {
+        log::warn!("[ui-settings] failed to emit {event_name}: {err}");
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn initialize_ui_settings(
     app: AppHandle,
