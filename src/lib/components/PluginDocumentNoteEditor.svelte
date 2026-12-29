@@ -731,6 +731,7 @@
   $effect(() => saveScheduler.subscribeSuspend());
 
   const saveScheduler = createSaveScheduler({
+    noteId: () => noteId,
     canSave: () => !isReadOnly,
     // The recovery draft is ahead of `source` while the editor holds input.
     beforeFlush: () => sourceEditor?.flush(),

@@ -50,7 +50,8 @@ export function shownNotifications(): AppNotification[] {
  */
 export function dismissNotification(id: string): void {
   const item = notificationState.items.find((item) => item.id === id);
-  if (item) item.dismissed = true;
+  if (item?.onDismiss) void item.onDismiss();
+  else if (item) item.dismissed = true;
 }
 
 /** Take back a notification that no longer holds. */
