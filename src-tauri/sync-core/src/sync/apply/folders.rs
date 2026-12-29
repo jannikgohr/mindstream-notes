@@ -508,11 +508,8 @@ pub(in crate::sync) fn refile(db: &Db, unfiled: &[Unfiled]) -> AppResult<()> {
 
 /// After all folders in this pull have been applied, walk the buffered
 /// payloads and reattach any row we had to nullify because its parent
-/// wasn't yet known. We only touch rows whose parent is currently NULL
-/// to avoid clobbering a user-initiated move that ran concurrently —
-/// since folder upserts in this pull set parent to NULL only when the
-/// parent was missing at apply time, NULL here unambiguously means
-/// "we orphaned this one".
+/// wasn't yet known. A row in a folder has its place, and so has one moved
+/// to the top here after the pull wrote it.
 pub(in crate::sync) fn repair_folder_parents(db: &Db, applied: &[FolderPayload]) -> AppResult<()> {
     if applied.is_empty() {
         return Ok(());
@@ -520,17 +517,22 @@ pub(in crate::sync) fn repair_folder_parents(db: &Db, applied: &[FolderPayload])
     db.with_conn_mut(|c| {
         let tx = c.transaction()?;
         for p in applied {
-            let space: Option<String> = tx
+            let row: Option<(String, bool, MoveKey)> = tx
                 .query_row(
-                    "SELECT space_id FROM collections
-                      WHERE id = ?1 AND parent_collection_id IS NULL AND anchor = 0",
+                    &format!(
+                        "SELECT space_id, rev > pushed_rev, {KEY_COLUMNS} FROM collections
+                          WHERE id = ?1 AND parent_collection_id IS NULL AND anchor = 0"
+                    ),
                     params![p.id],
-                    |r| r.get(0),
+                    |r| Ok((r.get(0)?, r.get(1)?, read_key(r, 2)?)),
                 )
                 .optional()?;
-            let Some(space) = space else {
+            let Some((space, unsent, moved)) = row else {
                 continue;
             };
+            if unsent && moved.is_later_than(&p.order) {
+                continue;
+            }
             let Some(parent) =
                 resolve_parent_id(&tx, p.parent_folder_id.as_deref(), &space, false)?
             else {
