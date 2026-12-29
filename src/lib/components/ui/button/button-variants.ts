@@ -52,4 +52,9 @@ export type ButtonProps = WithElementRef<HTMLButtonAttributes> &
   WithElementRef<HTMLAnchorAttributes> & {
     variant?: ButtonVariant;
     size?: ButtonSize;
+    /** Whether what the button started is still running. Draws a spinner
+     *  over the label, so the button keeps its width. Does not disable it. */
+    busy?: boolean;
+    /** The button's name for assistive technology while it is busy. */
+    busyLabel?: string;
   };

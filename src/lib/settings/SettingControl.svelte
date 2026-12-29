@@ -618,14 +618,11 @@
       <Button
         variant={s.variant ?? 'default'}
         size="sm"
-        aria-busy={running}
+        busy={running}
         aria-disabled={running}
         class="aria-disabled:cursor-wait aria-disabled:opacity-60"
         onclick={fireAction}
       >
-        {#if running}
-          <Loader2 class="animate-spin" aria-hidden="true" />
-        {/if}
         {label}
       </Button>
     {/if}

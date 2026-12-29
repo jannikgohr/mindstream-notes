@@ -155,7 +155,12 @@
         </label>
         {#if preview === null}
           <div class="flex justify-end">
-            <Button size="sm" type="submit" disabled={!shaped || pending}>
+            <Button
+              size="sm"
+              type="submit"
+              disabled={!shaped || pending}
+              busy={pending}
+            >
               {tUi('sharing.join.look')}
             </Button>
           </div>
@@ -188,7 +193,13 @@
         </div>
         {#if preview.signed_in && !preview.already_member}
           <div class="flex justify-end">
-            <Button size="sm" type="button" disabled={pending} onclick={join}>
+            <Button
+              size="sm"
+              type="button"
+              disabled={pending}
+              busy={pending}
+              onclick={join}
+            >
               {tUi('sharing.join.join')}
             </Button>
           </div>

@@ -267,6 +267,7 @@
             size="sm"
             type="submit"
             disabled={pending || recipients.length === 0}
+            busy={pending}
           >
             {tUi('sharing.dialog.invite')}
           </Button>

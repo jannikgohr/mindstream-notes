@@ -243,7 +243,13 @@
         <option value={count}>{days_(count)}</option>
       {/each}
     </select>
-    <Button type="button" size="sm" disabled={pending} onclick={create}>
+    <Button
+      type="button"
+      size="sm"
+      disabled={pending}
+      busy={pending}
+      onclick={create}
+    >
       {tUi('sharing.links.create')}
     </Button>
   </div>

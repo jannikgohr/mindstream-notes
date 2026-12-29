@@ -533,28 +533,26 @@
         </div>
       </div>
       <div class="flex flex-wrap items-center gap-2 pt-1">
-        <Button size="sm" onclick={triggerSync} disabled={syncing || busy}>
-          {#if syncing}
-            <Loader2 class="mr-1.5 size-3.5 animate-spin" />
-            {tUi('account.session.syncing')}
-          {:else}
-            <RefreshCw class="mr-1.5 size-3.5" />
-            {tUi('account.session.syncNow')}
-          {/if}
+        <Button
+          size="sm"
+          onclick={triggerSync}
+          disabled={syncing || busy}
+          busy={syncing}
+          busyLabel={tUi('account.session.syncing')}
+        >
+          <RefreshCw class="mr-1.5 size-3.5" />
+          {tUi('account.session.syncNow')}
         </Button>
         <Button
           size="sm"
           variant="destructive"
           onclick={signOut}
           disabled={busy || syncing}
+          {busy}
+          busyLabel={tUi('account.session.loggingOut')}
         >
-          {#if busy}
-            <Loader2 class="mr-1.5 size-3.5 animate-spin" />
-            {tUi('account.session.loggingOut')}
-          {:else}
-            <LogOut class="mr-1.5 size-3.5" />
-            {tUi('account.session.logOut')}
-          {/if}
+          <LogOut class="mr-1.5 size-3.5" />
+          {tUi('account.session.logOut')}
         </Button>
       </div>
       {#if lastReport && !error}
@@ -882,13 +880,14 @@
         {/if}
 
         <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <Button type="submit" size="sm" disabled={!canSubmit}>
-            {#if busy}
-              <Loader2 class="mr-1.5 size-3.5 animate-spin" />
-              {tUi(`account.${mode}.busy`)}
-            {:else}
-              {tUi(`account.${mode}.submit`)}
-            {/if}
+          <Button
+            type="submit"
+            size="sm"
+            disabled={!canSubmit}
+            {busy}
+            busyLabel={tUi(`account.${mode}.busy`)}
+          >
+            {tUi(`account.${mode}.submit`)}
           </Button>
           {#if error ?? serverInfoError}
             <FieldError data-testid="account-error">

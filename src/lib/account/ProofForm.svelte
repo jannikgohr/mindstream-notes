@@ -5,7 +5,6 @@
    * protected. The server checks both, so a refusal comes back from there
    * and is shown here.
    */
-  import { Loader2 } from '@lucide/svelte';
   import FieldError from '$lib/components/FieldError.svelte';
   import { Button } from '$lib/components/ui/button';
   import { tUi } from '$lib/settings/i18n.svelte';
@@ -104,13 +103,9 @@
         size="sm"
         variant={destructive ? 'destructive' : 'default'}
         disabled={!canSubmit}
+        {busy}
       >
-        <span class="inline-flex items-center">
-          {#if busy}
-            <Loader2 class="mr-1.5 size-3.5 animate-spin" />
-          {/if}
-          {submitLabel}
-        </span>
+        {submitLabel}
       </Button>
       <Button
         type="button"

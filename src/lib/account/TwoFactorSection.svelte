@@ -8,7 +8,6 @@
    * then it issues backup codes, which have to be shown before the user
    * moves on.
    */
-  import { Loader2 } from '@lucide/svelte';
   import {
     accountBeginAuthenticator,
     accountConfirmAuthenticator,
@@ -191,13 +190,9 @@
             type="submit"
             size="sm"
             disabled={busy || confirmCode.trim().length === 0}
+            {busy}
           >
-            <span class="inline-flex items-center">
-              {#if busy}
-                <Loader2 class="mr-1.5 size-3.5 animate-spin" />
-              {/if}
-              {tUi('account.twoFactor.confirm.submit')}
-            </span>
+            {tUi('account.twoFactor.confirm.submit')}
           </Button>
           <Button
             type="button"

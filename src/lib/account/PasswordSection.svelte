@@ -6,7 +6,6 @@
    * server checks both. A forgotten password goes through the recovery key
    * on the sign-in form.
    */
-  import { Loader2 } from '@lucide/svelte';
   import {
     accountChangePassword,
     type SecurityOverview
@@ -198,13 +197,8 @@
           <FieldError>{error}</FieldError>
         {/if}
         <div class="flex flex-wrap items-center gap-2">
-          <Button type="submit" size="sm" disabled={!canSubmit}>
-            <span class="inline-flex items-center">
-              {#if busy}
-                <Loader2 class="mr-1.5 size-3.5 animate-spin" />
-              {/if}
-              {tUi('account.password.change')}
-            </span>
+          <Button type="submit" size="sm" disabled={!canSubmit} {busy}>
+            {tUi('account.password.change')}
           </Button>
           <Button
             type="button"
