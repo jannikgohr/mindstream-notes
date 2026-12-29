@@ -19,6 +19,7 @@ import {
   collectionScopeIsReadOnly,
   itemSharedRootId
 } from '$lib/stores/note-source.svelte';
+import { shortName } from '$lib/utils';
 
 // An item is editable in the Shared view only inside a share received at
 // read_write or admin. The shared root anchor itself can't be renamed, deleted
@@ -97,7 +98,7 @@ export async function leaveShared(id: string): Promise<void> {
   if (
     !(await confirm({
       title: tUi('sharing.leave.title'),
-      message: tUi('sharing.leave.message').replace('{name}', name),
+      message: tUiFormat('sharing.leave.message', { name: shortName(name) }),
       confirmLabel: tUi('sharing.leave.confirm'),
       destructive: true
     }))
@@ -118,7 +119,7 @@ export async function stopSharing(id: string): Promise<void> {
   if (
     !(await confirm({
       title: tUi('sharing.stop.title'),
-      message: tUi('sharing.stop.message').replace('{name}', name),
+      message: tUiFormat('sharing.stop.message', { name: shortName(name) }),
       confirmLabel: tUi('sharing.stop.confirm'),
       destructive: true
     }))

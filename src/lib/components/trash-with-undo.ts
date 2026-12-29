@@ -22,6 +22,7 @@ import {
   tree
 } from '$lib/stores/tree.svelte';
 import { pushToast } from './toast.svelte';
+import { shortName } from '$lib/utils';
 
 /** Long enough to read the toast and reach its button. */
 export const TRASH_UNDO_TOAST_MS = 6000;
@@ -83,7 +84,7 @@ export async function trashWithUndo(
   if (items.length === 0) return;
   const message =
     items.length === 1
-      ? tUiFormat('trash.undo.movedOne', { name: nameOf(items[0]) })
+      ? tUiFormat('trash.undo.movedOne', { name: shortName(nameOf(items[0])) })
       : tUiFormat('trash.undo.movedMany', { count: items.length });
   try {
     await trashItems(items);

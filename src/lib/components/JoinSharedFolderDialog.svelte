@@ -24,6 +24,7 @@
     joinLinkDialog
   } from './join-link-dialog.svelte';
   import { pushToast } from './toast.svelte';
+  import { shortName } from '$lib/utils';
 
   let link = $state(joinLinkDialog.link);
   let preview = $state<ShareLinkPreview | null>(null);
@@ -45,7 +46,7 @@
           })
         : tUiFormat('sharing.join.invites', {
             sender: preview.sender_username,
-            name: preview.name
+            name: shortName(preview.name)
           })
   );
 
@@ -87,7 +88,7 @@
       pushToast(
         preview.name === null
           ? tUi('sharing.join.joinedUntitled')
-          : tUiFormat('sharing.join.joined', { name: preview.name }),
+          : tUiFormat('sharing.join.joined', { name: shortName(preview.name) }),
         { variant: 'success' }
       );
       // Joining creates nothing here. The folder arrives with a sync.
@@ -165,7 +166,7 @@
           class="space-y-1 rounded-md border border-border p-3"
           data-testid="join-link-preview"
         >
-          <p class="text-sm font-medium">{title}</p>
+          <p class="text-sm font-medium [overflow-wrap:anywhere]">{title}</p>
           <p class="text-xs text-muted-foreground">
             {accessLabel} · {serverName(preview.server_url)}
           </p>

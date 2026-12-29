@@ -166,6 +166,7 @@
     loadRetainedYjsUndo,
     type YjsUndoJSON
   } from '$lib/sync/yjs-undo-snapshot';
+  import { shortName } from '$lib/utils';
 
   registerEditorItem('mindstream-linked-note', KanbanLinkedNoteField);
   registerEditorItem('mindstream-labels', KanbanLabelsField);
@@ -1144,7 +1145,7 @@
       const ok = await confirm({
         title: tUi('editor.kanban.deleteListTitle'),
         message: tUiCount('editor.kanban.deleteListBody', cardCount, {
-          list: column.label
+          list: shortName(column.label)
         }),
         confirmLabel: tUi('editor.kanban.deleteListConfirm'),
         cancelLabel: tUi('editor.kanban.deleteListCancel'),

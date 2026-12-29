@@ -73,7 +73,9 @@
           class="mt-0.5 size-4 shrink-0 {accents[toast.variant]}"
           aria-hidden="true"
         />
-        <p class="min-w-0 flex-1 whitespace-pre-line text-sm">
+        <p
+          class="min-w-0 flex-1 whitespace-pre-line text-sm [overflow-wrap:anywhere]"
+        >
           {toast.message}
         </p>
         {#if toast.action}

@@ -36,13 +36,14 @@
   } from '$lib/api/profiles';
   import type { Profile } from '$lib/api/profiles';
   import { profilesState, loadProfiles } from '$lib/stores/profiles.svelte';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import { toErrorMessage } from '$lib/api/errors';
   import { vaultSummaries, type VaultSummary } from '$lib/api/vault-summary';
   import { currentVaultSummary } from '$lib/vaults/summary.svelte';
   import { VaultMenu } from '$lib/vaults/menu.svelte';
   import { tTabOrWindow } from '$lib/browser/installed';
   import { vaultFailureText } from '$lib/vaults/open-elsewhere';
+  import { shortName } from '$lib/utils';
 
   let { open = false, onClose }: { open?: boolean; onClose: () => void } =
     $props();
@@ -135,7 +136,9 @@
     }
     await alert({
       title: tUi('vault.switch.devRestart.title'),
-      message: tUi('vault.switch.devRestart.message').replace('{name}', name)
+      message: tUiFormat('vault.switch.devRestart.message', {
+        name: shortName(name)
+      })
     });
   }
 
@@ -228,10 +231,9 @@
     if (busy || !canDeleteProfile(profile)) return;
     const confirmed = await confirm({
       title: tUi('vault.delete.confirm.title'),
-      message: tUi('vault.delete.confirm.message').replace(
-        '{name}',
-        profile.name
-      ),
+      message: tUiFormat('vault.delete.confirm.message', {
+        name: shortName(profile.name)
+      }),
       confirmLabel: tUi('vault.delete.confirm.button'),
       destructive: true,
       confirmDelaySeconds: 3

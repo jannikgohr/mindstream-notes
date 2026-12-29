@@ -60,11 +60,12 @@
     loadProfiles,
     currentProfile
   } from '$lib/stores/profiles.svelte';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import { toErrorMessage } from '$lib/api/errors';
   import { VaultWindowStatus } from '$lib/api/vault-window-state';
   import { VaultMenu, type VaultOpenMode } from '$lib/vaults/menu.svelte';
   import { getSettingValue, setSettingValue } from '$lib/settings/store.svelte';
+  import { shortName } from '$lib/utils';
 
   let open = $state(false);
   let creating = $state(false);
@@ -271,7 +272,7 @@
         busy = false;
         const here = await confirm({
           title: tUi('vault.open.failed.title'),
-          message: tUi('vault.open.blocked').replace('{name}', () => name),
+          message: tUiFormat('vault.open.blocked', { name: shortName(name) }),
           confirmLabel: tUi('vault.open.thisTab')
         });
         if (here) await selectProfile(id, name, 'thisWindow');
@@ -312,7 +313,9 @@
     if (import.meta.env.DEV) {
       await alert({
         title: tUi('vault.switch.devRestart.title'),
-        message: tUi('vault.switch.devRestart.message').replace('{name}', name)
+        message: tUiFormat('vault.switch.devRestart.message', {
+          name: shortName(name)
+        })
       });
       return;
     }
@@ -327,7 +330,9 @@
     }
     const confirmed = await confirm({
       title: tUi('vault.switch.confirm.title'),
-      message: tUi('vault.switch.confirm.message').replace('{name}', name),
+      message: tUiFormat('vault.switch.confirm.message', {
+        name: shortName(name)
+      }),
       confirmLabel: tUi('vault.switch.confirm.button')
     });
     if (!confirmed) return;
@@ -427,10 +432,9 @@
     if (busy || !canDeleteProfile(profile)) return;
     const confirmed = await confirm({
       title: tUi('vault.delete.confirm.title'),
-      message: tUi('vault.delete.confirm.message').replace(
-        '{name}',
-        profile.name
-      ),
+      message: tUiFormat('vault.delete.confirm.message', {
+        name: shortName(profile.name)
+      }),
       confirmLabel: tUi('vault.delete.confirm.button'),
       destructive: true,
       confirmDelaySeconds: 3

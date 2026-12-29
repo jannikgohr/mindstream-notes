@@ -20,6 +20,7 @@ import {
   OpenElsewhereError
 } from '$lib/vaults/open-elsewhere';
 import { tTabOrWindow } from './installed';
+import { shortName } from '$lib/utils';
 import { vaultTileColor } from '$lib/vaults/tile';
 import { vaultNamespace } from './namespace';
 import {
@@ -135,7 +136,7 @@ async function refuseOpenElsewhere(id: string): Promise<void> {
     throw new OpenElsewhereError(
       tTabOrWindow('vault.open.otherTab', 'vault.open.otherWindow').replace(
         '{name}',
-        () => vault.name
+        () => shortName(vault.name)
       )
     );
 }
@@ -231,7 +232,7 @@ export async function deleteBrowserVault(id: string): Promise<void> {
             tTabOrWindow(
               'vault.open.otherTab',
               'vault.open.otherWindow'
-            ).replace('{name}', () => vault.name)
+            ).replace('{name}', () => shortName(vault.name))
           );
         // A listed vault signed out is better than a sign-in nothing lists.
         try {
