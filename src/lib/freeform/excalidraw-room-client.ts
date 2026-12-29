@@ -242,9 +242,10 @@ export class ExcalidrawRoomClient {
 /**
  * Element-version reconciliation. Same shape as upstream Excalidraw's
  * reconcileElements: pick the element with the higher (version,
- * versionNonce) per id, preserve remote ordering for ids that exist
- * in both, append local-only ids at the end so an in-flight stroke a
- * user hasn't released yet doesn't disappear when a remote update lands.
+ * versionNonce) per id, keep local-only ids so an in-flight stroke a
+ * user hasn't released yet doesn't disappear when a remote update lands,
+ * and order by index. In the order of an outdated scene Excalidraw would
+ * give the newer elements new indexes, and so take back their restacking.
  */
 export function reconcileElements(
   localElements: readonly ExcalidrawElement[],
@@ -263,7 +264,12 @@ export function reconcileElements(
   for (const local of localElements) {
     if (!seen.has(local.id)) merged.push(local);
   }
-  return merged;
+  // Scenes from before Excalidraw had indexes keep the remote order.
+  if (!merged.every((el) => el.index)) return merged;
+  return merged.sort((a, b) => {
+    if (a.index === b.index) return a.id < b.id ? -1 : 1;
+    return a.index! < b.index! ? -1 : 1;
+  });
 }
 
 function shouldKeepLocal(

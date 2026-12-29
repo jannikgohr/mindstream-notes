@@ -51,6 +51,7 @@ describe('the Excalidraw bridge', () => {
       versionNonce: 1,
       isDeleted: false
     } as unknown as ExcalidrawElement;
+    const gone = { ...image, id: 'gone', isDeleted: true };
     const files = {
       file: {
         id: 'file',
@@ -71,6 +72,7 @@ describe('the Excalidraw bridge', () => {
       },
       onPointerUp: () => () => {},
       getSceneElements: () => [image],
+      getSceneElementsIncludingDeleted: () => [image, gone],
       getAppState: () => ({}) as AppState,
       getFiles: () => files,
       updateScene: () => {},
@@ -79,7 +81,7 @@ describe('the Excalidraw bridge', () => {
     const yDoc = new Y.Doc();
     const bridge = bindExcalidrawToLocalYDoc({ yDoc, api, noteId: 'note' });
 
-    changed([image], {} as AppState, files);
+    changed([image, gone], {} as AppState, files);
     expect(uploadDrawingAsset).toHaveBeenCalledOnce();
     landed({ id: 'asset', mime_type: 'image/png' });
     // The upload's continuation runs in microtasks; no timer may fire.
@@ -87,6 +89,8 @@ describe('the Excalidraw bridge', () => {
     expect(readSceneFromYDoc(yDoc).storedFiles.file).toMatchObject({
       assetId: 'asset'
     });
+    // Another device can still hold what was deleted here, and send it back.
+    expect(readSceneFromYDoc(yDoc).elements).toEqual([image, gone]);
     bridge.destroy();
   });
 

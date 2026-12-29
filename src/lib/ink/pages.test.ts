@@ -76,6 +76,66 @@ describe('explicit ink pages', () => {
     }
   });
 
+  it('keeps a restored note when another device has it open', () => {
+    const open: InkDocument[] = [];
+    const device = (from?: InkDocument) => {
+      const ink = from
+        ? InkDocument.fromBytes(from.encode())
+        : new InkDocument();
+      open.push(ink);
+      return ink;
+    };
+    const content = (ink: InkDocument) => {
+      const read = device(ink);
+      return {
+        pages: read.pages(),
+        strokes: read.visibleStrokes().map(({ points }) => points),
+        annotations: read.doc.getMap('pdf_annotations').toJSON(),
+        form: read.doc.getMap('pdf_form_values').toJSON()
+      };
+    };
+    try {
+      const mine = device();
+      mine.restorePages(pages);
+      mine.addStrokes([stroke]);
+      mine.doc.getMap('pdf_annotations').set('note', { body: 'old' });
+      mine.doc.getMap('pdf_form_values').set('name', 'old');
+      const version = device(mine);
+      const other = device(mine);
+      let answers = 0;
+      const connect = (from: InkDocument, to: InkDocument) =>
+        from.doc.on(
+          'update',
+          (update: Uint8Array, _origin, _doc, { local }: Y.Transaction) => {
+            if (!local) return;
+            if (from === other) answers += 1;
+            to.applyRemoteUpdate(update);
+          }
+        );
+      connect(mine, other);
+      connect(other, mine);
+
+      other.clearAll();
+      other.addStrokes([
+        { ...stroke, points: stroke.points.map((p) => ({ ...p, x: p.x + 9 })) }
+      ]);
+      other.deletePage(pages[0].id);
+      other.doc.getMap('pdf_annotations').set('note', { body: 'new' });
+      other.doc.getMap('pdf_annotations').set('later', { body: 'new' });
+      other.doc.getMap('pdf_form_values').delete('name');
+      expect(content(mine)).toEqual(content(other));
+      expect(content(mine)).not.toEqual(content(version));
+
+      answers = 0;
+      mine.restoreSnapshot(version);
+      expect(content(mine)).toEqual(content(version));
+      expect(content(other)).toEqual(content(version));
+      expect(answers).toBe(0);
+    } finally {
+      for (const ink of open) ink.doc.destroy();
+    }
+  });
+
   it('drops recognized text when its page is deleted or loses its last stroke', () => {
     const ink = new InkDocument();
     const page = { width: 200, height: 300 };

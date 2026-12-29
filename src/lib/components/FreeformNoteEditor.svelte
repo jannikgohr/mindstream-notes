@@ -75,7 +75,8 @@
   } from '$lib/history/snapshot';
   import {
     readSceneFromYDoc,
-    replaceSceneInYDoc
+    replaceSceneInYDoc,
+    writeShownElements
   } from '$lib/freeform/excalidraw-yjs';
   import { EXCALIDRAW_IMAGE_ACCEPT } from '$lib/file-drop';
   import { toErrorMessage } from '$lib/api/errors';
@@ -571,6 +572,7 @@
 
   function currentFreeformSnapshot(): string {
     if (!yDoc) return serializeYjsSnapshot('freeform', new Uint8Array());
+    if (excalidrawApi) writeShownElements(yDoc, excalidrawApi);
     return serializeYjsSnapshot('freeform', Y.encodeStateAsUpdate(yDoc));
   }
 
@@ -586,7 +588,11 @@
     try {
       const snapshot = readSceneFromYDoc(snapshotDoc);
       capturingHistorySnapshot = true;
-      replaceSceneInYDoc(yDoc, snapshot);
+      replaceSceneInYDoc(
+        yDoc,
+        snapshot,
+        excalidrawApi?.getSceneElementsIncludingDeleted()
+      );
     } finally {
       capturingHistorySnapshot = false;
       snapshotDoc.destroy();

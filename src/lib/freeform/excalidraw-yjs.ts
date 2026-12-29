@@ -8,10 +8,9 @@
  * the FreeformNoteEditor can serialise it as `yrs_state` into etebase
  * (and load it back unchanged on a different device).
  *
- * The observer is therefore only ever triggered by `Y.applyUpdate`
- * calls that the Svelte component makes when sync pulls a fresher
- * yrs_state from etebase — there's no peer who can push Y.Doc ops over
- * a socket any more.
+ * The observer therefore only acts on two things: a fresher yrs_state
+ * that sync pulled, and a version restored from the history. No peer
+ * pushes Y.Doc ops over a socket.
  *
  * Performance note: Excalidraw calls `onChange` frequently while
  * drawing. Don't write a full scene snapshot on each callback. That
@@ -102,7 +101,9 @@ function cloneJson<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-function sanitizeAppState(appState: AppState): Partial<PersistedAppState> {
+function sanitizeAppState(
+  appState: Partial<PersistedAppState>
+): Partial<PersistedAppState> {
   return {
     viewBackgroundColor: appState.viewBackgroundColor,
     gridModeEnabled: appState.gridModeEnabled,
@@ -200,8 +201,9 @@ export function readSceneFromYDoc(yDoc: Y.Doc): ExcalidrawSceneSnapshot {
 function writeSceneToYDoc(
   yDoc: Y.Doc,
   elements: readonly ExcalidrawElement[],
-  appState: AppState,
-  fileRefs: Record<string, PersistedFileRef>
+  appState: Partial<PersistedAppState>,
+  fileRefs: Record<string, StoredFile>,
+  origin = LOCAL_ORIGIN
 ): void {
   const meta = metaMap(yDoc);
   const eMap = elementsMap(yDoc);
@@ -237,7 +239,7 @@ function writeSceneToYDoc(
     if (!nextIds.has(id)) elementsToDelete.push(id);
   }
 
-  const filesToWrite: Array<[string, PersistedFileRef]> = [];
+  const filesToWrite: Array<[string, StoredFile]> = [];
   for (const [id, ref] of Object.entries(fileRefs)) {
     const current = fMap.get(id);
     // Rewrite when absent, when the version moved, or when the stored value
@@ -245,6 +247,7 @@ function writeSceneToYDoc(
     if (
       !current ||
       !isPersistedFileRef(current) ||
+      !isPersistedFileRef(ref) ||
       current.assetId !== ref.assetId ||
       current.version !== ref.version
     ) {
@@ -280,54 +283,114 @@ function writeSceneToYDoc(
     for (const [id, ref] of filesToWrite) {
       fMap.set(id, cloneJson(ref));
     }
-  }, LOCAL_ORIGIN);
+  }, origin);
 }
 
 /**
- * One-shot write of whatever is on screen. Image references are carried over
- * from what the Y.Doc already holds — this path never uploads, so a file the
- * bound store hasn't persisted yet is left for the next bound flush.
+ * Writes the elements on the canvas now, without waiting for the throttle.
+ * Not the background or the grid: right after a restore Excalidraw still
+ * reports the old ones.
  */
-export function writeCurrentSceneToYDoc(
+export function writeShownElements(
   yDoc: Y.Doc,
   api: ExcalidrawImperativeAPI
 ): void {
-  const fMap = filesMap(yDoc);
-  const refs: Record<string, PersistedFileRef> = {};
-  for (const fileId of Object.keys(api.getFiles())) {
-    const stored = fMap.get(fileId);
-    if (isPersistedFileRef(stored)) refs[fileId] = stored;
-  }
-  writeSceneToYDoc(yDoc, api.getSceneElements(), api.getAppState(), refs);
+  // The canvas is empty until Excalidraw has taken in the drawing.
+  if (api.getAppState().isLoading) return;
+  writeSceneToYDoc(
+    yDoc,
+    api.getSceneElementsIncludingDeleted(),
+    readSceneFromYDoc(yDoc).appState,
+    {}
+  );
 }
 
+// Another device's copy, or one the Rust side merged, can list the same
+// fields in another order.
+function sortedFields(_key: string, value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))
+  );
+}
+
+/** Whether two states of an element differ in nothing but their version. */
+function sameContent(a: ExcalidrawElement, b: ExcalidrawElement): boolean {
+  if (a.isDeleted && b.isDeleted) return true;
+  const content = (element: ExcalidrawElement) =>
+    JSON.stringify(
+      { ...element, version: 0, versionNonce: 0, updated: 0 },
+      sortedFields
+    );
+  return content(a) === content(b);
+}
+
+function newerThan(
+  element: ExcalidrawElement,
+  known: ExcalidrawElement = element
+): ExcalidrawElement {
+  return {
+    ...element,
+    version: Math.max(element.version, known.version) + 1,
+    versionNonce: Math.floor(Math.random() * 2 ** 31),
+    updated: Date.now()
+  };
+}
+
+/**
+ * Puts an old version in place of the scene. Other devices with the drawing
+ * open keep the higher version of each element and send it back, so whatever
+ * this changes has to go above all versions known here. `shown` is what the
+ * canvas holds, deleted elements too: it can be ahead of the document.
+ */
 export function replaceSceneInYDoc(
   yDoc: Y.Doc,
-  snapshot: ExcalidrawSceneSnapshot
+  snapshot: ExcalidrawSceneSnapshot,
+  shown: readonly ExcalidrawElement[] = []
 ): void {
-  const meta = metaMap(yDoc);
-  const eMap = elementsMap(yDoc);
-  const fMap = filesMap(yDoc);
+  migrateLegacySnapshot(yDoc);
+  const newest = new Map(elementsMap(yDoc).entries());
+  for (const element of shown) {
+    const stored = newest.get(element.id);
+    if (!stored || element.version > stored.version)
+      newest.set(element.id, element);
+  }
 
-  yDoc.transact(() => {
-    for (const key of Array.from(meta.keys())) meta.delete(key);
-    for (const key of Array.from(eMap.keys())) eMap.delete(key);
-    for (const key of Array.from(fMap.keys())) fMap.delete(key);
-
-    meta.set('version', 2);
-    meta.set(
-      'elementOrder',
-      snapshot.elements.map((element) => element.id)
+  const elements = snapshot.elements.map((element) => {
+    const known = newest.get(element.id);
+    newest.delete(element.id);
+    return known && sameContent(element, known)
+      ? known
+      : newerThan(element, known);
+  });
+  // The rest stays as deleted elements, or the other devices bring it back.
+  // Without its bound elements: on opening, Excalidraw would bind a text that
+  // stands alone in the old version to its later, deleted container.
+  for (const element of newest.values()) {
+    const { index } = element;
+    // Excalidraw raises the version of an element whose index is out of order.
+    const next = elements.findIndex(
+      (other) => index && other.index && other.index > index
     );
-    meta.set('appState', cloneJson(snapshot.appState));
+    elements.splice(
+      next < 0 ? elements.length : next,
+      0,
+      element.isDeleted && !element.boundElements?.length
+        ? element
+        : { ...newerThan(element), isDeleted: true, boundElements: null }
+    );
+  }
 
-    for (const element of snapshot.elements) {
-      eMap.set(element.id, cloneJson(element));
-    }
-    for (const [id, file] of Object.entries(snapshot.storedFiles)) {
-      fMap.set(id, cloneJson(file));
-    }
-  }, HISTORY_RESTORE_ORIGIN);
+  const files = filesMap(yDoc);
+  writeSceneToYDoc(
+    yDoc,
+    elements,
+    snapshot.appState,
+    Object.fromEntries(
+      Object.entries(snapshot.storedFiles).filter(([id]) => !files.has(id))
+    ),
+    HISTORY_RESTORE_ORIGIN
+  );
 }
 
 export function bindExcalidrawToLocalYDoc({
@@ -345,7 +408,7 @@ export function bindExcalidrawToLocalYDoc({
     onRefsChanged: () => {
       if (destroyed) return;
       pending = {
-        elements: api.getSceneElements(),
+        elements: api.getSceneElementsIncludingDeleted(),
         appState: api.getAppState(),
         files: api.getFiles()
       };
@@ -538,10 +601,9 @@ export function bindExcalidrawToLocalYDoc({
     lastKnownApp = snapshot.appState;
   };
 
-  // Fires when something other than our own write touches the Y.Doc.
-  // The only such "something" today is the FreeformNoteEditor calling
-  // `Y.applyUpdate(yDoc, fresh.yrs_state)` after sync pulls a newer
-  // copy from etebase. Live collab no longer flows through here.
+  // Fires when something other than our own write touches the Y.Doc: a
+  // newer copy that sync pulled, or a restored version. Live collab does
+  // not flow through here.
   const observer = (events: Y.YEvent<Y.AbstractType<unknown>>[]) => {
     if (
       events.every(
@@ -551,6 +613,16 @@ export function bindExcalidrawToLocalYDoc({
       )
     ) {
       return;
+    }
+    // A restore has taken the canvas into account. Writing what waits here
+    // from before it would undo it.
+    if (
+      events.some(
+        (event) => event.transaction.origin === HISTORY_RESTORE_ORIGIN
+      )
+    ) {
+      pending = null;
+      clearFlushTimer();
     }
     applyScene();
   };
