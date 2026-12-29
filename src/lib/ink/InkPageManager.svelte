@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { toErrorMessage } from '$lib/api/errors';
   import type { InkPage } from './page';
   import type { InkStroke } from './stroke-types';
   import InkPageThumbnail from './InkPageThumbnail.svelte';
@@ -238,7 +239,7 @@
       sourceCount = prepared.pageCount;
       range = `1-${sourceCount}`;
     } catch (e) {
-      error = String(e);
+      error = toErrorMessage(e);
     } finally {
       busy = false;
       input.value = '';
@@ -260,7 +261,7 @@
       await source.destroy();
       source = null;
     } catch (e) {
-      error = String(e);
+      error = toErrorMessage(e);
     } finally {
       busy = false;
     }

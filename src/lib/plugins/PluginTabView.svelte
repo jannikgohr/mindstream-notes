@@ -1,5 +1,6 @@
 <script lang="ts">
   /** A plugin tab view's body, while its plugin is on. */
+  import { toErrorMessage } from '$lib/api/errors';
   import type { Component } from 'svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
   import { pluginTabView, type PluginTabViewRef } from './registry.svelte';
@@ -25,8 +26,7 @@
       },
       (err: unknown) => {
         console.error('[plugins] failed to load schema tab view', err);
-        if (active)
-          loadError = err instanceof Error ? err.message : String(err);
+        if (active) loadError = toErrorMessage(err);
       }
     );
     return () => {

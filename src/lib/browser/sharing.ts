@@ -3,6 +3,7 @@
  * server that hosts the page. Without one there is nothing to share with, and
  * each command falls back as it does in the UI fixtures.
  */
+import { toErrorMessage } from '$lib/api/errors';
 import { syncNow } from '$lib/api/sync';
 import { parseInviteLink, sameServer } from '$lib/sharing/invite-link';
 import { hostingServer } from './server';
@@ -41,10 +42,9 @@ async function stopSharing(args: Record<string, unknown> | undefined) {
   try {
     await syncNow();
   } catch (error) {
-    throw new Error(
-      `Sync before you stop sharing: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error }
-    );
+    throw new Error(`Sync before you stop sharing: ${toErrorMessage(error)}`, {
+      cause: error
+    });
   }
   await invokeRemote('stop_sharing_synced', args);
   await syncNow().catch((error: unknown) =>

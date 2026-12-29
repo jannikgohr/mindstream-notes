@@ -1,3 +1,4 @@
+import { toErrorMessage } from '$lib/api/errors';
 import { isTauri } from '$lib/api/core';
 import {
   getGlobalShortcutStatus,
@@ -18,8 +19,7 @@ async function refresh(): Promise<GlobalShortcutStatus | null> {
     globalShortcutOwnership.error = status.error;
     return status;
   } catch (error) {
-    globalShortcutOwnership.error =
-      error instanceof Error ? error.message : String(error);
+    globalShortcutOwnership.error = toErrorMessage(error);
     return null;
   }
 }

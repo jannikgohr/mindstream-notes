@@ -7,6 +7,7 @@
    * preview doesn't need. Re-renders when `bytes` change; the new pages are built
    * off-DOM and swapped in at the end so a recompile doesn't flash empty.
    */
+  import { toErrorMessage } from '$lib/api/errors';
   import { onDestroy } from 'svelte';
   import { AlertTriangle, Loader2 } from '@lucide/svelte';
   import { loadPdfjs } from '$lib/pdf/pdfjs';
@@ -82,7 +83,7 @@
       el.replaceChildren(...pages);
     } catch (err) {
       if (!stale(myToken)) {
-        error = err instanceof Error ? err.message : String(err);
+        error = toErrorMessage(err);
       }
     } finally {
       // pdf.js 6 frees a document through its loading task.

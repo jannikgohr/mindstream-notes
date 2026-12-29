@@ -5,6 +5,7 @@
  * storage, so other tabs run nothing.
  */
 
+import { toErrorMessage } from '$lib/api/errors';
 import { isTauri } from '$lib/api/core';
 import { emit, listen, TauriEventName } from '$lib/api/events';
 import { showNewFailure } from './failure-toast';
@@ -362,10 +363,7 @@ export async function runNextJob(pluginId: string): Promise<void> {
     if (stopped(pluginId)) {
       await pluginJobsRelease(job.id);
     } else {
-      await pluginJobsFail(
-        job.id,
-        redact(error instanceof Error ? error.message : String(error), secrets)
-      );
+      await pluginJobsFail(job.id, redact(toErrorMessage(error), secrets));
     }
   } finally {
     controllers.delete(pluginId);

@@ -24,6 +24,7 @@
    *     Negative-space: we DON'T silently overwrite — the user must
    *     confirm.
    */
+  import { toErrorMessage } from '$lib/api/errors';
   import { Pencil, RotateCcw, XCircle } from '@lucide/svelte';
   import { tooltip } from '$lib/actions/tooltip';
   import { Button } from '$lib/components/ui/button';
@@ -210,9 +211,10 @@
   }
 
   function errorMessage(err: unknown): string {
-    if (err instanceof Error && err.message.trim()) return err.message;
-    if (typeof err === 'string' && err.trim()) return err;
-    return feedbackText('hotkeys.feedback.unknownError');
+    return (
+      toErrorMessage(err).trim() ||
+      feedbackText('hotkeys.feedback.unknownError')
+    );
   }
 
   function isModifierOnlyEvent(e: KeyboardEvent): boolean {
