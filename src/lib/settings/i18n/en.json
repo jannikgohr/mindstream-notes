@@ -561,6 +561,7 @@
     "desktop.emptyState.noNotes": "Create a note and start writing. It opens here.",
     "graph.empty.hint": "The graph shows your notes and the links between them.",
     "graph.allHidden": "The graph settings hide all your notes.",
+    "graph.focusMissing": "There is nothing to show around this note or tag.",
     "pdf.comments.empty.hint": "Select text in the PDF to comment on it, or pick the comment tool.",
     "mobile.empty.folderReadOnly": "This folder is empty. It's shared with you to view only, so you can't add notes to it.",
     "editor.userMention.menu.noMatch": "No one with access matches “{query}”.",

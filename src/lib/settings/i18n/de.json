@@ -388,6 +388,7 @@
     "desktop.emptyState.noNotes": "Erstelle eine Notiz und schreib los. Sie öffnet sich hier.",
     "graph.empty.hint": "Der Graph zeigt deine Notizen und die Links zwischen ihnen.",
     "graph.allHidden": "Die Graph-Einstellungen blenden alle deine Notizen aus.",
+    "graph.focusMissing": "Rund um diese Notiz oder diesen Tag gibt es nichts zu zeigen.",
     "pdf.comments.empty.hint": "Markiere Text im PDF, um ihn zu kommentieren, oder wähle das Kommentarwerkzeug.",
     "mobile.empty.folderReadOnly": "Dieser Ordner ist leer. Er ist nur zum Ansehen mit dir geteilt, daher kannst du keine Notizen hinzufügen.",
     "editor.userMention.menu.noMatch": "Niemand mit Zugriff passt zu „{query}“.",

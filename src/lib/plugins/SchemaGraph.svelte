@@ -1089,7 +1089,7 @@
       {#if hasLiveNotes}
         <EmptyState
           class="pointer-events-auto max-w-xs"
-          message={tUi('graph.allHidden')}
+          message={tUi(focused ? 'graph.focusMissing' : 'graph.allHidden')}
           actions={hasSettings
             ? [
                 {
