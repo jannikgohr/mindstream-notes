@@ -79,7 +79,9 @@
   } from '$lib/notifications/store.svelte';
   import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import { summariseSyncReport } from '$lib/sync/report-summary';
+  import { pullProgress } from '$lib/sync/pull-progress.svelte';
   import { runSync } from '$lib/sync/runner';
+  import { waitSign } from '$lib/wait-sign.svelte';
   import {
     getSettingValue,
     setSettingValue,
@@ -176,6 +178,8 @@
         ? MANAGED_SERVER_URL
         : serverUrlValidation.url
   );
+
+  const checkingSign = waitSign(() => !authSession.initialised);
 
   const newPassword = newPasswordCheck(
     () => (mode === 'signin' ? '' : password),
@@ -334,6 +338,7 @@
       password,
       code: codeNeeded ? code : undefined
     });
+    pullProgress.expect();
     notify(
       'signin',
       tUi('account.notify.signedIn.title'),
@@ -354,6 +359,8 @@
       signupCode: signupLink === null ? signupCode : undefined,
       inviteLink: signupLink === null ? undefined : signupCode.trim()
     });
+    // Only an invited account has something to get.
+    pullProgress.expect(signupLink !== null);
     await keepNormalizedUrl();
     pendingReveal.current = created;
   }
@@ -366,6 +373,7 @@
       newPassword: password,
       code: codeNeeded ? code : undefined
     });
+    pullProgress.expect();
     await keepNormalizedUrl();
     pendingReveal.current = recovered;
   }
@@ -513,10 +521,12 @@
       )}
       onDone={finishReveal}
     />
-  {:else if !authSession.initialised}
-    <div class="flex items-center gap-2 text-xs text-muted-foreground">
-      <Loader2 class="size-3.5 animate-spin" />
-      {tUi('account.session.checking')}
+  {:else if !authSession.initialised || checkingSign.shown}
+    <div class="flex h-4 items-center gap-2 text-xs text-muted-foreground">
+      {#if checkingSign.shown}
+        <Loader2 class="size-3.5 animate-spin" />
+        {tUi('account.session.checking')}
+      {/if}
     </div>
   {:else if authSession.current}
     <div class="grid grid-cols-1 gap-2">

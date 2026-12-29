@@ -43,7 +43,6 @@
     moveCollectionTo,
     moveManyTo,
     moveNoteTo,
-    purgeMany as purgeManyItems,
     renameCollection,
     renameNote,
     restoreMany as restoreManyItems,
@@ -87,11 +86,15 @@
     convertPdfNote,
     isSharedAnchor,
     leaveShared,
+    purgeItems,
     runNoteExporter,
     sharedItemEditable,
     stopSharing
   } from '$lib/components/file-tree-actions';
   import { alert, confirm } from '$lib/components/confirm-dialog.svelte';
+  import { pullProgress } from '$lib/sync/pull-progress.svelte';
+  import PullFailed from '$lib/sync/PullFailed.svelte';
+  import { waitSign } from '$lib/wait-sign.svelte';
   import MoveToSheet, { type MoveTarget } from './MoveToSheet.svelte';
   import NameInputSheet from './NameInputSheet.svelte';
   import { toErrorMessage } from '$lib/api/errors';
@@ -128,12 +131,15 @@
     openNoteId?: string | null;
     /** A tablet hides the list beside a note without unmounting it. */
     hidden?: boolean;
+    /** The line above the list says that notes are on their way. */
+    notesComing?: boolean;
   }
   let {
     onOpenNote,
     reserveFabSpace = false,
     openNoteId = null,
-    hidden = false
+    hidden = false,
+    notesComing = false
   }: Props = $props();
 
   /** Locate the children of a given folder id (or roots when null). */
@@ -232,6 +238,7 @@
   const visible = $derived<TreeNode[]>(
     filterNodesByTags(nodes, tree.notesById, tagFilter.tags, tagFilter.created)
   );
+  const loadingSign = waitSign(() => !tree.ready);
   const filtering = $derived(tagFilter.tags.length > 0);
   // A selection must not carry rows the filter hides into a batch action.
   const filterKey = $derived(tagFilter.tags.join('\n'));
@@ -408,6 +415,7 @@
   }
 
   function emptyStateMessage(): string {
+    if (notesComing || pullProgress.unsettled) return '';
     if (filtering) return tUi('tagFilter.noMatches');
     const folder = mobileState.currentFolderId;
     if (folder && mobileState.view === 'shared') {
@@ -688,8 +696,7 @@
     ) {
       return;
     }
-    await purgeManyItems(items);
-    clearMobileBatchSelection();
+    if (await purgeItems(items)) clearMobileBatchSelection();
   }
 
   async function startEmptyTrash() {
@@ -738,8 +745,8 @@
       busy={tree.loading}
     />
   {/if}
-  {#if !tree.ready}
-    {#if !tree.error}
+  {#if !tree.ready || loadingSign.shown}
+    {#if loadingSign.shown && !tree.error}
       <p class="px-1 py-2 text-sm text-muted-foreground">
         {tUi('fileTree.loading')}
       </p>
@@ -806,7 +813,9 @@
     {/if}
 
     {#if visible.length === 0}
-      {#if !tree.error}
+      {#if pullProgress.failed && !notesComing && !tree.error}
+        <PullFailed class="items-center px-1 py-6 text-center text-sm" />
+      {:else if !tree.error}
         <p class="px-1 py-6 text-center text-sm text-muted-foreground">
           {emptyStateMessage()}
         </p>

@@ -94,6 +94,7 @@
   import { subscribeOpenNoteRequest } from '$lib/stores/open-note-intent.svelte';
   import { subscribeShowFolder } from '$lib/stores/show-folder-intent';
   import { takeOnboardingNote } from '$lib/onboarding/store.svelte';
+  import { notesUnread } from '$lib/sync/pull-progress.svelte';
   import { runSync } from '$lib/sync/runner';
   import {
     pluginById,
@@ -1443,7 +1444,7 @@
           bind:this={dockHost}
           class="dockview-theme-bridge h-full w-full"
         ></div>
-        {#if layoutReady && openPanelCount + viewPanelCount === 0 && !(vaultEmpty && tree.error)}
+        {#if layoutReady && openPanelCount + viewPanelCount === 0 && !(vaultEmpty && notesUnread())}
           <!-- z-10 lifts it over dockview's watermark (absolute, z-index 1),
                which otherwise swallows every click. -->
           <div

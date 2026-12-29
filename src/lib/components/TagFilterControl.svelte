@@ -12,7 +12,8 @@
     tagFilterOptions,
     toggleTagFilter
   } from '$lib/stores/tag-filter.svelte';
-  import { notesUnread, tagsInUse } from '$lib/stores/tree.svelte';
+  import { tagsInUse } from '$lib/stores/tree.svelte';
+  import { notesUnread } from '$lib/sync/pull-progress.svelte';
   import { shortName } from '$lib/utils';
 
   onMount(showTagFilterControl);

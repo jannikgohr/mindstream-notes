@@ -127,6 +127,23 @@ fn check_and_run(
     run(db, account, Some(&info.username), seal, pulled)
 }
 
+/// Tells the UI that a sync runs, until it is dropped. That comes after the
+/// events that say how the sync went.
+struct Running<'a>(&'a AppHandle);
+
+impl<'a> Running<'a> {
+    fn new(app: &'a AppHandle) -> Self {
+        let _ = app.emit(AppEvent::SyncRunning.as_str(), true);
+        Self(app)
+    }
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.emit(AppEvent::SyncRunning.as_str(), false);
+    }
+}
+
 /// Tell the UI the sync server did not answer. It shows one clear offline
 /// notification for it.
 fn announce_unreachable(app: &AppHandle, server_url: String, detail: String) {
@@ -204,6 +221,7 @@ pub async fn sync_now(app: AppHandle) -> CommandResult<SyncReport> {
     let scheduler_state = app.state::<scheduler::SyncScheduler>();
     let _guard = scheduler_state.acquire_in_flight().await;
     let job = app.state::<crate::vault_jobs::Jobs>().enter()?;
+    let _running = Running::new(&app);
 
     // While it is not known that the server is there, ask with the quick
     // probe first. On failure it emits `sync-unreachable` (one clear

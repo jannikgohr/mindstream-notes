@@ -149,12 +149,22 @@ export const browserAccount = {
     return opened;
   },
 
+  /** One sync, between the two events that say that one runs. */
+  async sync(): Promise<SyncReport> {
+    if (++running === 1) await emit('sync-running', true);
+    try {
+      return await browserAccount.syncOnce();
+    } finally {
+      if (--running === 0) await emit('sync-running', false);
+    }
+  },
+
   /**
    * One sync, with the events the app sends for it: `sync-completed` when
    * it went through, and the notice for a server that did not answer, that
    * speaks another protocol, or that ended the session.
    */
-  async sync(): Promise<SyncReport> {
+  async syncOnce(): Promise<SyncReport> {
     asked = false;
     const started = Date.now();
     lastTry = started;
@@ -216,6 +226,8 @@ let schedule: BrowserSyncSchedule = {
 };
 /** Bumped on every change, so that a loop from before one stops. */
 let generation = 0;
+/** Syncs under way. The worker runs one after the other. */
+let running = 0;
 /** When the next tick is due. `undefined` while a sync of the loop runs. */
 let nextTick: number | undefined;
 /** The changes made here that no sync has taken along yet. */

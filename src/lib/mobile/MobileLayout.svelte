@@ -95,6 +95,8 @@
   import { subscribeShowFolder } from '$lib/stores/show-folder-intent';
   import { nodesForDesktopSource } from '$lib/stores/note-source.svelte';
   import { foldersAbove } from '$lib/components/file-explorer-helpers';
+  import { pullSign } from '$lib/sync/pull-progress.svelte';
+  import PullStatus from '$lib/sync/PullStatus.svelte';
   import { takeOnboardingNote } from '$lib/onboarding/store.svelte';
   import { startPdfSearchIndexing } from '$lib/pdf/search-index-backfill';
   import { startNoteEvents } from '$lib/plugins/note-events';
@@ -420,6 +422,7 @@
     );
   }
 
+  const comingSign = pullSign();
   const listVisible = $derived(
     twoPane.current
       ? !mobileState.sideView && !listHidden
@@ -531,11 +534,15 @@
       <MobileBreadcrumb />
       <MobileToolbar hidden={listHidden} barWidth={listBarWidth} />
     </div>
+    {#if comingSign.shown}
+      <PullStatus class="px-4 pb-1 pt-2" />
+    {/if}
     <MobileNoteList
       onOpenNote={(id) => openNote(id, true)}
       reserveFabSpace={fabVisible || sharedActionsVisible}
       {openNoteId}
       hidden={listHidden}
+      notesComing={comingSign.shown}
     />
     {#if fabVisible}
       <MobileFab

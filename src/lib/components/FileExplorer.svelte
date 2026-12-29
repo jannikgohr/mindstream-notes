@@ -101,7 +101,7 @@
   import { trashPurgeCount } from '$lib/stores/trash-count.svelte';
   import TrashScopeTabs from './TrashScopeTabs.svelte';
   import { isBrowserDemo } from '$lib/browser/demo';
-  import { pushToast } from './toast.svelte';
+  import { pushToast, withProgressToast } from './toast.svelte';
   import { toastNameFailure, toastRefusal } from '$lib/account/refusal';
   import { toErrorMessage } from '$lib/api/errors';
   import { moveRefusal, moveRefusalMessage } from '$lib/stores/move-rules';
@@ -146,6 +146,10 @@
     folderProblems,
     folderProblemsLabel
   } from '$lib/notifications/problems';
+  import { pullProgress, pullSign } from '$lib/sync/pull-progress.svelte';
+  import PullFailed from '$lib/sync/PullFailed.svelte';
+  import PullStatus from '$lib/sync/PullStatus.svelte';
+  import { waitSign } from '$lib/wait-sign.svelte';
   import { markStartupShellReady } from '$lib/startup-ready';
   import {
     drawnKey,
@@ -675,8 +679,9 @@
     ) {
       emptyTrashPending = true;
       try {
-        const removed = await emptyTrash(
-          notes && stillListed(notes, filteredTrash)
+        const removed = await withProgressToast(
+          tUi('fileTree.purge.running'),
+          () => emptyTrash(notes && stillListed(notes, filteredTrash))
         );
         const removedCount = removed.notes + removed.folders;
         if (removedCount > 0) {
@@ -1157,7 +1162,11 @@
       { duration: 1200, easing: 'ease-out' }
     );
   }
+  const loadingSign = waitSign(() => !tree.ready);
+  const comingSign = pullSign();
+  const showsEmptyText = $derived(sourceNodes.length === 0 && !draft);
   function emptyStateMessage(): string {
+    if (pullProgress.unsettled) return '';
     if (filtering) return tUi('tagFilter.noMatches');
     return emptyStateMessageForSource(
       source,
@@ -1431,14 +1440,22 @@
           onRetry={() => void loadTree()}
           busy={tree.loading}
         />
-      {:else if !tree.ready}
-        <p class="px-2 py-3 text-xs text-muted-foreground">
-          {tUi('fileTree.loading')}
-        </p>
-      {:else if sourceNodes.length === 0 && !draft}
-        <p class="px-2 py-3 text-xs text-muted-foreground">
-          {emptyStateMessage()}
-        </p>
+      {:else if !tree.ready || loadingSign.shown}
+        {#if loadingSign.shown}
+          <p class="px-2 py-3 text-xs text-muted-foreground">
+            {tUi('fileTree.loading')}
+          </p>
+        {/if}
+      {:else if showsEmptyText}
+        {#if comingSign.shown}
+          <PullStatus class="px-2 py-3" />
+        {:else if pullProgress.failed}
+          <PullFailed class="px-2 py-3" />
+        {:else}
+          <p class="px-2 py-3 text-xs text-muted-foreground">
+            {emptyStateMessage()}
+          </p>
+        {/if}
         {#if filtering}
           <Button
             variant="ghost"
@@ -1457,6 +1474,9 @@
         {@render renderDraft()}
       {/if}
     </div>
+    {#if comingSign.shown && !showsEmptyText}
+      <PullStatus class="border-t border-border px-4 py-2" />
+    {/if}
   {/if}
 </Surface>
 

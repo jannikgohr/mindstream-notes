@@ -33,7 +33,7 @@
     SETTING_ACTIONS
   } from './registry.svelte';
   import { tDescription, tLabel, tUi, tUiFormat, tValue } from './i18n.svelte';
-  import { notesUnread } from '$lib/stores/tree.svelte';
+  import { notesUnread } from '$lib/sync/pull-progress.svelte';
   import { trashPaused } from '$lib/trash/notice.svelte';
   import { TRASH_RETENTION } from '$lib/trash/setting';
   import SettingSelect from './SettingSelect.svelte';

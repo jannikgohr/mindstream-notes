@@ -7,6 +7,8 @@ import { purgeMany } from '$lib/api/tree-batch';
 import { confirm } from '$lib/components/confirm-dialog.svelte';
 import { clearTagFilter, toggleTagFilter } from '$lib/stores/tag-filter.svelte';
 import { renameNote, tree } from '$lib/stores/tree.svelte';
+import { authSession } from '$lib/api/auth.svelte';
+import { pullProgress } from '$lib/sync/pull-progress.svelte';
 import MobileNoteList from './MobileNoteList.svelte';
 import {
   clearMobileBatchSelection,
@@ -330,5 +332,30 @@ describe('MobileNoteList when something fails', () => {
     await vi.waitFor(() =>
       expect(screen.queryByDisplayValue('final')).toBeNull()
     );
+  });
+});
+
+describe('MobileNoteList after a first download that failed', () => {
+  afterEach(() => {
+    pullProgress.completed(false);
+    authSession.current = null;
+  });
+
+  it('says so in the place of an empty list, folders included', () => {
+    seed([sharedFolder('team', 'read_write')], []);
+    tree.ready = true;
+    authSession.current = { username: 'ann', server_url: 'https://a.test/' };
+    pullProgress.running(true);
+    pullProgress.running(false);
+    mobileState.currentFolderId = 'team';
+    const { rerender } = render(MobileNoteList, { onOpenNote: () => {} });
+    expect(screen.getByRole('alert').textContent).toContain("Couldn't get");
+    expect(screen.queryByText(/folder is empty/)).toBeNull();
+
+    // The line above the list says that the next try runs.
+    void rerender({ notesComing: true });
+    flushSync();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText(/folder is empty/)).toBeNull();
   });
 });

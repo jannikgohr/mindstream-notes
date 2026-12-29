@@ -30,6 +30,7 @@ describe('TauriEventName', () => {
     expect(TauriEventName.SyncCompleted).toBe('sync-completed');
     expect(TauriEventName.SyncFailed).toBe('sync-failed');
     expect(TauriEventName.SyncIncompatible).toBe('sync-incompatible');
+    expect(TauriEventName.SyncRunning).toBe('sync-running');
     expect(TauriEventName.SyncUnreachable).toBe('sync-unreachable');
     expect(TauriEventName.TrayNoteCreated).toBe('tray-note-created');
     expect(TauriEventName.TreePulled).toBe('tree-pulled');

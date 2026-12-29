@@ -11,7 +11,7 @@ vi.mock('./server', () => ({
   hostingServer: async () => ({ url: 'http://localhost/', signup: 'open' }),
   pageMayBeHosted: () => true
 }));
-const emit = vi.hoisted(() => vi.fn(async () => {}));
+const emit = vi.hoisted(() => vi.fn(async (..._event: unknown[]) => {}));
 vi.mock('$lib/api/events', () => ({ emit }));
 vi.mock('$lib/editor/suspend-flush', () => ({
   flushPendingEditorSaves: () => saveEditors()
@@ -30,6 +30,32 @@ const completed = {
     assets_pulled_ids: []
   }
 };
+
+it('says that a sync has ended when it failed, too', async () => {
+  invokeRemote.mockReset().mockRejectedValue(new Error('offline'));
+  await expect(browserAccount.sync()).rejects.toThrow();
+  const running = emit.mock.calls.filter(([name]) => name === 'sync-running');
+  expect(running).toEqual([
+    ['sync-running', true],
+    ['sync-running', false]
+  ]);
+});
+
+it('says once that syncs run which overlap', async () => {
+  emit.mockClear();
+  const ends: (() => void)[] = [];
+  invokeRemote
+    .mockReset()
+    .mockImplementation(
+      () => new Promise((resolve) => ends.push(() => resolve(completed)))
+    );
+  const syncs = [browserAccount.sync(), browserAccount.sync()];
+  await vi.waitFor(() => expect(ends).toHaveLength(2));
+  for (const end of ends) end();
+  await Promise.all(syncs);
+  const running = emit.mock.calls.filter(([name]) => name === 'sync-running');
+  expect(running.map(([, on]) => on)).toEqual([true, false]);
+});
 
 describe('the browser sync schedule', () => {
   beforeEach(() => {
@@ -61,7 +87,8 @@ describe('the browser sync schedule', () => {
     emit.mockClear();
     setBrowserSyncSchedule({ enabled: true, intervalSecs: 60, live: false });
     await vi.advanceTimersByTimeAsync(120_000);
-    expect(emit.mock.calls).toEqual([
+    const reasons = emit.mock.calls.filter(([name]) => name !== 'sync-running');
+    expect(reasons).toEqual([
       ['sync-failed', expect.objectContaining({ reason: 'server_failed' })],
       ['sync-unreachable', {}],
       ['sync-failed', { code: 'unknown', message: 'worker gone' }]

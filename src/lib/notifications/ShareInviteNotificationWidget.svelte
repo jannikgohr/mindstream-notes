@@ -4,6 +4,7 @@
   import FieldError from '$lib/components/FieldError.svelte';
   import { Button } from '$lib/components/ui/button';
   import { acceptShare, declineShare } from '$lib/api/sharing';
+  import { pullProgress } from '$lib/sync/pull-progress.svelte';
   import { runSync } from '$lib/sync/runner';
   import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import { describeRefusal } from '$lib/account/refusal';
@@ -69,6 +70,7 @@
       removeNotification(notification.id);
       // Accepting creates nothing here. The folder arrives with a sync, so
       // ask for one now and do not make the user wait for the next tick.
+      pullProgress.expect();
       void runSync().catch((err) => {
         console.debug('[notifications] sync after accepting a share', err);
       });
