@@ -6,7 +6,7 @@ import {
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 
 import type { SyncReport } from './sync';
-import { isTauri } from './core';
+import { isTauri, type CommandError } from './core';
 const browserEvents = new EventTarget();
 
 export enum TauriEventName {
@@ -30,6 +30,7 @@ export enum TauriEventName {
   ShowApp = 'show-app',
   SignaturesChanged = 'signatures-changed',
   SyncCompleted = 'sync-completed',
+  SyncFailed = 'sync-failed',
   SyncIncompatible = 'sync-incompatible',
   SyncUnreachable = 'sync-unreachable',
   TrayNoteCreated = 'tray-note-created',
@@ -123,6 +124,11 @@ export type TauriEvents = {
   'custom-window-decorations-changed': boolean;
   'native-menu-command': unknown;
   'sync-completed': SyncCompletedPayload;
+  /**
+   * A sync on the schedule failed and no other event says why. Mirrors
+   * `app_events::AppEvent::SyncFailed`.
+   */
+  'sync-failed': CommandError;
   /**
    * Fired from Rust when the pre-sync reachability probe fails — the
    * active vault's server didn't answer. The notification bridge turns

@@ -11,7 +11,8 @@ vi.mock('./server', () => ({
   hostingServer: async () => ({ url: 'http://localhost/', signup: 'open' }),
   pageMayBeHosted: () => true
 }));
-vi.mock('$lib/api/events', () => ({ emit: vi.fn(async () => {}) }));
+const emit = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock('$lib/api/events', () => ({ emit }));
 vi.mock('$lib/editor/suspend-flush', () => ({
   flushPendingEditorSaves: () => saveEditors()
 }));
@@ -47,6 +48,24 @@ describe('the browser sync schedule', () => {
     expect(invokeRemote).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(invokeRemote).toHaveBeenCalledTimes(2);
+  });
+
+  it('announces a failed sync once, by the event that fits', async () => {
+    invokeRemote.mockRejectedValueOnce({
+      code: 'refused',
+      reason: 'server_failed',
+      message: '500'
+    });
+    invokeRemote.mockResolvedValueOnce({ outcome: 'unreachable', event: {} });
+    invokeRemote.mockRejectedValueOnce(new Error('worker gone'));
+    emit.mockClear();
+    setBrowserSyncSchedule({ enabled: true, intervalSecs: 60, live: false });
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(emit.mock.calls).toEqual([
+      ['sync-failed', expect.objectContaining({ reason: 'server_failed' })],
+      ['sync-unreachable', {}],
+      ['sync-failed', { code: 'unknown', message: 'worker gone' }]
+    ]);
   });
 
   it('keeps one loop when it is changed while a sync runs', async () => {

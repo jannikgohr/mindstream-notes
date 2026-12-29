@@ -33,6 +33,7 @@ vi.mock('$lib/api/events', () => ({
   TauriEventName: {
     SessionEnded: 'session-ended',
     SyncCompleted: 'sync-completed',
+    SyncFailed: 'sync-failed',
     SyncIncompatible: 'sync-incompatible',
     SyncUnreachable: 'sync-unreachable'
   }
@@ -366,7 +367,6 @@ describe('installSyncStatusBridge', () => {
   it('wires unreachable→report and completed→clear, and tears down', async () => {
     isTauri.mockReturnValue(true);
     const teardown = installSyncStatusBridge();
-    expect(listen).toHaveBeenCalledTimes(4);
     // Let the listen promises resolve so the handlers register.
     await Promise.resolve();
 
@@ -397,6 +397,54 @@ describe('installSyncStatusBridge', () => {
     handlers['sync-completed']?.({});
     expect(notificationState.items).toHaveLength(0);
 
+    teardown();
+  });
+
+  it('tells of a failing background sync from the second time in a row on', async () => {
+    isTauri.mockReturnValue(true);
+    const teardown = installSyncStatusBridge();
+    await Promise.resolve();
+    const failure = {
+      code: 'refused',
+      reason: 'server_failed',
+      message: 'pull: HTTP error 500'
+    };
+
+    handlers['sync-failed']?.(failure);
+    handlers['sync-completed']?.({});
+    handlers['sync-failed']?.(failure);
+    expect(notificationState.items).toEqual([]);
+
+    handlers['sync-failed']?.(failure);
+    expect(texts()).toEqual([
+      {
+        id: 'sync:failed',
+        title: "Sync isn't working",
+        message:
+          'The server ran into a problem. Try again later. Your changes stay on this device until sync works again.'
+      }
+    ]);
+
+    // Trying again shows the reason of that try, or the notice that took over.
+    syncNow.mockRejectedValueOnce({
+      code: 'unknown',
+      message: 'database error: database or disk is full'
+    });
+    await notificationState.items[0].onOpen?.();
+    expect(texts()[0].message).toContain('Free some space');
+    syncNow.mockImplementationOnce(async () => {
+      handlers['sync-unreachable']?.({ server_url: 'https://a/', detail: '' });
+      throw new Error('sync server unreachable');
+    });
+    await notificationState.items[0].onOpen?.();
+    expect(notificationState.items.map((n) => n.kind)).toEqual([
+      'sync-offline'
+    ]);
+
+    handlers['sync-failed']?.(failure);
+    expect(notificationState.items.map((n) => n.kind)).toEqual(['sync-failed']);
+    handlers['sync-completed']?.({});
+    expect(notificationState.items).toEqual([]);
     teardown();
   });
 

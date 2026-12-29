@@ -77,12 +77,17 @@ export function refusalReason(err: unknown): string | null {
   return typeof err.reason === 'string' ? err.reason : null;
 }
 
+/** The translated sentence for a reason this app knows, or null. */
+export function knownRefusal(err: unknown): string | null {
+  const reason = refusalReason(err);
+  const key = reason === null ? undefined : SENTENCES[reason];
+  return key === undefined ? null : tUi(key);
+}
+
 /** A sentence for whatever went wrong, translated where the reason is one
  *  this app knows. */
 export function describeRefusal(err: unknown): string {
-  const reason = refusalReason(err);
-  const key = reason === null ? undefined : SENTENCES[reason];
-  return key === undefined ? toErrorMessage(err) : tUi(key);
+  return knownRefusal(err) ?? toErrorMessage(err);
 }
 
 /** The same for signing in. The server answers a wrong password and a name

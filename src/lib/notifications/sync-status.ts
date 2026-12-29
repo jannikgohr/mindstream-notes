@@ -1,5 +1,5 @@
 /**
- * Sync reachability → notification bridge.
+ * Sync events → notification bridge.
  *
  * Rust runs a reachability probe before every sync (manual + scheduled)
  * and, on a transport failure, emits `sync-unreachable` instead of
@@ -7,18 +7,20 @@
  * signal into a single "can't reach your sync server" notification, and
  * clears it again on the next successful `sync-completed`.
  *
- * The notification is tappable: `onOpen` retries a manual sync, so the
- * user can dismiss-by-fixing (reconnect VPN / network, then tap). A
- * successful retry emits `sync-completed`, which clears it; a failed one
- * re-emits `sync-unreachable`, which just refreshes it in place.
+ * Its button retries with a manual sync, so the user can dismiss-by-fixing
+ * (reconnect VPN / network, then try again). A successful retry emits
+ * `sync-completed`, which clears it; a failed one re-emits
+ * `sync-unreachable`, which just refreshes it in place.
  */
 
+import { knownRefusal } from '$lib/account/refusal';
 import { refreshAuthSession } from '$lib/api/auth.svelte';
 import { isTauri } from '$lib/api/core';
 import { browserStorageEnabled } from '$lib/browser/commands';
 import { listen, TauriEventName } from '$lib/api/events';
 import type { SyncFormatHold, SyncLimitReached } from '$lib/api/events';
 import { syncNow } from '$lib/api/sync';
+import { describeStorageFailure } from '$lib/notes/storage-failure';
 import { tUi, tUiFormat, type UiKey } from '$lib/settings/i18n.svelte';
 import {
   clearNotificationsByKind,
@@ -49,6 +51,8 @@ export function reportServerUnreachable(serverUrl: string): void {
         serverUrl
       )
     },
+    action: tUi('notifications.action.tryAgain'),
+    retry: true,
     onOpen: async () => {
       // Retry: if the server is back, `sync-completed` clears this; if
       // it's still down, the preflight re-fires `sync-unreachable` and
@@ -65,6 +69,58 @@ export function reportServerUnreachable(serverUrl: string): void {
 /** Drop the offline notification (the server answered again). */
 export function clearServerUnreachable(): void {
   clearNotificationsByKind(SYNC_OFFLINE_KIND);
+}
+
+const SYNC_FAILED_KIND = 'sync-failed' as const;
+const SYNC_FAILED_ID = 'sync:failed';
+
+/** Syncs on the schedule that failed since the last one that went through. */
+let failedInARow = 0;
+
+/**
+ * A sync on the schedule failed, and no other notice here says why. One
+ * failure alone says nothing: the next sync usually makes up for it. From
+ * the second on, tell the user until a sync goes through.
+ */
+export function reportSyncFailed(error: unknown): void {
+  failedInARow += 1;
+  if (failedInARow >= 2) showSyncFailed(error);
+}
+
+function syncFailedShown() {
+  return notificationState.items.find((item) => item.id === SYNC_FAILED_ID);
+}
+
+function showSyncFailed(error: unknown): void {
+  clearServerUnreachable();
+  const reason =
+    knownRefusal(error) ??
+    describeStorageFailure(error) ??
+    tUi('notifications.sync.failed.unknown');
+  upsertNotification({
+    id: SYNC_FAILED_ID,
+    kind: SYNC_FAILED_KIND,
+    widgetType: 'generic',
+    createdAt: syncFailedShown()?.createdAt ?? Date.now(),
+    data: {
+      title: tUi('notifications.sync.failed.title'),
+      message: tUiFormat('notifications.sync.failed.message', { reason })
+    },
+    action: tUi('notifications.action.tryAgain'),
+    retry: true,
+    onOpen: async () => {
+      try {
+        await syncNow();
+      } catch (err) {
+        // Unless another notice took over, say why it failed this time.
+        if (syncFailedShown()) showSyncFailed(err);
+      }
+    }
+  });
+}
+
+function clearSyncFailed(): void {
+  clearNotificationsByKind(SYNC_FAILED_KIND);
 }
 
 const SESSION_ENDED_KIND = 'session-ended' as const;
@@ -275,18 +331,25 @@ export function installSyncStatusBridge(): () => void {
   const unlistenUnreachable = listen(
     TauriEventName.SyncUnreachable,
     (payload) => {
+      clearSyncFailed();
       reportServerUnreachable(payload.server_url);
     }
   );
+  const unlistenFailed = listen(TauriEventName.SyncFailed, (payload) => {
+    reportSyncFailed(payload);
+  });
   const unlistenIncompatible = listen(
     TauriEventName.SyncIncompatible,
     (payload) => {
       clearServerUnreachable();
+      clearSyncFailed();
       reportServerIncompatible(payload.reason);
     }
   );
   const unlistenEnded = listen(TauriEventName.SessionEnded, (payload) => {
     reportSessionEnded(payload.server_url);
+    failedInARow = 0;
+    clearSyncFailed();
     clearNotificationsByKind(SYNC_PROTOCOL_KIND);
     // The limits were those of an account this device no longer syncs.
     clearSyncLimits();
@@ -296,6 +359,8 @@ export function installSyncStatusBridge(): () => void {
     void refreshAuthSession();
   });
   const unlistenCompleted = listen(TauriEventName.SyncCompleted, (payload) => {
+    failedInARow = 0;
+    clearSyncFailed();
     clearServerUnreachable();
     // A sync that completed means someone signed in again.
     clearSessionEnded();
@@ -305,6 +370,7 @@ export function installSyncStatusBridge(): () => void {
   });
   return () => {
     void unlistenUnreachable.then((unlisten) => unlisten());
+    void unlistenFailed.then((unlisten) => unlisten());
     void unlistenIncompatible.then((unlisten) => unlisten());
     void unlistenEnded.then((unlisten) => unlisten());
     void unlistenCompleted.then((unlisten) => unlisten());

@@ -7,6 +7,7 @@ export type NotificationKind =
   | 'generic'
   | 'account'
   | 'sync-offline'
+  | 'sync-failed'
   | 'session-ended'
   | 'sync-limit'
   | 'sync-format'
@@ -23,6 +24,11 @@ export interface AppNotification<TData = unknown> {
   createdAt: number;
   data: TData;
   onOpen?: () => void | Promise<void>;
+  /** The label of the button that runs `onOpen`. Without one the whole card
+   *  is the button. */
+  action?: string;
+  /** `onOpen` tries again. The list stays open to show how that went. */
+  retry?: boolean;
   /** The user dismissed it. Set only through `dismissNotification`. */
   dismissed?: boolean;
   /**

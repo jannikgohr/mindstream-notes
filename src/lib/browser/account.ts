@@ -4,6 +4,8 @@
  * (see `src-tauri/browser-wasm/src/remote.rs`); this module turns its answers
  * into what the API layer returns and the events the app listens for.
  */
+import { CommandErrorCode } from '$lib/api/core';
+import { isCommandError, toErrorMessage } from '$lib/api/errors';
 import { emit, type SyncCompletedPayload } from '$lib/api/events';
 import { flushPendingEditorSaves } from '$lib/editor/suspend-flush';
 import type { SyncReport } from '$lib/api/sync';
@@ -39,6 +41,9 @@ type SyncOutcome =
       message: string;
     }
   | { outcome: 'sessionEnded'; session: SessionInfo; message: string };
+
+/** A sync that stopped, and an event has said why. */
+class AnnouncedError extends Error {}
 
 /** The server that hosts the page, or an error saying there is none. */
 async function server(): Promise<string> {
@@ -172,14 +177,14 @@ export const browserAccount = {
         return result.event.report;
       case 'unreachable':
         await emit('sync-unreachable', result.event);
-        throw new Error('sync server unreachable');
+        throw new AnnouncedError('sync server unreachable');
       case 'incompatible':
         await emit('sync-incompatible', result.event);
-        throw new Error(result.message);
+        throw new AnnouncedError(result.message);
       case 'sessionEnded':
         setSessionHeldByTab(false);
         await emit('session-ended', result.session);
-        throw new Error(result.message);
+        throw new AnnouncedError(result.message);
     }
   }
 };
@@ -293,6 +298,14 @@ async function run(forChanges: boolean, loop: number) {
     await browserAccount.sync();
   } catch (error) {
     console.warn('[sync] scheduled sync', error);
+    if (!(error instanceof AnnouncedError)) {
+      await emit(
+        'sync-failed',
+        isCommandError(error)
+          ? error
+          : { code: CommandErrorCode.Unknown, message: toErrorMessage(error) }
+      );
+    }
   }
   if (loop !== generation) return;
   if (forChanges) notBefore = Date.now() + CHANGES_GAP_MS;
