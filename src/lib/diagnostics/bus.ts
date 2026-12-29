@@ -77,15 +77,13 @@ export interface CheckOptions {
 }
 
 /**
- * How many (provider, languages, paragraph-text) results to remember.
+ * How much checked text to remember, in characters of cache key.
  *
- * Sized for "a long document plus a few providers" rather than for
- * unbounded history: the win is that editing one paragraph re-checks one
- * paragraph, so the rest of the document must survive in cache across a
- * keystroke. Beyond that, holding results for text the user has already
- * left is not worth the memory.
+ * Every open note has to fit: a paragraph that misses is sent again, and its
+ * squiggles are off screen until the answer comes. Counted in characters, not
+ * entries, because the keys are what takes the memory.
  */
-const DEFAULT_CACHE_ENTRIES = 512;
+const DEFAULT_CACHE_CHARS = 2_000_000;
 
 /**
  * Cache-key field separator. A unit separator cannot occur in a language
@@ -120,9 +118,10 @@ export function isAbortError(err: unknown): boolean {
 export class DiagnosticBus {
   #providers: DiagnosticProvider[] = [];
   #cache = new Map<string, Diagnostic[]>();
+  #cachedChars = 0;
   #cacheLimit: number;
 
-  constructor(cacheLimit = DEFAULT_CACHE_ENTRIES) {
+  constructor(cacheLimit = DEFAULT_CACHE_CHARS) {
     this.#cacheLimit = cacheLimit;
   }
 
@@ -147,6 +146,7 @@ export class DiagnosticBus {
   /** Drop all memoized results — call when a dictionary or rule set changes. */
   clearCache(): void {
     this.#cache.clear();
+    this.#cachedChars = 0;
   }
 
   async check(
@@ -271,9 +271,12 @@ export class DiagnosticBus {
         ? null
         : setTimeout(() => {
             graceExpired = true;
-            void startFallbacks().then(() => {
-              if (!signal?.aborted) options.onPartial?.(compose());
-            });
+            void startFallbacks().then(
+              () => {
+                if (!signal?.aborted) options.onPartial?.(compose());
+              },
+              () => undefined // An abort, which the check itself reports.
+            );
           }, grace);
 
     /**
@@ -349,6 +352,7 @@ export class DiagnosticBus {
               pending.map((p) => p.segment),
               request
             );
+            if (signal?.aborted) throw new AbortError();
             pending.forEach((p, i) => {
               const answer = batch[i] ?? null;
               if (answer === null) return;
@@ -362,6 +366,8 @@ export class DiagnosticBus {
                 ...request,
                 text: p.segment.text
               });
+              // An aborted provider may answer "nothing wrong" without looking.
+              if (signal?.aborted) throw new AbortError();
               if (answer === null) continue;
               this.#cacheSet(p.key, answer);
               resolved.set(p.index, answer);
@@ -430,18 +436,23 @@ export class DiagnosticBus {
   }
 
   #cacheSet(key: string, value: Diagnostic[]): void {
+    this.#cacheDelete(key);
     this.#cache.set(key, value);
-    while (this.#cache.size > this.#cacheLimit) {
-      const oldest = this.#cache.keys().next().value;
-      if (oldest === undefined) break;
-      this.#cache.delete(oldest);
+    this.#cachedChars += key.length;
+    for (const oldest of this.#cache.keys()) {
+      if (this.#cachedChars <= this.#cacheLimit) break;
+      this.#cacheDelete(oldest);
     }
+  }
+
+  #cacheDelete(key: string): void {
+    if (this.#cache.delete(key)) this.#cachedChars -= key.length;
   }
 
   #invalidateProvider(providerId: string): void {
     const prefix = providerId + KEY_SEP;
     for (const key of this.#cache.keys()) {
-      if (key.startsWith(prefix)) this.#cache.delete(key);
+      if (key.startsWith(prefix)) this.#cacheDelete(key);
     }
   }
 }

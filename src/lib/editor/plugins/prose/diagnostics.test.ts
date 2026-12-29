@@ -22,6 +22,7 @@ import {
   diagnosticsPluginKey,
   withinDocument
 } from './diagnostics';
+import { DiagnosticBus } from '$lib/diagnostics/bus';
 import type { Diagnostic } from '$lib/diagnostics/types';
 import { noteHref } from '../wikilink-href';
 import { userHref } from '../user-mention-href';
@@ -395,6 +396,27 @@ describe('positions survive edits', () => {
     view.destroy();
   });
 
+  it('keeps what is drawn when a check finds the same', async () => {
+    const view = mounted('one teh two');
+    await settle();
+    view.dispatch(view.state.tr.insertText('XXXX ', 1));
+    const { deco, diagnostics } = state(view);
+    await settle();
+    expect(state(view).diagnostics).not.toBe(diagnostics);
+    expect(state(view).deco).toBe(deco);
+    view.destroy();
+  });
+
+  it('ends a diagnostic with its word after a space was typed there', async () => {
+    const view = mounted('one teh');
+    await settle();
+    view.dispatch(view.state.tr.insertText(' ', 8));
+    await settle();
+    expect(state(view).diagnostics).toMatchObject([{ from: 5, to: 8 }]);
+    expect(state(view).deco.find()).toMatchObject([{ from: 5, to: 8 }]);
+    view.destroy();
+  });
+
   it('drops a diagnostic whose word was deleted', async () => {
     const view = mounted('one teh two');
     await settle();
@@ -636,5 +658,155 @@ describe('slow checks', () => {
     await settle();
     expect(h.callCount()).toBe(2);
     h.view.destroy();
+  });
+});
+
+describe('a long note on the real bus', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+  const settle = () => vi.advanceTimersByTimeAsync(0);
+
+  function app() {
+    const bus = new DiagnosticBus();
+    const known: Record<string, Set<string>> = {
+      en: new Set(['the', 'number', 'note']),
+      de: new Set(['teh', 'number'])
+    };
+    const config = { language: 'en', enabled: true };
+    let sent = 0;
+    bus.register({
+      id: 'spell',
+      kinds: ['spelling'],
+      check: async ({ text, languages: [language] }) => {
+        sent++;
+        const answer = [...text.matchAll(/[a-z]+/g)]
+          .filter(([word]) => !known[language].has(word))
+          .map(({ 0: word, index }) => ({
+            from: index,
+            to: index + word.length,
+            kind: 'spelling' as const,
+            message: word,
+            replacements: [],
+            source: 'spell'
+          }));
+        await Promise.resolve();
+        return answer;
+      }
+    });
+    const rechecks = new Set<() => void>();
+    const note = (name: string, length: number) => {
+      const counts: number[] = [];
+      const view = new EditorView(document.createElement('div'), {
+        state: EditorState.create({
+          doc: doc(
+            ...Array.from({ length }, (_, i) => para(t(`teh ${name} ${i}`)))
+          ),
+          plugins: [
+            diagnosticsPlugin({
+              debounceMs: 0,
+              enabled: () => config.enabled,
+              subscribeInvalidate: (recheck) => {
+                rechecks.add(recheck);
+                return () => rechecks.delete(recheck);
+              },
+              check: (segments, signal, onPartial) =>
+                bus.check(segments, {
+                  languages: [config.language],
+                  signal,
+                  onPartial
+                })
+            })
+          ]
+        }),
+        dispatchTransaction(tr) {
+          view.updateState(view.state.apply(tr));
+          counts.push(view.dom.querySelectorAll('.cm-diagnostic').length);
+        }
+      });
+      return { view, counts };
+    };
+    return {
+      note,
+      config,
+      known,
+      invalidate() {
+        bus.clearCache();
+        rechecks.forEach((recheck) => recheck());
+      },
+      sent: () => sent
+    };
+  }
+
+  const words = (view: EditorView) =>
+    [...view.dom.querySelectorAll('.cm-diagnostic')].map((e) => e.textContent);
+
+  it('never takes the marks off paragraphs that were not edited', async () => {
+    const { note, sent } = app();
+    const { view, counts } = note('number', 920);
+    await settle();
+    expect(words(view)).toHaveLength(920);
+
+    for (const text of ['a', 'b']) {
+      counts.length = 0;
+      const before = sent();
+      view.dispatch(view.state.tr.insertText(text, 1));
+      await settle();
+      expect(sent() - before).toBe(1);
+      expect(Math.min(...counts)).toBeGreaterThanOrEqual(919);
+      expect(words(view)).toHaveLength(920);
+    }
+    view.destroy();
+  });
+
+  it('shows nothing stale when the answer to old text changes', async () => {
+    const { note, config, known, invalidate } = app();
+    const { view } = note('number', 600);
+    const beside = note('note', 600).view;
+    const marked = async (one: number, other: number) => {
+      await settle();
+      expect([words(view).length, words(beside).length]).toEqual([one, other]);
+    };
+    await marked(600, 600);
+
+    known.en.add('teh');
+    invalidate();
+    await marked(0, 0);
+
+    known.en.delete('teh');
+    invalidate();
+    await marked(600, 600);
+
+    config.language = 'de';
+    invalidate();
+    await marked(0, 600);
+    expect(new Set(words(beside))).toEqual(new Set(['note']));
+
+    config.language = 'en';
+    config.enabled = false;
+    invalidate();
+    await marked(0, 0);
+
+    config.enabled = true;
+    invalidate();
+    await marked(600, 600);
+
+    // Changed again before the first check is through.
+    known.en.add('teh');
+    invalidate();
+    known.en.delete('teh');
+    invalidate();
+    await marked(600, 600);
+
+    // Corrected, and the correction taken back.
+    view.dispatch(view.state.tr.insertText('the', 1, 4));
+    await marked(599, 600);
+    view.dispatch(view.state.tr.insertText('teh', 1, 4));
+    await marked(600, 600);
+
+    const pasted = view.state.doc.slice(0, view.state.doc.content.size);
+    view.dispatch(view.state.tr.replace(0, 0, pasted));
+    await marked(1200, 600);
+    view.destroy();
+    beside.destroy();
   });
 });

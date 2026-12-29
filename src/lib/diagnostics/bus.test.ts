@@ -147,7 +147,8 @@ describe('DiagnosticBus', () => {
     });
 
     it('evicts the least recently used entry past the limit', async () => {
-      const small = new DiagnosticBus(2);
+      const key = ['spell', 'en', 'bad a'].join('.').length;
+      const small = new DiagnosticBus(2 * key);
       const provider = wordProvider('spell', 'bad');
       small.register(provider);
       const opts = { languages: ['en'] };
@@ -164,6 +165,59 @@ describe('DiagnosticBus', () => {
 
       await small.check(segments(['bad b', 0]), opts);
       expect(provider.calls).toBe(4); // was evicted
+    });
+
+    describe('in a note of 920 paragraphs', () => {
+      const opts = { languages: ['en'] };
+      const note = (edited = '', name = 'bad') =>
+        segments(
+          ...Array.from({ length: 920 }, (_, i): [string, number] => [
+            `${name} ${i}${i === 460 ? edited : ''}`,
+            i * 100
+          ])
+        );
+
+      it('sends only the edited paragraph and never withholds the others', async () => {
+        const provider = wordProvider('spell', 'bad');
+        bus.register(provider);
+        await bus.check(note(), opts);
+
+        for (const edited of [' x', ' xy', '']) {
+          provider.calls = 0;
+          const draws: number[] = [];
+          await bus.check(note(edited), {
+            ...opts,
+            onPartial: (d) => draws.push(d.length)
+          });
+          expect(provider.calls).toBe(edited ? 1 : 0);
+          expect(Math.min(...draws)).toBeGreaterThanOrEqual(919);
+        }
+      });
+
+      it('keeps a second one that is open beside it', async () => {
+        const provider = wordProvider('spell', 'bad');
+        bus.register(provider);
+        await bus.check(note(), opts);
+        await bus.check(note('', 'bad beside'), opts);
+
+        provider.calls = 0;
+        await bus.check(note(' x'), opts);
+        await bus.check(note(' x', 'bad beside'), opts);
+        expect(provider.calls).toBe(2);
+      });
+    });
+
+    it('forgets old paragraphs, long ones sooner', async () => {
+      const small = new DiagnosticBus(1000);
+      const provider = wordProvider('spell', 'bad');
+      small.register(provider);
+      const opts = { languages: ['en'] };
+
+      await small.check(segments(['bad', 0]), opts);
+      await small.check(segments(['x'.repeat(980), 0]), opts);
+      await small.check(segments(['bad', 0]), opts);
+
+      expect(provider.calls).toBe(3);
     });
 
     it('drops a provider’s cached results when it unregisters', async () => {
@@ -267,6 +321,38 @@ describe('DiagnosticBus', () => {
       ).rejects.toSatisfy(isAbortError);
       expect(provider.calls).toBe(1);
     });
+
+    it.each(['one by one', 'in bulk'])(
+      'remembers nothing a provider answered after the abort, %s',
+      async (how) => {
+        let ac = new AbortController();
+        // Like the dictionary checker: aborted means an empty answer.
+        const answer = () => (ac.signal.aborted ? [] : [diag()]);
+        let abort = true;
+        const run = () => {
+          if (abort) ac.abort();
+          return answer();
+        };
+        bus.register({
+          id: 'spell',
+          kinds: ['spelling'],
+          check: run,
+          ...(how === 'in bulk' && {
+            checkAll: async (all: Segment[]) => all.map(run)
+          })
+        });
+        const check = () =>
+          bus.check(segments(['teh', 0]), {
+            languages: ['en'],
+            signal: ac.signal
+          });
+
+        await expect(check()).rejects.toSatisfy(isAbortError);
+        abort = false;
+        ac = new AbortController();
+        expect(await check()).toHaveLength(1);
+      }
+    );
   });
 });
 
@@ -862,6 +948,40 @@ describe('owner grace', () => {
     });
     expect(out.map((d) => d.source)).toEqual(['spell']);
     spy.mockRestore();
+  });
+
+  it('leaves no unhandled rejection when aborted during a late fallback', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const bus = new DiagnosticBus();
+    const ac = new AbortController();
+    const owner = slowOwner('lt', 'teh');
+    bus.register(owner.provider);
+    bus.register({
+      id: 'spell',
+      kinds: ['spelling'],
+      check: () => {
+        ac.abort();
+        return [];
+      }
+    });
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    onTestFinished(() => void process.off('unhandledRejection', unhandled));
+
+    const done = bus.check(segments(['teh cat', 0]), {
+      languages: ['en'],
+      owners: { spelling: 'lt' },
+      ownerGraceMs: 1000,
+      signal: ac.signal
+    });
+    const failed = expect(done).rejects.toSatisfy(isAbortError);
+    await vi.advanceTimersByTimeAsync(1000);
+    owner.release();
+    await failed;
+    vi.useRealTimers();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(unhandled).not.toHaveBeenCalled();
   });
 
   it('holds back only the kind that is owned', async () => {
