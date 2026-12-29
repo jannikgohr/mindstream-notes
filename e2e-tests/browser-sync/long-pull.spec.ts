@@ -19,30 +19,25 @@ import {
 
 const DELETED = 'Note ';
 
-/** What the vault's worker says of itself, in order with its answers. */
-type Said = { server?: 'asked' | 'answered'; gap?: true };
-
-/** Has the worker tell the page of its requests to the server and of the
- *  gaps in a pull, which `hold` keeps open until `release`. */
+/** Has the vault's worker tell the page of its requests to the server and of
+ *  the gaps in a pull. After `hold` each gap stays open until `next`, or until
+ *  `release` ends the holding. */
 async function watchPulls(page: Page) {
   await page.route(/\/sqlite\.worker[^/]*\.js$/, async (route) => {
     const response = await route.fetch();
     await route.fulfill({
       response,
       body: `const send = self.fetch;
-        self.fetch = async (...args) => {
-          self.postMessage({ server: 'asked' });
-          try {
-            return await send(...args);
-          } finally {
-            self.postMessage({ server: 'answered' });
-          }
+        self.fetch = (...args) => {
+          self.postMessage({ asked: true });
+          return send(...args);
         };
-        let gate, open;
+        let held = false, goOn;
         const gates = new BroadcastChannel('pull-gate');
         gates.onmessage = ({ data }) => {
-          if (data === 'hold') gate = new Promise((resolve) => (open = resolve));
-          else open?.();
+          held = data === 'hold' || (data === 'next' && held);
+          if (data === 'hold') self.postMessage({ held });
+          else goOn?.();
         };
         const Channel = self.MessageChannel;
         self.MessageChannel = class extends Channel {
@@ -50,8 +45,9 @@ async function watchPulls(page: Page) {
             super();
             const post = this.port2.postMessage.bind(this.port2);
             this.port2.postMessage = (message) => {
+              goOn = () => post(message);
+              if (!held) goOn();
               self.postMessage({ gap: true });
-              Promise.resolve(gate).then(() => post(message));
             };
           }
         };
@@ -68,20 +64,33 @@ const gate = (page: Page, message: 'hold' | 'release') =>
     gates.close();
   }, message);
 
-/** Starts a sync and stops it in the first gap of its pull. */
-async function syncIntoGap(page: Page) {
-  await gate(page, 'hold');
-  const reached = await page.evaluateHandle(() => {
+/** Waits for the worker to say `what`, once `act` has run. */
+async function told(
+  page: Page,
+  what: 'held' | 'gap',
+  act: () => Promise<void>
+) {
+  const heard = await page.evaluateHandle((what) => {
     const worker = (window as unknown as { vaultWorker: Worker }).vaultWorker;
-    const gap = new Promise<void>((resolve) =>
+    const said = new Promise<void>((resolve) =>
       worker.addEventListener('message', ({ data }) => {
-        if (data.gap) resolve();
+        if (data[what]) resolve();
       })
     );
-    return { gap };
-  });
-  await page.getByRole('button', { name: 'Sync now' }).click();
-  await reached.evaluate(({ gap }) => gap);
+    return { said };
+  }, what);
+  await act();
+  await heard.evaluate(({ said }) => said);
+}
+
+const hold = (page: Page) => told(page, 'held', () => gate(page, 'hold'));
+
+/** Starts a sync and stops it in the first gap of its pull. */
+async function syncIntoGap(page: Page) {
+  await hold(page);
+  await told(page, 'gap', () =>
+    page.getByRole('button', { name: 'Sync now' }).click()
+  );
 }
 
 /** A browser with the notes of a device that then deletes `count` of them. */
@@ -110,51 +119,33 @@ test('the vault answers while a long row of deletes is written', async ({
   const native = new NativeDevice(`${baseURL}/`, newUsername('deletes'));
   const settings = await browserBehind(page, native, 100);
 
-  // Asks again and again until the sync is over, and counts the answers
-  // between two requests to the server.
-  const asked = await page.evaluateHandle(() => {
+  // Asks the vault in every gap and lets the pull go on with the answer.
+  // Counts the answers between two requests to the server.
+  await hold(page);
+  const answers = await page.evaluateHandle(() => {
     const worker = (window as unknown as { vaultWorker: Worker }).vaultWorker;
-    const post = worker.postMessage.bind(worker);
-    let id = 1_000_000;
-    let sync: number | undefined;
-    let waiting = 0;
-    let answers = 0;
-    let most = 0;
-    const ask = () =>
-      post({
-        id: ++id,
-        method: 'invoke',
-        args: { command: 'list_notes', args: {} }
-      });
-    worker.postMessage = (message: {
-      id: number;
-      args?: { command?: string };
-    }) => {
-      if (message.args?.command === 'sync') sync = message.id;
-      post(message);
-    };
-    const over = new Promise<number>((resolve) => {
-      worker.addEventListener('message', function listen({ data }) {
-        const { server } = data as Said;
-        if (server) {
-          waiting += server === 'asked' ? 1 : -1;
-          answers = 0;
-        } else if (data.id === sync) {
-          worker.removeEventListener('message', listen);
-          resolve(most);
-        } else if (data.id === id) {
-          if (sync !== undefined && !waiting) most = Math.max(most, ++answers);
-          ask();
-        }
-      });
-      ask();
+    const gates = new BroadcastChannel('pull-gate');
+    const count = { now: 0, most: 0 };
+    const id = 1_000_000;
+    worker.addEventListener('message', ({ data }) => {
+      if (data.asked) count.now = 0;
+      if (data.gap)
+        worker.postMessage({
+          id,
+          method: 'invoke',
+          args: { command: 'list_notes', args: {} }
+        });
+      if (data.id === id) {
+        count.most = Math.max(count.most, ++count.now);
+        gates.postMessage('next');
+      }
     });
-    return { over };
+    return count;
   });
   await settings.getByRole('button', { name: 'Sync now' }).click();
+  await expect.poll(async () => deleted(await noteTitles(page))).toEqual([]);
   // 20 deletes go in one commit.
-  expect(await asked.evaluate(({ over }) => over)).toBeGreaterThan(3);
-  expect(deleted(await noteTitles(page))).toEqual([]);
+  expect(await answers.evaluate(({ most }) => most)).toBeGreaterThan(3);
 });
 
 test.describe('in the middle of a pull', () => {
@@ -189,11 +180,11 @@ test.describe('in the middle of a pull', () => {
     await expect
       .poll(async () => deleted(await noteTitles(page)))
       .toEqual([doomed]);
-    // The same sync sends both.
-    const settings = await openAccount(page);
-    await expect(
-      settings.getByRole('button', { name: 'Sync now' })
-    ).toBeEnabled({ timeout: 60_000 });
+    // The report of the sync that sent both, or of one after it.
+    await syncNow(
+      await openAccount(page),
+      /Notes (pulled|pushed)|Already up to date/
+    );
     native.sync();
     const notes = native.dump().notes;
     for (const title of ['Kept', doomed])
