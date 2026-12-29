@@ -16,6 +16,8 @@
     type NoteKind,
     type VersionSummary
   } from '$lib/api';
+  import { toErrorMessage } from '$lib/api/errors';
+  import LoadFailed from '$lib/components/LoadFailed.svelte';
   import MarkdownDiff from '$lib/components/MarkdownDiff.svelte';
   import NoteHistoryModal from '$lib/components/NoteHistoryModal.svelte';
   import { confirm } from '$lib/components/confirm-dialog.svelte';
@@ -44,7 +46,10 @@
   let { noteId, noteKind }: Props = $props();
 
   let versions = $state<VersionSummary[]>([]);
+  // The note `versions` belongs to.
+  let listedNoteId: string | null = null;
   let loading = $state(false);
+  let loadFailure = $state<string | null>(null);
   let restoring = $state(false);
   // Drives the refresh-button spin. Kept on for at least one full rotation
   // (Tailwind animate-spin is a 1s period) even when data returns sooner.
@@ -79,13 +84,19 @@
 
   async function refresh() {
     const seq = ++refreshSeq;
+    const id = noteId;
     loading = true;
     try {
-      const next = await listNoteVersions(noteId);
-      if (seq === refreshSeq) versions = next;
+      const next = await listNoteVersions(id);
+      if (seq !== refreshSeq) return;
+      versions = next;
+      listedNoteId = id;
+      loadFailure = null;
     } catch (err) {
       console.warn('[history] list failed', err);
-      if (seq === refreshSeq) versions = [];
+      if (seq !== refreshSeq) return;
+      if (listedNoteId !== id) versions = [];
+      loadFailure = toErrorMessage(err);
     } finally {
       if (seq === refreshSeq) loading = false;
     }
@@ -127,6 +138,7 @@
     detail = null;
     modal = null;
     showAllVersions = false;
+    loadFailure = null;
   });
 
   // (Re)load the list when the note changes or a version is captured for it.
@@ -159,17 +171,15 @@
     const bridge = getNoteHistory(noteId);
     if (bridge) return await bridge.currentSnapshot();
     // Note isn't open in an editor here — fall back to the saved body/state.
-    try {
-      const note = await loadNote(noteId);
-      return noteKind === 'markdown' ? (note.body ?? '') : '';
-    } catch {
-      return '';
-    }
+    const note = await loadNote(noteId);
+    return noteKind === 'markdown' ? (note.body ?? '') : '';
   }
 
   let openSeq = 0;
   async function open(summary: VersionSummary) {
     const id = noteId;
+    // The rows of the note before stay until the list of this one is there.
+    if (listedNoteId !== id) return;
     const seq = ++openSeq;
     try {
       const { body } = await loadNoteVersion(summary.id);
@@ -186,7 +196,29 @@
       }
     } catch (err) {
       console.warn('[history] open version failed', err);
+      if (noteId === id && seq === openSeq)
+        toastFailure('history.openFailed', err);
     }
+  }
+
+  function toastFailure(
+    key: 'history.openFailed' | 'history.restoreFailed' | 'history.undoFailed',
+    err: unknown
+  ) {
+    pushToast(tUiFormat(key, { error: toErrorMessage(err) }), {
+      variant: 'error'
+    });
+  }
+
+  /** The note a restore works on. The panel can show another one meanwhile. */
+  interface EditedNote {
+    id: string;
+    kind: NoteKind;
+    bridge: NoteHistoryApi;
+  }
+  function editedNote(): EditedNote | null {
+    const bridge = getNoteHistory(noteId);
+    return bridge ? { id: noteId, kind: noteKind, bridge } : null;
   }
 
   /**
@@ -194,9 +226,11 @@
    * replaces it. `null` when that failed: the note must stay as it is then,
    * and the user has been told.
    */
-  async function captureCheckpoint(
-    bridge: NoteHistoryApi
-  ): Promise<RestoreUndo | null> {
+  async function captureCheckpoint({
+    id,
+    kind,
+    bridge
+  }: EditedNote): Promise<RestoreUndo | null> {
     try {
       // The editor's snapshot is symmetrical with restoreSnapshot for every
       // kind (markdown text, or the base64 Yjs envelope), so it doubles as the
@@ -206,12 +240,7 @@
       if (bridge.captureRestoreCheckpoint)
         return await bridge.captureRestoreCheckpoint();
       const body = await bridge.currentSnapshot();
-      const version = await captureNoteVersion(
-        noteId,
-        noteKind,
-        'edited',
-        body
-      );
+      const version = await captureNoteVersion(id, kind, 'edited', body);
       return { body, checkpointId: version?.id ?? null };
     } catch (err) {
       console.error('[history] checkpoint failed', err);
@@ -228,24 +257,20 @@
    * Undo offer can bring that back then.
    */
   async function replaceNote(
-    bridge: NoteHistoryApi,
+    note: EditedNote,
     body: string,
     shown?: Comparison
   ) {
-    const checkpoint = await captureCheckpoint(bridge);
+    const { id, kind, bridge } = note;
+    const checkpoint = await captureCheckpoint(note);
     if (!checkpoint) return null;
     // A sync or a peer can add to the note while the checkpoint is stored.
     const last = await bridge.currentSnapshot();
-    if (shown && renewComparison(shown, bridge, last)) return null;
+    if (shown && renewComparison(shown, note, last)) return null;
     await bridge.restoreSnapshot(body);
     if (last === checkpoint.body) return { ...checkpoint, kept: true };
     try {
-      const version = await captureNoteVersion(
-        noteId,
-        noteKind,
-        'edited',
-        last
-      );
+      const version = await captureNoteVersion(id, kind, 'edited', last);
       return { body: last, checkpointId: version?.id ?? null, kept: true };
     } catch (err) {
       console.error('[history] late checkpoint failed', err);
@@ -257,11 +282,19 @@
   /**
    * Record what a restore made of the note. The editor can write the restored
    * text out differently, with one more empty line for example, and a version
-   * of the other form would make the next checkpoint look like an edit.
+   * of the other form would make the next checkpoint look like an edit. The
+   * restore is done by now, so a failure here does not undo or fail it.
    */
-  async function captureReverted(bridge: NoteHistoryApi, ref: string | null) {
-    const body = await bridge.currentSnapshot();
-    await captureNoteVersion(noteId, noteKind, 'reverted', body, ref);
+  async function captureReverted(
+    { id, kind, bridge }: EditedNote,
+    ref: string | null
+  ) {
+    try {
+      const body = await bridge.currentSnapshot();
+      await captureNoteVersion(id, kind, 'reverted', body, ref);
+    } catch (err) {
+      console.error('[history] recording the restore failed', err);
+    }
   }
 
   /**
@@ -272,11 +305,11 @@
    */
   function renewComparison(
     shown: Comparison,
-    bridge: NoteHistoryApi,
+    { kind, bridge }: EditedNote,
     current: string
   ): boolean {
     // The other kinds show no comparison.
-    if (noteKind !== 'markdown') return false;
+    if (kind !== 'markdown') return false;
     if (shown.renewed && (bridge.peerCount?.() ?? 0) > 0) return false;
     if (current === shown.current) return false;
     shown.current = current;
@@ -295,32 +328,35 @@
    */
   async function applyRestore(shown: Comparison): Promise<boolean> {
     const { summary: target, body } = shown;
-    const bridge = getNoteHistory(noteId);
-    if (!bridge || restoring) return false;
-    if (renewComparison(shown, bridge, await bridge.currentSnapshot()))
-      return false;
-    // A restore propagates live to everyone in the room. If others are editing
-    // right now, make overwriting their view a deliberate, acknowledged choice.
-    if ((bridge.peerCount?.() ?? 0) > 0) {
-      const ok = await confirm({
-        title: tUi('history.collabRestoreTitle'),
-        message: tUi('history.collabRestoreBody'),
-        confirmLabel: tUi('history.restoreConfirmAction'),
-        cancelLabel: tUi('history.restoreConfirmCancel'),
-        destructive: true
-      });
-      if (!ok) return false;
-    }
-    restoring = true;
+    const note = editedNote();
+    if (!note || restoring) return false;
+    const { id, bridge } = note;
     try {
-      const replaced = await replaceNote(bridge, body, shown);
+      if (renewComparison(shown, note, await bridge.currentSnapshot()))
+        return false;
+      // A restore propagates live to everyone in the room. If others are
+      // editing right now, make overwriting their view a deliberate,
+      // acknowledged choice.
+      if ((bridge.peerCount?.() ?? 0) > 0) {
+        const ok = await confirm({
+          title: tUi('history.collabRestoreTitle'),
+          message: tUi('history.collabRestoreBody'),
+          confirmLabel: tUi('history.restoreConfirmAction'),
+          cancelLabel: tUi('history.restoreConfirmCancel'),
+          destructive: true
+        });
+        if (!ok) return false;
+      }
+      restoring = true;
+      const replaced = await replaceNote(note, body, shown);
       if (!replaced) return false;
-      setRestoreUndo(noteId, replaced);
-      await captureReverted(bridge, target.id);
+      setRestoreUndo(id, replaced);
+      await captureReverted(note, target.id);
       await refresh();
       return true;
     } catch (err) {
       console.error('[history] restore failed', err);
+      toastFailure('history.restoreFailed', err);
       return false;
     } finally {
       restoring = false;
@@ -336,20 +372,21 @@
 
   async function undoRestore() {
     const target = pendingUndo;
-    const bridge = getNoteHistory(noteId);
-    if (!target || !bridge || restoring) return;
+    const note = editedNote();
+    if (!target || !note || restoring) return;
     restoring = true;
     try {
       // The note may hold changes made or synced since the restore, so this
       // keeps a version too.
-      const replaced = await replaceNote(bridge, target.body);
+      const replaced = await replaceNote(note, target.body);
       if (!replaced) return;
-      if (replaced.kept) clearRestoreUndo(noteId);
-      else setRestoreUndo(noteId, replaced);
-      await captureReverted(bridge, target.checkpointId);
+      if (replaced.kept) clearRestoreUndo(note.id);
+      else setRestoreUndo(note.id, replaced);
+      await captureReverted(note, target.checkpointId);
       await refresh();
     } catch (err) {
       console.error('[history] undo restore failed', err);
+      toastFailure('history.undoFailed', err);
     } finally {
       restoring = false;
     }
@@ -535,46 +572,56 @@
       <RotateCcw class="size-3.5" />
       {tUi('history.restore')}
     </button>
-  {:else if loading && versions.length === 0}
-    <p class="py-2 text-xs text-muted-foreground">{tUi('history.loading')}</p>
-  {:else if versions.length === 0}
-    <p
-      class="rounded-md border border-border bg-background p-3 text-xs text-muted-foreground"
-    >
-      {tUi('history.empty')}
-    </p>
   {:else}
-    <ul class="space-y-1">
-      {#each visibleVersions as v (v.id)}
-        {@const Icon = actionIcon(v.action)}
-        <li>
-          <button
-            type="button"
-            class="flex w-full items-start gap-2 rounded-md border border-transparent px-2 py-1.5 text-left transition-colors hover:border-border hover:bg-accent"
-            onclick={() => void open(v)}
-          >
-            <Icon class="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-            <span class="min-w-0 flex-1">
-              <span class="block truncate text-xs font-medium">
-                {actionLabel(v)}
-              </span>
-              <!-- Date and change size get a line each, so the size never
-                   breaks mid-phrase in a narrow panel. -->
-              <span class="block truncate text-xs text-muted-foreground">
-                {formatNoteDateTime(v.created)} · {originLabel(v)}
-              </span>
-              {#if magnitude(v)}
-                <span
-                  class="block truncate text-xs tabular-nums text-muted-foreground"
-                >
-                  {magnitude(v)}
+    {#if loadFailure !== null}
+      <LoadFailed
+        class="mb-2"
+        message={tUiFormat('history.loadFailed', { error: loadFailure })}
+        onRetry={() => void refresh()}
+        busy={loading}
+      />
+    {:else if loading && versions.length === 0}
+      <p class="py-2 text-xs text-muted-foreground">{tUi('history.loading')}</p>
+    {:else if versions.length === 0}
+      <p
+        class="rounded-md border border-border bg-background p-3 text-xs text-muted-foreground"
+      >
+        {tUi('history.empty')}
+      </p>
+    {/if}
+    {#if versions.length > 0}
+      <ul class="space-y-1">
+        {#each visibleVersions as v (v.id)}
+          {@const Icon = actionIcon(v.action)}
+          <li>
+            <button
+              type="button"
+              class="flex w-full items-start gap-2 rounded-md border border-transparent px-2 py-1.5 text-left transition-colors hover:border-border hover:bg-accent"
+              onclick={() => void open(v)}
+            >
+              <Icon class="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+              <span class="min-w-0 flex-1">
+                <span class="block truncate text-xs font-medium">
+                  {actionLabel(v)}
                 </span>
-              {/if}
-            </span>
-          </button>
-        </li>
-      {/each}
-    </ul>
+                <!-- Date and change size get a line each, so the size never
+                     breaks mid-phrase in a narrow panel. -->
+                <span class="block truncate text-xs text-muted-foreground">
+                  {formatNoteDateTime(v.created)} · {originLabel(v)}
+                </span>
+                {#if magnitude(v)}
+                  <span
+                    class="block truncate text-xs tabular-nums text-muted-foreground"
+                  >
+                    {magnitude(v)}
+                  </span>
+                {/if}
+              </span>
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
     {#if versions.length > COLLAPSED_COUNT}
       <button
         type="button"
