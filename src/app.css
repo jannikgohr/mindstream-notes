@@ -579,11 +579,25 @@ body {
   position: relative;
   align-self: stretch;
   height: var(--dv-tabs-and-actions-container-height);
+  max-width: 16rem;
   border-radius: 0;
   border-right: 1px solid var(--border);
   margin: 0;
   padding: 0 14px;
   transition: background-color 120ms ease-out;
+}
+
+/* Dockview sets the ellipsis on the flex box around the title, where it has no
+ * effect. Not scoped to the theme: the tab under the pointer during a drag is a
+ * copy in the body. */
+.dv-default-tab-content {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dv-default-tab-action {
+  flex-shrink: 0;
 }
 
 .dockview-theme-bridge .dv-tabs-container > .dv-tab.dv-tab--shifting {
@@ -778,6 +792,7 @@ body.dv-tab-dragging
   border-radius: var(--radius-md);
   padding: 0;
   min-width: 200px;
+  max-width: min(24rem, calc(100vw - 16px));
   overflow-x: hidden;
   box-shadow: var(--elevation-overlay);
 }

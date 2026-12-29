@@ -18,6 +18,7 @@
     DockviewTheme
   } from 'dockview';
   import { FilePlus, FileText, Search } from '@lucide/svelte';
+  import { tooltip } from '$lib/actions/tooltip';
   import { Button } from '$lib/components/ui/button';
   import { openSearch } from '$lib/search/store.svelte';
   import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
@@ -403,6 +404,14 @@
         tab.init = (parameters: TabPartInitParameters) => {
           init(parameters);
           tab.element.dataset.dockPanelId = parameters.api.id;
+          if (parameters.tabLocation !== 'header') return;
+          const fullTitle = tooltip(tab.element, parameters.title);
+          tab.addDisposables(
+            parameters.api.onDidTitleChange(({ title }) =>
+              fullTitle.update(title)
+            ),
+            { dispose: fullTitle.destroy }
+          );
         };
         return tab;
       },
