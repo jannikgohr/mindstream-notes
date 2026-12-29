@@ -18,6 +18,7 @@
     Trash2,
     X
   } from '@lucide/svelte';
+  import EmptyState from '$lib/components/EmptyState.svelte';
   import { Button } from '$lib/components/ui/button';
   import { formatNoteDateTime } from '$lib/date-time';
   import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
@@ -128,9 +129,11 @@
 
   <div class="themed-scrollbar flex min-h-0 flex-1 flex-col overflow-auto">
     {#if annotations.length === 0}
-      <div class="px-3 py-4 text-xs text-muted-foreground">
-        {tUi('pdf.comments.empty')}
-      </div>
+      <EmptyState
+        class="px-3 py-6"
+        title={tUi('pdf.comments.empty')}
+        message={isTrashed ? undefined : tUi('pdf.comments.empty.hint')}
+      />
     {:else}
       <div class="flex flex-col gap-2 p-2">
         {#if openAnnotations.length === 0}

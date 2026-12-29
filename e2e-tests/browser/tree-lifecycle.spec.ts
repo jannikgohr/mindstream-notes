@@ -33,7 +33,7 @@ test('filters notes through the favourites source', async ({ page }) => {
     .last()
     .click();
   await expect(
-    page.getByText('Favourite notes will appear here.')
+    page.getByText('Point at a note and click its star')
   ).toBeVisible();
 });
 
