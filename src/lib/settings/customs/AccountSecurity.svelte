@@ -19,6 +19,7 @@
   import RecoveryKeySection from '$lib/account/RecoveryKeySection.svelte';
   import TwoFactorSection from '$lib/account/TwoFactorSection.svelte';
   import { describeRefusal } from '$lib/account/refusal';
+  import FieldError from '$lib/components/FieldError.svelte';
   import { Button } from '$lib/components/ui/button';
   import { tUi } from '$lib/settings/i18n.svelte';
   import { settingsDialog } from '../store.svelte';
@@ -68,7 +69,7 @@
     </div>
   {:else if error}
     <div class="grid gap-2">
-      <p class="text-xs text-destructive">{error}</p>
+      <FieldError>{error}</FieldError>
       <div>
         <Button size="sm" variant="secondary" onclick={load}>
           {tUi('account.security.retry')}

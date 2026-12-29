@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FieldError from '$lib/components/FieldError.svelte';
   import { HOTKEY_PRESETS, hotkeyPreset } from '$lib/hotkeys/presets';
   import {
     setHotkeyPreset,
@@ -37,6 +38,4 @@
   class="h-11 w-full px-3"
   touchFriendly
 />
-{#if error}<p class="mt-2 text-sm text-destructive" role="alert">
-    {error}
-  </p>{/if}
+{#if error}<FieldError class="mt-2 text-sm">{error}</FieldError>{/if}

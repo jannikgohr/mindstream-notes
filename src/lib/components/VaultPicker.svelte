@@ -8,6 +8,7 @@
   import { Popover } from 'bits-ui';
   import { SquarePen, TriangleAlert } from '@lucide/svelte';
   import { ModeWatcher, mode } from 'mode-watcher';
+  import FieldError from '$lib/components/FieldError.svelte';
   import {
     getThemeAppearance,
     type ThemeAppearance
@@ -248,7 +249,7 @@
       <p class="mt-1 text-sm text-muted-foreground">{failureText}</p>
     {/if}
     {#if error}
-      <p class="mt-3 text-sm text-destructive" role="alert">{error}</p>
+      <FieldError class="mt-3 text-sm">{error}</FieldError>
       <button
         type="button"
         class="mt-2 self-start text-sm underline"

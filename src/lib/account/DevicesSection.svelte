@@ -18,6 +18,7 @@
     accountSessions,
     type DeviceSession
   } from '$lib/api/account';
+  import FieldError from '$lib/components/FieldError.svelte';
   import { Button } from '$lib/components/ui/button';
   import { i18n, tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import { deviceLabel, formatDeviceTime, orderDevices } from './devices';
@@ -165,6 +166,6 @@
     {/if}
   {/if}
   {#if error}
-    <p class="text-xs text-destructive">{error}</p>
+    <FieldError>{error}</FieldError>
   {/if}
 </div>

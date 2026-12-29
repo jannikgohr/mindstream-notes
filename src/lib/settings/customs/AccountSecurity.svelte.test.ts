@@ -169,6 +169,30 @@ describe('AccountSecurity', () => {
       /use your recovery key/
     );
     expect(screen.queryByText(/Every other device was signed out/)).toBeNull();
+
+    await fireEvent.input(field, { target: { value: 'the password' } });
+    expect(field.getAttribute('aria-invalid')).toBe('false');
+    expect(screen.queryByText(/Wrong password/)).toBeNull();
+  });
+
+  it('checks the new password when its field is left and when the form is sent', async () => {
+    status.mockResolvedValue(OVERVIEW);
+    render(AccountSecurity);
+    await screen.findByTestId('account-password');
+    await fillPasswordForm('hunter22');
+    await waitFor(() => expect(changePassword).toHaveBeenCalledOnce());
+    changePassword.mockClear();
+    await fireEvent.click(
+      await screen.findByRole('button', { name: 'Change password' })
+    );
+
+    await fireEvent.input(screen.getByLabelText('New password'), {
+      target: { value: 'short' }
+    });
+    const tooShort = () => screen.queryByText('Use at least 8 characters.');
+    expect(tooShort()).toBeNull();
+    await fireEvent.blur(screen.getByLabelText('New password'));
+    expect(tooShort()).toBeTruthy();
   });
 
   it('points to the recovery key only where the account has one', async () => {

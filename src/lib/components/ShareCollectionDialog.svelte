@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Link, Settings2, Share2, X } from '@lucide/svelte';
+  import FieldError from '$lib/components/FieldError.svelte';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
   import {
@@ -232,9 +233,9 @@
           <div
             class="space-y-1 rounded-md border border-destructive/30 bg-destructive/10 px-2 py-1.5 text-xs text-destructive"
           >
-            <p class="font-medium">
+            <FieldError class="font-medium">
               {tUi('sharing.dialog.inviteFailedHeading')}
-            </p>
+            </FieldError>
             <ul class="space-y-0.5">
               {#each failures as failure (failure.username)}
                 <li>

@@ -6,6 +6,7 @@
   } from '../theme-presets';
   import { themeCatalog, refreshThemePresets } from '../theme.svelte';
   import { getSettingValue, setSettingValue } from '../store.svelte';
+  import FieldError from '$lib/components/FieldError.svelte';
   import { saveThemePreset, deleteThemePreset } from '$lib/api/theme-presets';
   import { tUi, tUiFormat } from '../i18n.svelte';
   import { toErrorMessage } from '$lib/api/errors';
@@ -99,12 +100,9 @@
   {#if missing}<p role="status" class="text-sm text-muted-foreground">
       {tUi('theme.missing')}
     </p>{/if}
-  {#if error || themeCatalog.error}<p
-      role="alert"
-      class="text-sm text-destructive"
-    >
-      {error || themeCatalog.error}
-    </p>{/if}
+  {#if error || themeCatalog.error}<FieldError class="text-sm"
+      >{error || themeCatalog.error}</FieldError
+    >{/if}
   <details bind:open={editorOpen}>
     <!-- The app's chevron instead of the browser's disclosure triangle. -->
     <summary

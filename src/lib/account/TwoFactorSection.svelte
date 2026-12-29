@@ -17,6 +17,7 @@
     type AuthenticatorSetup,
     type SecurityOverview
   } from '$lib/api/account';
+  import FieldError from '$lib/components/FieldError.svelte';
   import { Button } from '$lib/components/ui/button';
   import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import ProofForm from './ProofForm.svelte';
@@ -145,6 +146,7 @@
     >
       <form
         class="grid gap-2"
+        oninput={() => (error = null)}
         onsubmit={(e) => {
           e.preventDefault();
           void confirm();
@@ -182,7 +184,7 @@
           />
         </label>
         {#if error}
-          <p class="text-xs text-destructive">{error}</p>
+          <FieldError>{error}</FieldError>
         {/if}
         <div class="flex flex-wrap items-center gap-2">
           <Button

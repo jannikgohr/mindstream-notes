@@ -6,6 +6,7 @@
    * and is shown here.
    */
   import { Loader2 } from '@lucide/svelte';
+  import FieldError from '$lib/components/FieldError.svelte';
   import { Button } from '$lib/components/ui/button';
   import { tUi } from '$lib/settings/i18n.svelte';
   import { describeRefusal } from './refusal';
@@ -59,6 +60,7 @@
 >
   <form
     class="grid gap-2"
+    oninput={() => (error = null)}
     onsubmit={(e) => {
       e.preventDefault();
       void submit();
@@ -94,9 +96,7 @@
       </label>
     {/if}
     {#if error}
-      <p class="text-xs text-destructive" data-testid="account-proof-error">
-        {error}
-      </p>
+      <FieldError data-testid="account-proof-error">{error}</FieldError>
     {/if}
     <div class="flex flex-wrap items-center gap-2">
       <Button

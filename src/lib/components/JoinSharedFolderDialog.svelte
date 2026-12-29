@@ -8,6 +8,7 @@
    * takes an account on the link's server.
    */
   import { Link, X } from '@lucide/svelte';
+  import FieldError from '$lib/components/FieldError.svelte';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
   import {
@@ -195,11 +196,11 @@
       {/if}
 
       {#if error}
-        <p
-          class="rounded-md border border-destructive/30 bg-destructive/10 px-2 py-1.5 text-xs text-destructive"
+        <FieldError
+          class="rounded-md border border-destructive/30 bg-destructive/10 px-2 py-1.5"
         >
           {error}
-        </p>
+        </FieldError>
       {/if}
     </div>
   </div>

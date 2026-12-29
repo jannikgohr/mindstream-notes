@@ -16,6 +16,7 @@
   import { CircleHelp, Eye, EyeOff, Loader2 } from '@lucide/svelte';
   import { tooltip } from '$lib/actions/tooltip';
   import { pushToast } from '$lib/components/toast.svelte';
+  import FieldError from '$lib/components/FieldError.svelte';
   import { Button } from '$lib/components/ui/button';
   import { authSession } from '$lib/api/auth.svelte';
   import { isCommandError, toErrorMessage } from '$lib/api/errors';
@@ -281,16 +282,12 @@
       >
     {/if}
     {#if warning}
-      <p class="mt-1 text-xs text-destructive" role="status">{warning}</p>
+      <FieldError class="mt-1" role="status">{warning}</FieldError>
     {/if}
     {#if secretProblem}
-      <p
-        id="{setting.id}-problem"
-        class="mt-1 text-xs text-destructive"
-        role="alert"
-      >
+      <FieldError id="{setting.id}-problem" class="mt-1">
         {secretProblem}
-      </p>
+      </FieldError>
     {/if}
 
     <!--
@@ -429,6 +426,7 @@
           <input
             type={secretVisible ? 'text' : 'password'}
             bind:value={secretDraft}
+            oninput={() => (secretError = null)}
             onkeydown={(e) => {
               if (e.key === 'Enter') saveSecret();
             }}
