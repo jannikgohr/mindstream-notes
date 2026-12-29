@@ -630,6 +630,21 @@ describe('loadTree error surfacing', () => {
     expect(tree.error).toBeNull();
     expect(tree.ready).toBe(true);
   });
+
+  it('keeps the tree and the error of a failed reload until one succeeds', async () => {
+    tree.notesById = { n1: seedNote() };
+    loadTreeMock.mockRejectedValueOnce(new Error('database is locked'));
+    await loadTree();
+    expect(tree.notesById.n1.title).toBe('seed');
+
+    let answer!: (value: unknown) => void;
+    loadTreeMock.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    const retry = loadTree();
+    expect(tree.error).toBe('database is locked');
+    answer({ tree: [], notesById: {}, collectionsById: {} });
+    await retry;
+    expect(tree.error).toBeNull();
+  });
 });
 
 describe('reloads after an in-flight snapshot', () => {

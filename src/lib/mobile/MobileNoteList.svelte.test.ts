@@ -274,6 +274,20 @@ describe('MobileNoteList when something fails', () => {
     vi.mocked(renameNote).mockReset();
   });
 
+  it('keeps the list under a failed reload, and calls no list empty', () => {
+    tree.error = 'disk I/O error';
+    render(MobileNoteList, { onOpenNote: () => {} });
+    expect(screen.getByRole('alert').textContent).toContain('disk I/O error');
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+
+    seed([], []);
+    mobileState.currentFolderId = null;
+    mobileState.view = 'home';
+    flushSync();
+    expect(screen.queryByText(/No notes yet/)).toBeNull();
+  });
+
   it('keeps the sheet with the name and the reason when a rename failed', async () => {
     vi.mocked(renameNote).mockRejectedValueOnce({
       code: 'database',

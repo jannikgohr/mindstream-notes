@@ -27,10 +27,12 @@
     X
   } from '@lucide/svelte';
   import FavouriteStar from '$lib/components/FavouriteStar.svelte';
+  import LoadFailed from '$lib/components/LoadFailed.svelte';
   import type { TreeNode } from '$lib/api';
   import NoteKindIcon from '$lib/components/NoteKindIcon.svelte';
   import {
     emptyTrash as emptyTrashStore,
+    loadTree,
     moveCollectionTo,
     moveManyTo,
     moveNoteTo,
@@ -225,7 +227,7 @@
   let listEl = $state<HTMLElement | null>(null);
   // No rows while a message is in their place, so that the window measures
   // them once they show.
-  const rows = $derived(rowList(tree.ready && !tree.error ? visible : []));
+  const rows = $derived(rowList(tree.ready ? visible : []));
   let pressed = $state<string | null>(null);
   const drawnRows = rowWindow({
     scroller: () => listEl,
@@ -704,13 +706,19 @@
   class="mobile-note-list flex-1 overflow-y-auto px-3 pt-3"
 >
   {#if tree.error}
-    <p class="px-1 py-2 text-sm text-destructive">
-      {tUi('fileTree.error')}: {tree.error}
-    </p>
-  {:else if !tree.ready}
-    <p class="px-1 py-2 text-sm text-muted-foreground">
-      {tUi('fileTree.loading')}
-    </p>
+    <LoadFailed
+      class="px-1 pb-3 pt-2 text-sm"
+      message={`${tUi('fileTree.error')}: ${tree.error}`}
+      onRetry={() => void loadTree()}
+      busy={tree.loading}
+    />
+  {/if}
+  {#if !tree.ready}
+    {#if !tree.error}
+      <p class="px-1 py-2 text-sm text-muted-foreground">
+        {tUi('fileTree.loading')}
+      </p>
+    {/if}
   {:else}
     {#if batchMode}
       <div
@@ -773,9 +781,11 @@
     {/if}
 
     {#if visible.length === 0}
-      <p class="px-1 py-6 text-center text-sm text-muted-foreground">
-        {emptyStateMessage()}
-      </p>
+      {#if !tree.error}
+        <p class="px-1 py-6 text-center text-sm text-muted-foreground">
+          {emptyStateMessage()}
+        </p>
+      {/if}
       {#if filtering}
         <div class="flex justify-center">
           <button

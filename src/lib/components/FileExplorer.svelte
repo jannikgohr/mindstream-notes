@@ -26,6 +26,7 @@
   import { authSession } from '$lib/api/auth.svelte';
   import FileTreeSharedActions from './FileTreeSharedActions.svelte';
   import { shareNewFolder } from './new-shared-folder';
+  import LoadFailed from './LoadFailed.svelte';
   import NoteRowActions from './NoteRowActions.svelte';
   import NoteKindIcon from './NoteKindIcon.svelte';
   import { pluginToolbarButtons } from '$lib/plugins/registry.svelte';
@@ -79,6 +80,7 @@
     createCollectionIn,
     createNoteIn,
     emptyTrash,
+    loadTree,
     moveManyTo,
     renameCollection,
     renameNote,
@@ -1390,9 +1392,12 @@
       onpointerdown={onTreePointerDown}
     >
       {#if tree.error}
-        <p class="px-2 py-3 text-xs text-destructive">
-          {tUi('fileTree.error')}: {tree.error}
-        </p>
+        <LoadFailed
+          class="px-2 py-3"
+          message={`${tUi('fileTree.error')}: ${tree.error}`}
+          onRetry={() => void loadTree()}
+          busy={tree.loading}
+        />
       {:else if !tree.ready}
         <p class="px-2 py-3 text-xs text-muted-foreground">
           {tUi('fileTree.loading')}

@@ -403,4 +403,14 @@ describe('FileExplorer when something fails', () => {
     await field('Plan B');
     expect(errors()).toEqual(["Couldn't rename to “Plan B”: disk I/O error"]);
   });
+
+  it('keeps the tree under a failed reload and offers another', async () => {
+    tree.error = 'disk I/O error';
+    await tick();
+    expect(screen.getByRole('alert').textContent).toContain('disk I/O error');
+    expect(row('Plan')).toBeTruthy();
+    vi.mocked(loadTree).mockClear();
+    await fireEvent.click(row('Try again'));
+    expect(loadTree).toHaveBeenCalledTimes(1);
+  });
 });
