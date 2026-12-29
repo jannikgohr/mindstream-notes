@@ -115,3 +115,29 @@ test('drags a card by its linked note, which a click opens', async ({
   await chip(1).click();
   await expect(welcome).toHaveAttribute('aria-selected', 'true');
 });
+
+test('asks before deleting a list with a card added just before', async ({
+  page
+}) => {
+  await clickFileTreeCreateAction(page, 'New Kanban board');
+  const draft = page.getByRole('textbox', { name: 'New note' });
+  await draft.fill(`Board ${Date.now()}`);
+  await draft.press('Enter');
+  await page
+    .getByRole('button', { name: 'Add card', exact: true })
+    .first()
+    .click();
+  await page.keyboard.press('Escape');
+
+  const deleteFirstList = async () => {
+    await page.getByRole('button', { name: 'List options' }).first().click();
+    await page.getByRole('menuitem', { name: 'Delete list' }).click();
+  };
+  const lists = page.locator('[data-kanban-column-cards]');
+  await expect(lists).toHaveCount(3);
+  await deleteFirstList();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('and its 1 card?');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(lists).toHaveCount(3);
+});
