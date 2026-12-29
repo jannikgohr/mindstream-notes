@@ -150,6 +150,7 @@
             spellcheck={false}
             placeholder={tUi('sharing.join.linkPlaceholder')}
             class="h-8"
+            readonly={pending}
             oninput={edited}
           />
         </label>
