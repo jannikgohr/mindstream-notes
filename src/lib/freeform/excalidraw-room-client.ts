@@ -32,9 +32,9 @@ import {
 } from '$lib/sync/room-socket';
 import { withoutGeneratedHtml } from './embed-policy';
 
-// Match Excalidraw's outbound throttle: drawing fires onChange dozens
-// of times per second, but the wire only needs the latest state.
-const BROADCAST_THROTTLE_MS = 50;
+// Drawing fires onChange dozens of times per second, but the wire only
+// needs the latest state. Answers to a scene wait for this too.
+const BROADCAST_THROTTLE_MS = 30;
 // Cap repeated warnings so a misbehaving peer in the same room can't
 // flood the console.
 const MAX_FRAME_WARNINGS = 5;
@@ -220,11 +220,11 @@ export class ExcalidrawRoomClient {
     });
     // We had something the peer lacks, such as strokes drawn while this
     // device was offline. Nothing else would send it until the next local
-    // edit, so send the merged scene now. The peers arrive at the same
-    // merge and stop there, which is what keeps this from echoing.
-    if (mergedFingerprint !== incomingFingerprint && this.socket.canWrite) {
-      this.lastFlush = Date.now();
-      void this.socket.send(ROOM_CLASS_UPDATE, this.encodeScene(merged));
+    // edit. It waits for the throttle: with three devices, an answer to
+    // every scene brings two more, and they drown the room.
+    if (mergedFingerprint !== incomingFingerprint) {
+      this.lastSceneFingerprint = incomingFingerprint;
+      this.scheduleBroadcast();
     }
   }
 
