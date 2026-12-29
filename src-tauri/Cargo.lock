@@ -4234,6 +4234,7 @@ dependencies = [
  "chrono",
  "etebase",
  "hkdf",
+ "js-sys",
  "log",
  "maybe-async",
  "mindstream-storage-core",
@@ -4247,6 +4248,9 @@ dependencies = [
  "sha2 0.10.9",
  "url",
  "uuid",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "yrs",
 ]
 

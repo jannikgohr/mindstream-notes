@@ -540,6 +540,47 @@ fn a_rename_while_a_pull_applies_the_folder_goes_up() {
     assert_eq!((name.as_str(), unsent), ("Renamed Here", true));
 }
 
+/// A pull lets others in between two commits, and ends with the folders whose
+/// parent came after them.
+#[test]
+fn a_folder_changed_before_its_pull_ends_keeps_what_was_done_to_it() {
+    let db = open_memory_for_tests();
+    let pull = |payload: FolderPayload| {
+        let uid = format!("uid_{}", payload.id);
+        apply_folder_payload(&db, payload, &uid, "etag_1", None, true)
+            .unwrap()
+            .unwrap()
+    };
+    let change = |id: &str, name: Option<&str>, parent: Option<Option<String>>| {
+        let change = mindstream_storage_core::collections::UpdateCollection {
+            id: id.into(),
+            name: name.map(str::to_string),
+            parent_collection_id: parent,
+            position: None,
+        };
+        db.with_conn(|c| mindstream_storage_core::collections::update(c, change))
+            .unwrap();
+    };
+    let early = pull(remote_folder("early", Some("parent"), "Early"));
+    let parent = pull(remote_folder("parent", None, "Parent"));
+    let placed = pull(remote_folder("placed", Some("parent"), "Placed"));
+    change("early", Some("Renamed"), None);
+    change("placed", None, Some(None));
+
+    repair_folder_parents(&db, &[early, parent, placed]).unwrap();
+
+    let folder = |id: &str| {
+        db.with_conn(|c| mindstream_storage_core::collections::get(c, id))
+            .unwrap()
+    };
+    assert_eq!(
+        folder("early").parent_collection_id.as_deref(),
+        Some("parent")
+    );
+    assert_eq!(folder("early").name, "Renamed");
+    assert_eq!(folder("placed").parent_collection_id, None);
+}
+
 #[test]
 fn a_delete_while_a_pull_applies_the_folder_stays_queued() {
     let db = open_memory_for_tests();

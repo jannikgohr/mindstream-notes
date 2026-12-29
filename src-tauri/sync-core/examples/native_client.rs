@@ -7,6 +7,7 @@
 //! ```
 //!
 //! Commands: `signup`, `folder <name>`, `note <title> <body> [folder] [tag]`,
+//! `notes <count>`, `purge <prefix>`, which deletes notes for good by title,
 //! `share <folder> <username>`, `link <folder>`, which prints an invite link,
 //! `accept`, which takes every invitation to a
 //! shared folder, `sync`, and `dump`, which prints the vault as JSON.
@@ -74,6 +75,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         plugin_data: None,
                     },
                 )
+            })?;
+        }
+        ("notes", [count]) => {
+            for number in 1..=count.parse::<usize>()? {
+                let note = CreateNote {
+                    title: Some(format!("Note {number}")),
+                    body: None,
+                    parent_collection_id: None,
+                    note_kind: None,
+                    tags: Vec::new(),
+                    plugin_data: None,
+                };
+                db.with_conn(|c| notes::create(c, note))?;
+            }
+        }
+        ("purge", [prefix]) => {
+            db.with_conn(|c| {
+                let mut all = notes::list(c, true)?;
+                all.retain(|note| note.title.starts_with(prefix));
+                all.iter().try_for_each(|note| notes::purge(c, &note.id))
             })?;
         }
         ("share", [folder, recipient]) => {
