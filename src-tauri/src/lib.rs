@@ -374,6 +374,7 @@ pub fn run() {
                 } else {
                     environment.root.join("logs")
                 };
+                app.manage(data::LogFolder(folder.clone()));
                 app.handle().plugin(
                     tauri_plugin_log::Builder::new()
                         .level(if cfg!(debug_assertions) {
@@ -942,6 +943,8 @@ pub fn run() {
                 // Data & Backup (Settings → Data)
                 data::open_data_folder,
                 data::open_folder,
+                #[cfg(desktop)]
+                data::open_log_folder,
                 data::trash_counts,
                 data::empty_trash,
                 data::set_trash_retention,

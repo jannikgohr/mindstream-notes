@@ -4,6 +4,7 @@
 //! For now this covers:
 //!   - `open_data_folder` — reveal the directory holding `mindstream.db`
 //!     and asset blobs in the OS file manager.
+//!   - `open_log_folder` — the same for the log files, for a bug report.
 //!   - `trash_counts` / `empty_trash` — the destructive "empty trash"
 //!     button. Counts are shown in the confirm dialog so the user knows
 //!     what they're about to lose; the purge is one transaction.
@@ -42,6 +43,20 @@ pub fn open_data_folder(app: AppHandle) -> CommandResult<()> {
         .to_str()
         .ok_or_else(|| "app data dir path is not valid UTF-8".to_string())?;
     open_with_shell(&app, path_str)
+}
+
+/// Where the logger that `run` set up writes.
+#[cfg(desktop)]
+pub struct LogFolder(pub std::path::PathBuf);
+
+#[cfg(desktop)]
+#[tauri::command]
+pub fn open_log_folder(app: AppHandle, folder: tauri::State<'_, LogFolder>) -> CommandResult<()> {
+    let path = folder
+        .0
+        .to_str()
+        .ok_or_else(|| "log folder path is not valid UTF-8".to_string())?;
+    open_with_shell(&app, path)
 }
 
 /// Open an arbitrary directory in the OS file manager. Driven from the

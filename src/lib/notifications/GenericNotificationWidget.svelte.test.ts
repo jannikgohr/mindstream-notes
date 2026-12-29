@@ -70,4 +70,33 @@ describe('GenericNotificationWidget', () => {
     expect(retry.disabled).toBe(false);
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it('copies the raw cause, which the card does not show', async () => {
+    const writeText = vi.fn((_text: string) => Promise.resolve());
+    vi.stubGlobal('navigator', { userAgent: 'UA', clipboard: { writeText } });
+    try {
+      render(GenericNotificationWidget, {
+        notification: {
+          id: 'sync:failed',
+          kind: 'sync-failed',
+          widgetType: 'generic',
+          createdAt: 0,
+          data: { title: "Sync isn't working" },
+          problem: {
+            cause: { code: 'http', message: 'the server answered 500' },
+            at: 0
+          }
+        }
+      });
+      await fireEvent.click(
+        screen.getByRole('button', { name: 'Copy details' })
+      );
+      await screen.findByRole('button', { name: 'Copied' });
+      expect(writeText.mock.calls[0][0]).toMatch(
+        /1970-01-01T.*Sync isn't working.*http: the server answered 500/s
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

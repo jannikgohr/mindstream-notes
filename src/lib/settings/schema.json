@@ -776,6 +776,14 @@
               "actionId": "check-updates"
             },
             {
+              "id": "about.openLogFolder",
+              "nativeOnly": true,
+              "scope": "D",
+              "type": "button",
+              "actionId": "open-log-folder",
+              "platforms": ["desktop"]
+            },
+            {
               "id": "about.thirdPartyNotices",
               "scope": "D",
               "type": "button",

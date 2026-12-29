@@ -107,7 +107,7 @@ beforeEach(() => {
 
 describe('reportServerUnreachable', () => {
   it('surfaces one sync-offline notification with the server in the message', () => {
-    reportServerUnreachable('https://etebase.example.ts.net/');
+    reportServerUnreachable('https://etebase.example.ts.net/', 'timed out');
     expect(notificationState.items).toHaveLength(1);
     const n = notificationState.items[0];
     expect(n.kind).toBe('sync-offline');
@@ -118,8 +118,8 @@ describe('reportServerUnreachable', () => {
   });
 
   it('refreshes in place instead of stacking on repeated failures', () => {
-    reportServerUnreachable('https://a/');
-    reportServerUnreachable('https://b/');
+    reportServerUnreachable('https://a/', 'timed out');
+    reportServerUnreachable('https://b/', 'timed out');
     expect(notificationState.items).toHaveLength(1);
     expect(
       (notificationState.items[0].data as { message: string }).message
@@ -127,14 +127,14 @@ describe('reportServerUnreachable', () => {
   });
 
   it('retries a manual sync when opened', async () => {
-    reportServerUnreachable('https://a/');
+    reportServerUnreachable('https://a/', 'timed out');
     await notificationState.items[0].onOpen?.();
     expect(syncNow).toHaveBeenCalledOnce();
   });
 
   it('swallows a failed retry so opening never throws', async () => {
     syncNow.mockRejectedValueOnce(new Error('still offline'));
-    reportServerUnreachable('https://a/');
+    reportServerUnreachable('https://a/', 'timed out');
     await expect(
       notificationState.items[0].onOpen?.()
     ).resolves.toBeUndefined();
@@ -143,7 +143,7 @@ describe('reportServerUnreachable', () => {
 
 describe('clearServerUnreachable', () => {
   it('drops the offline notification but leaves others', () => {
-    reportServerUnreachable('https://a/');
+    reportServerUnreachable('https://a/', 'timed out');
     notificationState.items.push({
       id: 'other',
       kind: 'generic',
@@ -177,7 +177,7 @@ describe('reportSessionEnded', () => {
 
   it('leaves other notifications alone when cleared', () => {
     reportSessionEnded('https://a/');
-    reportServerUnreachable('https://a/');
+    reportServerUnreachable('https://a/', 'timed out');
     clearSessionEnded();
     expect(notificationState.items.map((n) => n.kind)).toEqual([
       'sync-offline'
@@ -283,7 +283,7 @@ describe('reportSyncLimits', () => {
 
   it('takes back what no longer holds and leaves the rest', () => {
     reportSyncLimits([VAULT_FULL, ADAS_FOLDER_FULL]);
-    reportServerUnreachable('https://a/');
+    reportServerUnreachable('https://a/', 'timed out');
     reportSyncLimits([ADAS_FOLDER_FULL]);
     expect(notificationState.items.map((n) => n.kind).sort()).toEqual([
       'sync-limit',
@@ -299,7 +299,7 @@ describe('reportSyncLimits', () => {
 
   it('can be cleared without touching other notices', () => {
     reportSyncLimits([VAULT_FULL]);
-    reportServerUnreachable('https://a/');
+    reportServerUnreachable('https://a/', 'timed out');
     clearSyncLimits();
     expect(notificationState.items.map((n) => n.kind)).toEqual([
       'sync-offline'
@@ -366,7 +366,7 @@ describe('the marks of a lasting problem', () => {
   });
 
   it('lists being offline on the account page, without a mark on the way', () => {
-    reportServerUnreachable('https://a/');
+    reportServerUnreachable('https://a/', 'timed out');
     expect(accountProblems()).toHaveLength(1);
     expect(accountNeedsAttention()).toBe(false);
   });

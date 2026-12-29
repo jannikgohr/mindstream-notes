@@ -385,10 +385,13 @@
     "notifications.dismiss": "Benachrichtigung ausblenden",
     "notifications.action.tryAgain": "Erneut versuchen",
     "notifications.action.failedAgain": "Es klappt immer noch nicht.",
+    "details.copy": "Details kopieren",
+    "details.copied": "Kopiert",
+    "details.copyFailed": "Kopieren fehlgeschlagen",
     "notifications.action.signIn": "Wieder anmelden",
     "notifications.action.openAccount": "Kontoeinstellungen öffnen",
     "notifications.action.showFolder": "Ordner anzeigen",
-    "notifications.action.checkForUpdates": "Nach Updates suchen",
+    "notifications.action.checkForUpdates": "Auf Updates prüfen",
     "account.problem": "Die Synchronisierung braucht deine Aufmerksamkeit",
     "storage.failure.full": "Der Speicher dieses Geräts ist voll. Gib etwas Platz frei.",
     "storage.failure.full:browser": "Der Browser hat keinen Platz mehr für diese Seite. Gib auf dem Gerät etwas Platz frei.",
@@ -1030,6 +1033,8 @@
     "updater.manual.open": "Release-Seite öffnen",
     "data.openFolder.failed.title": "Datenordner konnte nicht geöffnet werden",
     "data.openFolder.failed.message": "{error}",
+    "about.openLogFolder.failed.title": "Log-Ordner konnte nicht geöffnet werden",
+    "about.openLogFolder.failed.message": "{error}",
     "data.emptyTrash.confirm.title": "Papierkorb leeren",
     "data.emptyTrash.confirm.message": "{notes} und {folders} werden endgültig gelöscht. Diese Aktion kann nicht rückgängig gemacht werden.",
     "data.emptyTrash.confirm.notes.one": "{count} Notiz",
@@ -2109,6 +2114,10 @@
     },
     "about.checkUpdates": {
       "label": "Auf Updates prüfen"
+    },
+    "about.openLogFolder": {
+      "label": "Log-Ordner öffnen",
+      "description": "Die App schreibt mit, was sie tut und was schiefgeht. Du kannst ein Log an einen Fehlerbericht anhängen. Lies es vorher, denn es können Namen deiner Notizen darin stehen."
     },
     "about.thirdPartyNotices": {
       "label": "Lizenzen von Drittanbietern"

@@ -1,5 +1,6 @@
 import type { Component } from 'svelte';
 import type { UserKey } from '$lib/api/sharing';
+import type { Problem } from '$lib/error-details';
 
 export type NotificationKind =
   | 'update'
@@ -34,6 +35,8 @@ export interface AppNotification<TData = unknown> {
   opensAccount?: boolean;
   /** The shared folder it is about, which the file list marks. */
   folderId?: string;
+  /** The error it tells of. Adds a button that copies the details. */
+  problem?: Omit<Problem, 'message'>;
   /** Asks before what the notice holds is given up. Without one the notice
    *  is only hidden. */
   onDismiss?: () => void | Promise<void>;

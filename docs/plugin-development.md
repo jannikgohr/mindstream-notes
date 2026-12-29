@@ -261,7 +261,7 @@ time. To skip that, [sign](#signing-your-plugin) every development build, after
 The app writes plugin log lines, from `log()` and `console`, to its log file,
 prefixed with `[plugin <id>]`. Installed versions of the app drop `debug`
 lines. A call writes at most 200 lines of 8 KiB. Each run of the app starts a
-new file in its log folder:
+new file in its log folder, which **Settings → About → Open log folder** opens:
 
 | System  | Folder                                                |
 | ------- | ----------------------------------------------------- |

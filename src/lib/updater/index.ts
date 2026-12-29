@@ -106,6 +106,7 @@ async function checkFailed(err: unknown, options: CheckOptions): Promise<null> {
     await alert({
       title: tUi('updater.checkFailed.title'),
       message: tUi('updater.checkFailed.message'),
+      problem: { cause: err, at: Date.now() },
       confirmLabel: tUi('updater.dismiss')
     });
   return null;
@@ -318,6 +319,7 @@ export async function installAvailableUpdate(
     await alert({
       title: tUi('updater.installFailed.title'),
       message: tUi('updater.installFailed.message'),
+      problem: { cause: err, at: Date.now() },
       confirmLabel: tUi('updater.dismiss')
     });
     return;

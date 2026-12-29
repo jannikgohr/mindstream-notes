@@ -56,6 +56,7 @@ vi.mock('$lib/api/desktop-settings', async (importOriginal) => ({
 vi.mock('./actions/data', () => ({
   DATA_ACTIONS: {
     'open-data-folder': dataAction,
+    'open-log-folder': dataAction,
     'empty-trash': dataAction,
     'backup-now': dataAction,
     'restore-backup': dataAction,
@@ -296,6 +297,7 @@ describe('SETTING_ACTIONS', () => {
   it('exposes a handler for every data + update action id', () => {
     for (const id of [
       'open-data-folder',
+      'open-log-folder',
       'empty-trash',
       'backup-now',
       'restore-backup',
@@ -352,6 +354,7 @@ describe('SETTING_ACTIONS', () => {
   it('every data-folder / backup / vault action routes through DATA_ACTIONS', async () => {
     for (const id of [
       'open-data-folder',
+      'open-log-folder',
       'backup-now',
       'restore-backup',
       'export-vault',

@@ -42,6 +42,7 @@ export async function explainSaveFailure(noteId: string): Promise<void> {
       message: tUiFormat('editor.saveFailed.message', {
         reason: reasonOf(failure.error)
       }),
+      problem: { cause: failure.error, at: failure.at },
       confirmLabel: tUi('notifications.action.tryAgain'),
       cancelLabel: tUi('close')
     });
@@ -102,6 +103,7 @@ export async function reportClosedUnsaved(
           reason: reasonOf(error)
         })
       },
+      problem: { cause: error, at: Date.now() },
       action: tUi('notifications.action.tryAgain'),
       retry: true,
       onOpen: () => tryAgain().catch(() => {}),

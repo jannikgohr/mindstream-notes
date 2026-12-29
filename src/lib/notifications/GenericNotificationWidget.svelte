@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Loader2, X } from '@lucide/svelte';
   import { tooltip } from '$lib/actions/tooltip';
+  import CopyDetailsButton from '$lib/components/CopyDetailsButton.svelte';
   import { Button } from '$lib/components/ui/button';
   import { tUi } from '$lib/settings/i18n.svelte';
   import { dismissNotification, openNotification } from './store.svelte';
@@ -19,6 +20,10 @@
   }
 
   let { notification, onClose, onAccountPage = false }: Props = $props();
+
+  const action = $derived(
+    onAccountPage && notification.opensAccount ? undefined : notification.action
+  );
 
   let busy = $state(false);
   let failedAgain = $state(false);
@@ -68,20 +73,31 @@
   {:else}
     <div class="min-w-0 flex-1 px-3 py-2">
       {@render text()}
-      {#if notification.action && !(onAccountPage && notification.opensAccount)}
+      {#if action || notification.problem}
         <div class="mt-2 flex flex-wrap items-center gap-2">
-          <Button
-            class="h-7 px-2 text-xs"
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onclick={handleOpen}
-          >
-            {#if busy}
-              <Loader2 class="animate-spin" />
-            {/if}
-            {notification.action}
-          </Button>
+          {#if action}
+            <Button
+              class="h-7 px-2 text-xs"
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onclick={handleOpen}
+            >
+              {#if busy}
+                <Loader2 class="animate-spin" />
+              {/if}
+              {action}
+            </Button>
+          {/if}
+          {#if notification.problem}
+            <CopyDetailsButton
+              class="h-7 px-2 text-xs"
+              problem={{
+                ...notification.problem,
+                message: `${notification.data.title ?? ''}\n${notification.data.message ?? ''}`
+              }}
+            />
+          {/if}
         </div>
         {#if failedAgain && !busy}
           <p role="status" class="mt-1.5 text-xs text-muted-foreground">

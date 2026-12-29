@@ -227,6 +227,7 @@ export const CUSTOM_COMPONENT_LOADERS: Record<string, CustomComponentLoader> = {
 
 type DataActionId =
   | 'open-data-folder'
+  | 'open-log-folder'
   | 'empty-trash'
   | 'backup-now'
   | 'restore-backup'
@@ -245,6 +246,7 @@ export const SETTING_ACTIONS: Record<string, () => void | Promise<void>> = {
     await openOnboarding();
   },
   'open-data-folder': () => runDataAction('open-data-folder'),
+  'open-log-folder': () => runDataAction('open-log-folder'),
   'empty-trash': () => runDataAction('empty-trash'),
   'backup-now': () => runDataAction('backup-now'),
   'restore-backup': () => runDataAction('restore-backup'),

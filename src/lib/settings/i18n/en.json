@@ -135,6 +135,8 @@
     "account.securityInApp": "Two-factor sign-in, password, recovery key and devices are managed in the installed app.",
     "data.openFolder.failed.title": "Couldn't open the data folder",
     "data.openFolder.failed.message": "{error}",
+    "about.openLogFolder.failed.title": "Couldn't open the log folder",
+    "about.openLogFolder.failed.message": "{error}",
     "data.emptyTrash.confirm.title": "Empty trash",
     "data.emptyTrash.confirm.message": "{notes} and {folders} will be permanently deleted. This cannot be undone.",
     "data.emptyTrash.confirm.notes.one": "{count} note",
@@ -556,6 +558,9 @@
     "notifications.dismiss": "Dismiss notification",
     "notifications.action.tryAgain": "Try again",
     "notifications.action.failedAgain": "It still doesn't work.",
+    "details.copy": "Copy details",
+    "details.copied": "Copied",
+    "details.copyFailed": "Couldn't copy",
     "notifications.action.signIn": "Sign in again",
     "notifications.action.openAccount": "Open account settings",
     "notifications.action.showFolder": "Show folder",
@@ -2123,6 +2128,10 @@
     },
     "about.checkUpdates": {
       "label": "Check for updates"
+    },
+    "about.openLogFolder": {
+      "label": "Open log folder",
+      "description": "The app logs what it does and what goes wrong. You can attach a log to a bug report. Read it first, since it can contain names of your notes."
     },
     "about.thirdPartyNotices": {
       "label": "Third-party licences"

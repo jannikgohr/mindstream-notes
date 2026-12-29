@@ -80,7 +80,10 @@ const SYNC_OFFLINE_ID = 'sync:offline';
  * `serverUrl`. Idempotent — the stable id means a second failing probe
  * updates the existing entry rather than adding another.
  */
-export function reportServerUnreachable(serverUrl: string): void {
+export function reportServerUnreachable(
+  serverUrl: string,
+  detail: string
+): void {
   upsertNotification({
     id: SYNC_OFFLINE_ID,
     kind: SYNC_OFFLINE_KIND,
@@ -93,6 +96,7 @@ export function reportServerUnreachable(serverUrl: string): void {
         serverUrl
       )
     },
+    problem: { cause: detail, at: Date.now() },
     action: tUi('notifications.action.tryAgain'),
     retry: true,
     onOpen: async () => {
@@ -148,6 +152,7 @@ function showSyncFailed(error: unknown): void {
       title: tUi('notifications.sync.failed.title'),
       message: tUiFormat('notifications.sync.failed.message', { reason })
     },
+    problem: { cause: error, at: Date.now() },
     action: tUi('notifications.action.tryAgain'),
     retry: true,
     onOpen: async () => {
@@ -408,6 +413,7 @@ export function reportServerIncompatible(reason: string): void {
     widgetType: 'generic',
     createdAt: shown?.createdAt ?? Date.now(),
     data: { title: tUi(sentence.title), message: tUi(sentence.message) },
+    problem: { cause: reason, at: Date.now() },
     ...(reason === 'server_protocol_too_old'
       ? {
           action: tUi('notifications.action.tryAgain'),
@@ -434,7 +440,7 @@ export function installSyncStatusBridge(): () => void {
     TauriEventName.SyncUnreachable,
     (payload) => {
       clearSyncFailed();
-      reportServerUnreachable(payload.server_url);
+      reportServerUnreachable(payload.server_url, payload.detail);
     }
   );
   const unlistenFailed = listen(TauriEventName.SyncFailed, (payload) => {

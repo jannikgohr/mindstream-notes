@@ -3,6 +3,7 @@
     "ui.theme.preset.default": "Apollo",
     "ui.theme.preset.warm": "Warm",
     "ui.data.openFolder.failed.message": "{error}",
+    "ui.about.openLogFolder.failed.message": "{error}",
     "ui.data.emptyTrash.failed.message": "{error}",
     "ui.data.backupNow.failed.message": "{error}",
     "ui.data.backupNow.chip.account.included": "Sync",

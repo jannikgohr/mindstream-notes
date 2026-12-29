@@ -173,6 +173,12 @@ notification:
 - A sign on a shared folder means that changes to it wait on this device, for
   example because its owner's storage is full. Click it to read why.
 
+To report a problem, use **Copy details** next to the error. It copies the
+message, the app version, the time and the error behind it, and leaves out
+passwords, keys and note text. The installed app on a computer also keeps a
+log. **Settings → About → Open log folder** shows it. A log can contain names
+of your notes, so read it before you pass it on.
+
 ### Items sync can't read
 
 Sometimes the server holds an item this app can't read, for example one
