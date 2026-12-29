@@ -60,10 +60,10 @@ export class ExcalidrawRoomClient {
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private lastFlush = 0;
   private pendingBroadcast = false;
-  /** Fingerprint of the last scene we either sent or accepted from a
-   *  peer. We compare against it on every potential broadcast so we
-   *  don't re-emit our own state coming back from a peer, and on every
-   *  inbound frame so we don't re-apply our own state to ourselves.
+  /** Fingerprint of the last scene we either sent or got from a peer,
+   *  which may lack something of ours. We compare against it on every
+   *  potential broadcast so we don't re-emit a scene the peers have, and
+   *  on every inbound frame so we don't re-apply one we have taken in.
    *
    *  Why this matters: without it, a stylus stroke kicks off an
    *  infinite echo cycle. A draws → B receives → updateScene → B fires
@@ -199,19 +199,21 @@ export class ExcalidrawRoomClient {
     )?.elements;
     if (!incoming || !Array.isArray(incoming)) return;
 
-    // Short-circuit: this is our own state coming back to us via the
-    // peer (or a peer's re-emit of an unchanged state). Skipping here
-    // is what keeps the echo cycle from updating the scene, firing
-    // onChange, and triggering another broadcast we'd then re-receive.
+    // Short-circuit: we have taken this scene in already, or sent it.
+    // Not updating the canvas is what keeps the echo cycle from firing
+    // onChange. But the peer lacks what we drew since, and if the
+    // connection was lost before that went out, nothing else sends it.
     const incomingFingerprint = sceneFingerprint(incoming);
-    if (incomingFingerprint === this.lastSceneFingerprint) return;
+    if (incomingFingerprint === this.lastSceneFingerprint) {
+      this.scheduleBroadcast();
+      return;
+    }
 
     const current = this.opts.api.getSceneElementsIncludingDeleted();
     const merged = reconcileElements(current, incoming);
     const mergedFingerprint = sceneFingerprint(merged);
-    // Record before updateScene so the onChange that fires synchronously
-    // (or on the next task) sees the fingerprint as "already known" and
-    // skips its broadcast.
+    // Record before updateScene so an onChange that fires synchronously
+    // sees the fingerprint as "already known" and skips its broadcast.
     this.lastSceneFingerprint = mergedFingerprint;
     this.opts.api.updateScene({
       elements: withoutGeneratedHtml(merged),
