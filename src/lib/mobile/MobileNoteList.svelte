@@ -85,7 +85,7 @@
   import MoveToSheet, { type MoveTarget } from './MoveToSheet.svelte';
   import NameInputSheet from './NameInputSheet.svelte';
   import { toErrorMessage } from '$lib/api/errors';
-  import { toastRefusal } from '$lib/account/refusal';
+  import { nameFailure, toastRefusal } from '$lib/account/refusal';
   import {
     clearMobileBatchSelection,
     isFavourite,
@@ -589,13 +589,16 @@
       : (tree.collectionsById[t.id]?.parent_collection_id ?? null);
   }
 
-  async function commitRename(name: string) {
+  async function commitRename(name: string): Promise<string | void> {
     const t = renameTarget;
-    renameTarget = null;
-    if (!t) return;
-    if (name === nameFor(t)) return;
-    if (t.kind === 'note') await renameNote(t.id, name);
-    else await renameCollection(t.id, name);
+    if (!t || name === nameFor(t)) return;
+    try {
+      if (t.kind === 'note') await renameNote(t.id, name);
+      else await renameCollection(t.id, name);
+    } catch (err) {
+      console.error('[mobile] rename failed', err);
+      return nameFailure('fileTree.renameFailed', name, err);
+    }
   }
 
   function startMove(t: NodeRef) {
@@ -1062,7 +1065,7 @@
         : 'fab.placeholder.folderName'
     )}
     initialValue={nameFor(renameTarget)}
-    onSubmit={(n) => void commitRename(n)}
+    onSubmit={commitRename}
     onClose={() => (renameTarget = null)}
   />
 {/if}

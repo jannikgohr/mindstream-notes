@@ -31,9 +31,9 @@
   import { pluginToolbarButtons } from '$lib/plugins/registry.svelte';
   import {
     pluginTemplateDefaultTitle,
-    pluginTemplateNoteKind,
-    runPluginTemplate
+    pluginTemplateNoteKind
   } from '$lib/plugins/menu';
+  import { createNoteFromPluginTemplate } from '$lib/plugins/templates';
   import { tooltip } from '$lib/actions/tooltip';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
@@ -100,7 +100,7 @@
   import TrashScopeTabs from './TrashScopeTabs.svelte';
   import { isBrowserDemo } from '$lib/browser/demo';
   import { pushToast } from './toast.svelte';
-  import { toastRefusal } from '$lib/account/refusal';
+  import { toastNameFailure, toastRefusal } from '$lib/account/refusal';
   import { toErrorMessage } from '$lib/api/errors';
   import { moveRefusal, moveRefusalMessage } from '$lib/stores/move-rules';
   import {
@@ -389,7 +389,9 @@
   }
 
   $effect(() => {
-    if (!nameInput) return;
+    // The next field can take over the input of the one before.
+    const named = draft ?? rename;
+    if (!nameInput || !named || named.unfocused) return;
     queueMicrotask(() => {
       nameInput?.focus();
       nameInput?.select();
@@ -424,6 +426,7 @@
     if (!canStartDraft(parentId)) return;
     if (parentId) openFolder(parentId);
     const text = defaultDraftText(kind);
+    if (rename?.unfocused) rename = null;
     draft = {
       kind,
       parentId,
@@ -444,6 +447,7 @@
     if (!canStartDraft(parentId)) return;
     if (parentId) openFolder(parentId);
     const text = pluginTemplateDefaultTitle(pluginId, templateId);
+    if (rename?.unfocused) rename = null;
     draft = {
       kind: 'note',
       parentId,
@@ -472,42 +476,69 @@
     const parentId = pdfImportParentId;
     pdfImportParentId = null;
     await importPdfs([file], parentId, async (id) => {
-      if (pdfImportFavourite) await setNoteFavourite(id, true);
+      if (pdfImportFavourite)
+        await setNoteFavourite(id, true).catch((err) =>
+          toastNameFailure(
+            'fileTree.favouriteFailed',
+            tree.notesById[id]?.title ?? file.name,
+            err
+          )
+        );
       onOpenNote(id);
     });
   }
   function cancelDraft() {
     draft = null;
   }
-  async function commitDraft() {
+  /** The user went on to something else while a name was being saved. */
+  function focusIsElsewhere(): boolean {
+    return document.activeElement !== document.body;
+  }
+  /** `left`: the user has clicked elsewhere, and a failure leaves them there. */
+  async function commitDraft(left = false) {
     if (!draft) return;
     const text = draft.text.trim();
     if (!text) {
       draft = null;
       return;
     }
-    const { kind, parentId, template, favourite, share } = draft;
+    const committed = draft;
+    const { kind, parentId, template, favourite, share } = committed;
     draft = null;
-    if (template) {
-      // The template renderer creates the note (of its plugin note kind) with
-      // the typed title and opens it per the plugin's open-on-create setting.
-      await runPluginTemplate(
-        template.pluginId,
-        template.templateId,
-        parentId,
-        text
-      );
+    const noteKind = draftKindToNoteKind(kind);
+    let id: string;
+    try {
+      if (template) {
+        // The template renderer creates the note (of its plugin note kind)
+        // with the typed title and opens it per the plugin's open-on-create
+        // setting.
+        await createNoteFromPluginTemplate(
+          template.pluginId,
+          template.templateId,
+          parentId,
+          {},
+          text
+        );
+        return;
+      }
+      id = noteKind
+        ? await createNoteIn(parentId, text, noteKind)
+        : await createCollectionIn(parentId, text);
+    } catch (err) {
+      console.error('[file-tree] create failed', err);
+      toastNameFailure('fileTree.createFailed', text, err);
+      if (!draft && !rename)
+        draft = { ...committed, unfocused: left || focusIsElsewhere() };
       return;
     }
-    const noteKind = draftKindToNoteKind(kind);
     if (noteKind) {
-      const id = await createNoteIn(parentId, text, noteKind);
-      if (favourite) await setNoteFavourite(id, true);
+      if (favourite) {
+        await setNoteFavourite(id, true).catch((err) =>
+          toastNameFailure('fileTree.favouriteFailed', text, err)
+        );
+      }
       onOpenNote(id);
-    } else {
-      const id = await createCollectionIn(parentId, text);
-      if (share) shareNewFolder(id, text);
-    }
+    } else if (share) shareNewFolder(id, text);
   }
   function onDraftKey(e: KeyboardEvent) {
     if (e.key === 'Enter') {
@@ -519,30 +550,40 @@
     }
   }
   function onDraftBlur() {
+    const left = draft;
     setTimeout(() => {
-      if (!draft) return;
+      if (!draft || draft !== left) return;
       if (!draftHasName(draft)) cancelDraft();
-      else void commitDraft();
+      else void commitDraft(true);
     }, 0);
   }
 
   function startRename(kind: 'note' | 'folder', id: string, current: string) {
+    if (draft?.unfocused) draft = null;
     rename = { kind, id, new_name: current };
   }
   function cancelRename() {
     rename = null;
   }
-  async function commitRename() {
+  async function commitRename(left = false) {
     if (!rename) return;
     const next = rename.new_name.trim();
     if (!next) {
       rename = null;
       return;
     }
-    const { kind, id } = rename;
+    const committed = rename;
+    const { kind, id } = committed;
     rename = null;
-    if (kind === 'note') await renameNote(id, next);
-    else await renameCollection(id, next);
+    try {
+      if (kind === 'note') await renameNote(id, next);
+      else await renameCollection(id, next);
+    } catch (err) {
+      console.error('[file-tree] rename failed', err);
+      toastNameFailure('fileTree.renameFailed', next, err);
+      if (!draft && !rename)
+        rename = { ...committed, unfocused: left || focusIsElsewhere() };
+    }
   }
   function onRenameKey(e: KeyboardEvent) {
     if (e.key === 'Enter') {
@@ -554,10 +595,11 @@
     }
   }
   function onRenameBlur() {
+    const left = rename;
     setTimeout(() => {
-      if (!rename) return;
+      if (!rename || rename !== left) return;
       if (!rename.new_name.trim()) cancelRename();
-      else void commitRename();
+      else void commitRename(true);
     }, 0);
   }
 

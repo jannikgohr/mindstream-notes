@@ -542,7 +542,7 @@
     placeholder={labels.placeholder}
     initialValue={mobileCreate.prompt.initialValue}
     submitLabel={tUi('fab.submit.create')}
-    onSubmit={(n) => void commitCreate(n)}
+    onSubmit={commitCreate}
     onClose={cancelCreate}
   />
 {/if}

@@ -11,8 +11,9 @@
 import { CommandErrorCode } from '$lib/api/core';
 import { isCommandError, toErrorMessage } from '$lib/api/errors';
 import { pushToast } from '$lib/components/toast.svelte';
-import { tUi, type UiKey } from '$lib/settings/i18n.svelte';
+import { tUi, tUiFormat, type UiKey } from '$lib/settings/i18n.svelte';
 import { MOVE_REFUSAL_KEYS } from '$lib/stores/move-rules';
+import { shortName } from '$lib/utils';
 
 /** Reasons with a translated sentence. The key is the reason itself, the
  *  value the `ui` entry that holds the sentence. */
@@ -90,6 +91,26 @@ export function describeSignInRefusal(err: unknown): string {
   return refusalReason(err) === 'login_bad_signature'
     ? tUi(WRONG_SIGN_IN)
     : describeRefusal(err);
+}
+
+/** Say that creating or renaming the item `name` failed, and why. */
+export function nameFailure(
+  key:
+    | 'fileTree.createFailed'
+    | 'fileTree.renameFailed'
+    | 'fileTree.favouriteFailed',
+  name: string,
+  err: unknown
+): string {
+  return tUiFormat(key, {
+    name: shortName(name),
+    error: describeRefusal(err)
+  });
+}
+
+/** The same as an error toast. */
+export function toastNameFailure(...args: Parameters<typeof nameFailure>) {
+  pushToast(nameFailure(...args), { variant: 'error' });
 }
 
 /** Show a refusal as an error toast. Anything else is thrown on. */

@@ -28,12 +28,16 @@ export type Draft = {
   /** Started from the Shared view's "New shared folder": the Share dialog
    *  opens on the folder once it exists. */
   share?: boolean;
+  /** Back after a failure while the user was elsewhere: takes no focus. */
+  unfocused?: boolean;
 };
 
 export type Rename = {
   kind: 'note' | 'folder';
   id: string;
   new_name: string;
+  /** See {@link Draft}. */
+  unfocused?: boolean;
 };
 
 export type MenuTarget =

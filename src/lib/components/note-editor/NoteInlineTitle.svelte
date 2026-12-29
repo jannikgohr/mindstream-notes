@@ -8,6 +8,7 @@
    * blur saves, Escape reverts, and an empty title is never saved. Enter
    * also hands the caret to the body so typing can continue.
    */
+  import { toastNameFailure } from '$lib/account/refusal';
   import { renameNote, tree } from '$lib/stores/tree.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
   import { browserSpellcheckEnabled } from '$lib/diagnostics/editor-diagnostics.svelte';
@@ -65,15 +66,20 @@
     };
   });
 
+  let commits = 0;
   async function commit() {
     if (draft === null) return;
     const next = draft.replace(/\s+/g, ' ').trim();
     draft = null;
     if (!next || next === saved) return;
+    const id = noteId;
+    const count = ++commits;
     try {
-      await renameNote(noteId, next);
+      await renameNote(id, next);
     } catch (error) {
       console.error('[NoteInlineTitle] rename failed', error);
+      toastNameFailure('fileTree.renameFailed', next, error);
+      if (noteId === id && count === commits) draft ??= next;
     }
   }
 
