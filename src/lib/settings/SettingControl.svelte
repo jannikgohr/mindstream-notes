@@ -558,7 +558,7 @@
         onChange={commit}
         unsetLabel={tUi('picker.none')}
         searchLabel={tUi('picker.search')}
-        emptyLabel={tUi('picker.empty')}
+        noItemsLabel={tUi('picker.noFolders')}
         ariaLabel={label}
       />
     {:else if setting.type === 'tag'}
@@ -568,7 +568,7 @@
         onChange={commit}
         unsetLabel={tUi('picker.none')}
         searchLabel={tUi('picker.search')}
-        emptyLabel={tUi('picker.empty')}
+        noItemsLabel={tUi('picker.noTags')}
         ariaLabel={label}
       />
     {:else if setting.type === 'note'}
@@ -578,7 +578,7 @@
         onChange={commit}
         unsetLabel={tUi('picker.none')}
         searchLabel={tUi('picker.search')}
-        emptyLabel={tUi('picker.empty')}
+        noItemsLabel={tUi('picker.noNotes')}
         ariaLabel={label}
       />
     {:else if setting.type === 'color'}

@@ -1220,6 +1220,7 @@
     }
     return top;
   });
+  const vaultEmpty = $derived(recentNotes.length === 0);
 
   // Same path as the New Markdown note hotkey: a note at the vault root.
   function createNote() {
@@ -1440,7 +1441,7 @@
           bind:this={dockHost}
           class="dockview-theme-bridge h-full w-full"
         ></div>
-        {#if layoutReady && openPanelCount + viewPanelCount === 0}
+        {#if layoutReady && openPanelCount + viewPanelCount === 0 && !(vaultEmpty && tree.error)}
           <!-- z-10 lifts it over dockview's watermark (absolute, z-index 1),
                which otherwise swallows every click. -->
           <div
@@ -1458,9 +1459,13 @@
                 {tUi('desktop.emptyState.title')}
               </h2>
               <p class="mt-2 text-sm text-muted-foreground">
-                {tUi('desktop.emptyState.message')}
+                {tUi(
+                  vaultEmpty
+                    ? 'desktop.emptyState.noNotes'
+                    : 'desktop.emptyState.message'
+                )}
               </p>
-              <!-- The two ways out of an empty workspace, so it isn't a dead end. -->
+              <!-- The ways out of an empty workspace, so it isn't a dead end. -->
               <div class="mt-5 flex justify-center gap-2">
                 <Button
                   size="sm"
@@ -1470,14 +1475,16 @@
                   <FilePlus class="size-4" />
                   {tUi('fileTree.newNote')}
                 </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onclick={() => openSearch()}
-                >
-                  <Search class="size-4" />
-                  {tUi('search.open')}
-                </Button>
+                {#if !vaultEmpty}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onclick={() => openSearch()}
+                  >
+                    <Search class="size-4" />
+                    {tUi('search.open')}
+                  </Button>
+                {/if}
               </div>
               {#if recentNotes.length > 0}
                 <div class="mt-8 w-80 text-left">

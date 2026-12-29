@@ -15,6 +15,7 @@
    */
   import { untrack } from 'svelte';
   import { Play, Settings2 } from '@lucide/svelte';
+  import EmptyState from '$lib/components/EmptyState.svelte';
   import { Button } from '$lib/components/ui/button';
   import { loadLinksAround, loadNoteLinks } from '$lib/notes/note-relations';
   import { tUi } from '$lib/settings/i18n.svelte';
@@ -104,6 +105,9 @@
   let outgoing = $state(new Map<string, string[]>());
   let linksLoaded = $state(false);
   let empty = $state(false);
+  const hasLiveNotes = $derived(
+    empty && Object.keys(tree.notesById).some((id) => tree.isLive(id))
+  );
   let shownNodes = $state(0);
   let shownLinks = $state(0);
   // The note a tap picked, as the bar at the bottom shows it.
@@ -378,6 +382,12 @@
       )
     );
   });
+
+  function createNote() {
+    void import('$lib/hotkeys/create-root-note')
+      .then(({ createRootNote }) => createRootNote('markdown'))
+      .catch((err) => console.error('[graph] failed to create note', err));
+  }
 
   function relayout(graph: GraphIndex, titles: typeof tree.notesById) {
     const previous = indexOf;
@@ -1072,7 +1082,33 @@
       </ul>
     {/if}
   </div>
-  {#if !empty}
+  {#if empty}
+    <div
+      class="pointer-events-none absolute inset-0 flex items-center justify-center px-4"
+    >
+      {#if hasLiveNotes}
+        <EmptyState
+          class="pointer-events-auto max-w-xs"
+          message={tUi('graph.allHidden')}
+          actions={hasSettings
+            ? [
+                {
+                  label: tUi('graph.settings'),
+                  run: () => (settingsOpen = true)
+                }
+              ]
+            : []}
+        />
+      {:else}
+        <EmptyState
+          class="pointer-events-auto max-w-xs"
+          title={tUi('graph.empty')}
+          message={tUi('graph.empty.hint')}
+          actions={[{ label: tUi('fileTree.newNote'), run: createNote }]}
+        />
+      {/if}
+    </div>
+  {:else}
     <Button
       variant="ghost"
       size="icon"
@@ -1113,12 +1149,5 @@
       <span class="min-w-0 flex-1 truncate text-sm">{picked.label}</span>
       <Button size="sm" onclick={openPicked}>{tUi('graph.open')}</Button>
     </div>
-  {/if}
-  {#if empty}
-    <p
-      class="pointer-events-none absolute inset-0 flex items-center justify-center px-4 text-center text-xs text-muted-foreground"
-    >
-      {tUi('graph.empty')}
-    </p>
   {/if}
 </div>

@@ -57,6 +57,7 @@
     purgeableNotesIn,
     stillListed,
     sharedBatchIsEditable,
+    sharedFolderIsEditable,
     trashItemWritable,
     trashView,
     type DesktopNoteSource
@@ -408,6 +409,14 @@
 
   function emptyStateMessage(): string {
     if (filtering) return tUi('tagFilter.noMatches');
+    const folder = mobileState.currentFolderId;
+    if (folder && mobileState.view === 'shared') {
+      return tUi(
+        sharedFolderIsEditable(folder, tree.collectionsById)
+          ? 'mobile.empty.folder'
+          : 'mobile.empty.folderReadOnly'
+      );
+    }
     switch (mobileState.view) {
       case 'shared':
         return tUi('mobile.empty.shared');
