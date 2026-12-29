@@ -280,7 +280,7 @@ left alone, and trash is kept.
 - **No value means keep.** So does a value no sync has confirmed within the last
   hour, or since the app started. Another device may have changed it.
 - **A pulled folder that is in the trash ends that word** until a sync ends with
-  every shared folder pulled. Its notes come after it, and a purge before them
+  every shared folder pulled, so none that waits for a newer app. Its notes come after it, and a purge before them
   would leave them at the top, out of the trash.
 - **A new vault starts with 30**, unless the device that makes it holds trash
   older than that. Then the record stays empty.

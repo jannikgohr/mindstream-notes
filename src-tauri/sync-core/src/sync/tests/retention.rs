@@ -4,7 +4,7 @@
 use mindstream_storage_core::trash;
 use mindstream_storage_core::trash_retention::{self, Retention};
 
-use super::quarantine::{shared_space, signup, sync};
+use super::quarantine::{server_url, shared_space, signup, signup_with_key, sync};
 use super::space_format::run_ok;
 use super::*;
 
@@ -219,8 +219,9 @@ fn a_later_apps_record_is_carried_and_an_unreadable_one_left_alone() {
 #[test]
 #[ignore = "needs a development sync server with open signup"]
 fn a_trashed_folder_stays_until_a_sync_has_brought_all_its_notes() {
-    for shared in [false, true] {
-        let account = signup("trash-half");
+    for (shared, paused) in [(false, false), (true, false), (true, true)] {
+        let (account, username, key) = signup_with_key("trash-half");
+        let account = (account, username);
         let (a, b) = (Device::new(&account, None), Device::new(&account, None));
         let scope = if shared {
             shared_space(&a.db, &account.0, &account.1, "T")
@@ -268,6 +269,19 @@ fn a_trashed_folder_stays_until_a_sync_has_brought_all_its_notes() {
             b.sync();
             assert_eq!(b.sweep(), None);
             run_sql("DROP TRIGGER refuse");
+        }
+        if paused {
+            let client = etebase::Client::new_with_format(
+                "trash-half-newer",
+                &server_url(),
+                format::SPACE_FORMAT + 1,
+            )
+            .unwrap();
+            let newer = Account::login_key(client, &account.1, &key).unwrap();
+            newer.mindstream().raise_format(&scope).unwrap();
+            b.sync();
+            assert_eq!(b.sweep(), None, "the share waits for a newer app");
+            continue;
         }
         b.sync();
         assert_eq!(b.sweep(), Some(1), "shared: {shared}");
