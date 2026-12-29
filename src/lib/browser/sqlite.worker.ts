@@ -25,7 +25,10 @@ interface WasmDatabase {
   invoke(requestJson: string, recoveryToken?: string): string;
   invoke_with_file(requestJson: string, file: Blob): string;
   fetch_file(noteId: string, id: string): FetchedFile;
-  remote?(requestJson: string): Promise<unknown>;
+  remote?(
+    requestJson: string,
+    onPulled: (settled: boolean) => void
+  ): Promise<unknown>;
   changed(): boolean;
   receipt(noteId: string): string | undefined;
   search_start(query: string, filtersJson: string): void;
@@ -276,6 +279,9 @@ function ensureSyncEngine(): Promise<void> {
   return ensuringSync;
 }
 
+const treePulled = (settled: boolean) =>
+  worker.postMessage({ pulled: settled });
+
 function startSessionRestore(): Promise<void> {
   const restoreGen = logoutGeneration;
   const pending = savedSessions
@@ -301,7 +307,8 @@ function startSessionRestore(): Promise<void> {
           });
         }
         return opened.remote(
-          JSON.stringify({ command: 'restore', args: saved })
+          JSON.stringify({ command: 'restore', args: saved }),
+          treePulled
         );
       },
       (error) => !(error instanceof SyncUnavailableError)
@@ -510,7 +517,8 @@ async function remote(args: RemoteArgs): Promise<unknown> {
   }
   const call = () =>
     opened.remote!(
-      JSON.stringify(args.args ? { command, args: args.args } : { command })
+      JSON.stringify(args.args ? { command, args: args.args } : { command }),
+      treePulled
     );
   if (command === 'logout') {
     logoutGeneration++;

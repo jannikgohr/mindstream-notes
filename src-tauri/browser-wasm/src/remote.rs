@@ -293,11 +293,19 @@ pub(crate) async fn handle(
     db: Rc<Db>,
     remote: Rc<Remote>,
     request: RemoteRequest,
+    on_pulled: js_sys::Function,
 ) -> Result<JsValue, JsValue> {
-    run(&db, &remote, request).await.map_err(command_error)
+    run(&db, &remote, request, &on_pulled)
+        .await
+        .map_err(command_error)
 }
 
-async fn run(db: &Db, remote: &Remote, request: RemoteRequest) -> AppResult<JsValue> {
+async fn run(
+    db: &Db,
+    remote: &Remote,
+    request: RemoteRequest,
+    on_pulled: &js_sys::Function,
+) -> AppResult<JsValue> {
     use RemoteRequest as R;
     let client_name = device::name();
     // A sync that ends the session must not end one opened while it ran.
@@ -425,7 +433,7 @@ async fn run(db: &Db, remote: &Remote, request: RemoteRequest) -> AppResult<JsVa
             }
             Ok(JsValue::NULL)
         }
-        R::Sync => json(&sync_once(db, remote).await?),
+        R::Sync => json(&sync_once(db, remote, on_pulled).await?),
         R::NoteRoomInfo { id } => {
             let (Some(signed), Some((collection, item))) =
                 (remote.signed(), collab_room::room_of(db, &id)?)
@@ -548,7 +556,11 @@ async fn share(
 }
 
 /// One sync, and what the page should hear of how it ended.
-async fn sync_once(db: &Db, remote: &Remote) -> AppResult<SyncOutcome> {
+async fn sync_once(
+    db: &Db,
+    remote: &Remote,
+    on_pulled: &js_sys::Function,
+) -> AppResult<SyncOutcome> {
     let signed = remote.require()?;
     db.with_conn(|c| sync::sign_in(c, &signed.server_url, &signed.username))?;
     let result = match check_server(&signed.server_url).await {
@@ -558,6 +570,9 @@ async fn sync_once(db: &Db, remote: &Remote) -> AppResult<SyncOutcome> {
                 &signed.account,
                 Some(&signed.username),
                 signed.seal.as_ref(),
+                &|settled| {
+                    let _ = on_pulled.call1(&JsValue::NULL, &settled.into());
+                },
             )
             .await
         }

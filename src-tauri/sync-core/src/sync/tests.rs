@@ -16,6 +16,7 @@ mod failed_share;
 mod favourites;
 mod fixtures;
 mod foreign_parent;
+mod half_arrived;
 mod plugin_data;
 mod pull_batches;
 mod push;

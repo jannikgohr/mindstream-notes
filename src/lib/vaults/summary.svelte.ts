@@ -25,6 +25,7 @@ export function keepVaultSummary(): () => void {
   // QA, the demo and the UI fixtures have one vault and no menu that shows it.
   if (!isTauri() && !browserVaultsEnabled()) return () => {};
   let written = '';
+  let last: Promise<unknown> = Promise.resolve();
   return $effect.root(() => {
     $effect(() => {
       if (!tree.ready || tree.error || !authSession.initialised) return;
@@ -34,10 +35,13 @@ export function keepVaultSummary(): () => void {
         const summary = currentVaultSummary();
         const json = JSON.stringify(summary);
         if (json === written) return;
-        saveVaultSummary(summary).then(
-          () => (written = json),
-          (err) => console.warn('[vaults] summary not saved', err)
-        );
+        // One that waits for a slow disk must not replace a newer one.
+        last = last
+          .then(() => saveVaultSummary(summary))
+          .then(
+            () => (written = json),
+            (err) => console.warn('[vaults] summary not saved', err)
+          );
       }, SETTLE_MS);
       return () => clearTimeout(timer);
     });

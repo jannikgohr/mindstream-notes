@@ -302,9 +302,15 @@ impl BrowserDatabase {
     }
 
     /// Start a request that reaches the sync server, see `remote`. The
-    /// promise settles when it is done; storage requests run meanwhile.
+    /// promise settles when it is done; storage requests run meanwhile. A
+    /// sync calls `on_pulled` as folders and notes arrive, see
+    /// `mindstream_sync_core::sync::run`.
     #[cfg(feature = "sync")]
-    pub fn remote(&self, request_json: &str) -> Result<js_sys::Promise, JsValue> {
+    pub fn remote(
+        &self,
+        request_json: &str,
+        on_pulled: js_sys::Function,
+    ) -> Result<js_sys::Promise, JsValue> {
         let request = serde_json::from_str::<remote::RemoteRequest>(request_json)
             .map_err(|e| command_error(AppError::InvalidArg(e.to_string())))?;
         let db = self
@@ -315,6 +321,7 @@ impl BrowserDatabase {
             db,
             self.remote.clone(),
             request,
+            on_pulled,
         )))
     }
 

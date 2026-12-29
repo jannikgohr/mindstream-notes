@@ -192,8 +192,8 @@ viewer's signature refresh use it; the sync itself still runs in Rust. With
 it, the same hidden window stays within 1 MB across three minutes of ticks.
 Use it for any new listener that only refreshes what the user would see.
 
-A visible window reloads the tree only when `sync-completed` says
-`tree_changed`. Rust compares a hash of the tree snapshot with the one the
+When a sync ends, a visible window reloads the tree only if `sync-completed`
+says `tree_changed`. Rust compares a hash of the tree snapshot with the one the
 last successful sync saw, because the report's counts miss changes such as a
 shared folder's discarded edits, and a sync can change the tree and then
 fail. A hidden `CollabProvider` sends no presence: it tells the room its

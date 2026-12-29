@@ -34,6 +34,7 @@ export enum TauriEventName {
   SyncUnreachable = 'sync-unreachable',
   TrayNoteCreated = 'tray-note-created',
   TreeChanged = 'tree-changed',
+  TreePulled = 'tree-pulled',
   UiSettingsChanged = 'ui-settings-changed',
   UpdateFailed = 'update-failed',
   VaultWorkerClose = 'vault-worker-close'
@@ -193,6 +194,12 @@ export type TauriEvents = {
   'note-summary-changed': { id: string; title?: string; modified: string };
   /** `window` changed the tree in a way `note-summary-changed` does not say. */
   'tree-changed': { window: number };
+  /**
+   * `true`: a running sync brought folders or notes and more may come. Sent
+   * many times in a long pull. `false`: rows are out of their place until
+   * the next `true` or the end. Mirrors `app_events::AppEvent::TreePulled`.
+   */
+  'tree-pulled': boolean;
   /**
    * Sent by a note window to the main window when something in it asks for
    * another note. Only the main window knows every tab and window a note is

@@ -342,7 +342,7 @@ pub(super) fn server_url() -> String {
 }
 
 pub(super) fn sync(db: &Db, account: &Account, username: &str) -> Result<SyncDelta, String> {
-    match run(db, account, Some(username), None) {
+    match run(db, account, Some(username), None, &|_| {}) {
         Ok(delta) => Ok(delta),
         Err(RunError::Unreachable(detail)) => panic!("server unreachable: {detail}"),
         Err(RunError::Failed(err)) => Err(err.to_string()),

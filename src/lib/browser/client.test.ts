@@ -36,6 +36,14 @@ describe('worker transport', () => {
     client.dispose();
   });
 
+  it('hears that a running sync brought notes', () => {
+    const { client, worker } = setup();
+    client.onPulled = vi.fn();
+    worker.reply({ pulled: true });
+    expect(client.onPulled).toHaveBeenCalledWith(true);
+    client.dispose();
+  });
+
   it('parses JSON-encoded invoke responses on the receiving side', async () => {
     const { client, worker } = setup();
     const ok = client.request('invoke', { command: 'load_tree', args: {} });

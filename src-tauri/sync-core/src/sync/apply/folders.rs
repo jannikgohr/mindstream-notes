@@ -456,6 +456,26 @@ impl Unfiled {
     }
 }
 
+/// Whether a row of these may still get the folder its item names: this
+/// device has the folder, in another space, and the pull may bring it over.
+pub(in crate::sync) fn may_be_filed(conn: &Connection, unfiled: &[Unfiled]) -> AppResult<bool> {
+    for row in unfiled {
+        let open = conn.query_row(
+            &format!(
+                "SELECT EXISTS(SELECT 1 FROM {} WHERE id = ?1 AND parent_collection_id IS NULL)
+                    AND EXISTS(SELECT 1 FROM collections WHERE id = ?2)",
+                row.table
+            ),
+            params![row.id, row.parent],
+            |r| r.get(0),
+        )?;
+        if open {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Once every space has been pulled and what was held back has settled, a
 /// row that came before its folder reached its space goes into it: a folder
 /// a pull moved here from another space, as Stop Sharing moves the folders

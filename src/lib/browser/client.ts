@@ -36,6 +36,8 @@ export class BrowserStorageClient {
   onProgress?: (progress: ImportProgressMessage) => void;
   /** Called when a request left something for a sync to send. */
   onChange?: () => void;
+  /** See the `tree-pulled` event. */
+  onPulled?: (settled: boolean) => void;
   /** Called once when the worker stops, for whatever reason. */
   onClose?: () => void;
 
@@ -56,6 +58,10 @@ export class BrowserStorageClient {
       }
       if ('changed' in response) {
         this.onChange?.();
+        return;
+      }
+      if ('pulled' in response) {
+        this.onPulled?.(response.pulled);
         return;
       }
       const pending = this.pending.get(response.id);

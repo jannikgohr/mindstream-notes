@@ -25,7 +25,8 @@ vi.mock('$lib/api/events', () => ({
   TauriEventName: {
     NoteSummaryChanged: 'note-summary-changed',
     SyncCompleted: 'sync-completed',
-    TreeChanged: 'tree-changed'
+    TreeChanged: 'tree-changed',
+    TreePulled: 'tree-pulled'
   }
 }));
 vi.mock('$lib/stores/tree.svelte', () => ({
@@ -53,6 +54,7 @@ function install() {
 afterEach(() => {
   for (const teardown of teardowns) teardown();
   teardowns = [];
+  vi.useRealTimers();
   delete (document as { visibilityState?: unknown }).visibilityState;
 });
 
@@ -160,5 +162,138 @@ describe('installSyncTreeRefreshBridge', () => {
     await Promise.resolve();
     expect(handlers['sync-completed']).toBeUndefined();
     expect(handlers['note-summary-changed']).toBeUndefined();
+  });
+
+  describe('while a sync still brings notes', () => {
+    const pulled = () => handlers['tree-pulled']?.(true);
+    const completed = () =>
+      handlers['sync-completed']?.({
+        report: {},
+        notes_pulled_ids: [],
+        assets_pulled_ids: [],
+        tree_changed: true
+      });
+    beforeEach(() => {
+      vi.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout', 'performance']
+      });
+    });
+
+    it('reloads now and then, not for every batch', async () => {
+      install();
+      for (let i = 0; i < 50; i += 1) pulled();
+      expect(loadTree).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(loadTree).toHaveBeenCalledTimes(1);
+
+      for (let i = 0; i < 50; i += 1) pulled();
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(loadTree).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(loadTree).toHaveBeenCalledTimes(2);
+
+      // Nothing more came.
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(loadTree).toHaveBeenCalledTimes(2);
+      completed();
+      expect(loadTree).toHaveBeenCalledTimes(3);
+    });
+
+    it.each([
+      [200, 4_000],
+      [5_000, 10_000]
+    ])('after a load of %i ms waits %i ms', async (load, gap) => {
+      install();
+      loadTree.mockImplementationOnce(
+        () => new Promise((resolve) => setTimeout(resolve, load))
+      );
+      pulled();
+      await vi.advanceTimersByTimeAsync(1_000);
+      pulled();
+      await vi.advanceTimersByTimeAsync(load + gap - 1);
+      expect(loadTree).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(loadTree).toHaveBeenCalledTimes(2);
+    });
+
+    it('reloads a short sync once, at its end', async () => {
+      install();
+      pulled();
+      await vi.advanceTimersByTimeAsync(999);
+      completed();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(loadTree).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits for the end once rows are out of their place', async () => {
+      install();
+      pulled();
+      handlers['tree-pulled'](false);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(loadTree).not.toHaveBeenCalled();
+      completed();
+      expect(loadTree).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows what came when the sync fails', async () => {
+      install();
+      pulled();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(loadTree).toHaveBeenCalledTimes(1);
+    });
+
+    it('stays out of the way while the user types or drags', async () => {
+      install();
+      pulled();
+      for (const type of ['keydown', 'dragover', 'wheel', 'keydown']) {
+        await vi.advanceTimersByTimeAsync(900);
+        document.body.dispatchEvent(new Event(type, { bubbles: true }));
+      }
+      await vi.advanceTimersByTimeAsync(999);
+      expect(loadTree).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(loadTree).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves a hidden window alone until it is shown', async () => {
+      install();
+      setVisibility('hidden');
+      for (let i = 0; i < 5; i += 1) {
+        pulled();
+        await vi.advanceTimersByTimeAsync(5_000);
+      }
+      completed();
+      expect(loadTree).not.toHaveBeenCalled();
+      setVisibility('visible');
+      expect(loadTree).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(loadTree).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves a window alone that is shown while rows are out of their place', async () => {
+      install();
+      setVisibility('hidden');
+      pulled();
+      await vi.advanceTimersByTimeAsync(5_000);
+      handlers['tree-pulled'](false);
+      setVisibility('visible');
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(loadTree).not.toHaveBeenCalled();
+      pulled();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(loadTree).toHaveBeenCalledTimes(1);
+    });
+
+    it('serves a window that opens in the middle', async () => {
+      pulled();
+      install();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(loadTree).not.toHaveBeenCalled();
+      pulled();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(loadTree).toHaveBeenCalledTimes(1);
+      completed();
+      expect(loadTree).toHaveBeenCalledTimes(2);
+    });
   });
 });

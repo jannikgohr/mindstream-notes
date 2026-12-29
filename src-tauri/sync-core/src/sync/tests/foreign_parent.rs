@@ -433,6 +433,7 @@ fn a_shared_folder_with_the_vaults_id_is_left_alone() {
         Some(&username),
         &mut Vec::new(),
         None,
+        &|_| {},
     )
     .unwrap();
 

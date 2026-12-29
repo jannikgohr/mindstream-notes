@@ -150,7 +150,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         ("sync", []) => {
             let account = Account::login(client()?, username, password)?;
             db.with_conn(|c| sync::sign_in(c, server_url, username))?;
-            let report = match sync::run(&db, &account, Some(username), None) {
+            let report = match sync::run(&db, &account, Some(username), None, &|_| {}) {
                 Ok(delta) => delta.report,
                 Err(sync::RunError::Unreachable(detail)) => return Err(detail.into()),
                 Err(sync::RunError::Failed(err)) => return Err(err.into()),

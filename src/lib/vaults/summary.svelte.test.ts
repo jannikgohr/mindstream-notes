@@ -28,14 +28,14 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-it('counts notes out of the trash and names the account', () => {
+it('counts notes out of the trash and names the account', async () => {
   authSession.current = {
     username: 'ann',
     server_url: 'https://sync.example.com/'
   };
   const stop = keepVaultSummary();
   flushSync();
-  vi.runAllTimers();
+  await vi.runAllTimersAsync();
   stop();
   expect(saveVaultSummary).toHaveBeenCalledWith({
     notes: 2,
@@ -43,11 +43,11 @@ it('counts notes out of the trash and names the account', () => {
   });
 });
 
-it('writes nothing until the tree has loaded', () => {
+it('writes nothing until the tree has loaded', async () => {
   tree.ready = false;
   const stop = keepVaultSummary();
   flushSync();
-  vi.runAllTimers();
+  await vi.runAllTimersAsync();
   stop();
   tree.ready = true;
   expect(saveVaultSummary).not.toHaveBeenCalled();

@@ -270,6 +270,15 @@ pub struct SyncDelta {
     /// Pulled rows whose folder was not in their space when they came, see
     /// [`refile`].
     pub(crate) unfiled: Vec<Unfiled>,
+    /// How many of `unfiled` [`SyncDelta::show`] has looked at.
+    unfiled_seen: usize,
+    /// The tree changed since it was last shown.
+    to_show: bool,
+    /// The last thing said was `true`, and a load may still be to come.
+    shown: bool,
+    /// Rows are out of their place until every space is pulled, so the tree
+    /// is shown as it was until the sync ends.
+    hold_tree: bool,
     /// Notes the push left for the next pull (`push::Unseen::waiting`).
     /// Their attachments wait with them.
     waiting_notes: HashSet<String>,
@@ -281,6 +290,39 @@ pub struct SyncDelta {
 }
 
 impl SyncDelta {
+    /// Say `true` if the tree changed and every row in it is where it ends
+    /// up.
+    fn show(&mut self, db: &Db, pulled: &dyn Fn(bool)) -> AppResult<()> {
+        let unfiled = &self.unfiled[self.unfiled_seen..];
+        if !self.hold_tree && !unfiled.is_empty() && db.with_conn(|c| may_be_filed(c, unfiled))? {
+            self.hold_tree(Some(pulled));
+        }
+        self.unfiled_seen = self.unfiled.len();
+        if std::mem::take(&mut self.to_show) && !self.hold_tree {
+            pulled(true);
+            self.shown = true;
+        }
+        Ok(())
+    }
+
+    /// Say `false` until the next [`SyncDelta::show`], which says what was
+    /// here before as well. The folders that come next have no parent at
+    /// first.
+    fn pause_tree(&mut self, pulled: &dyn Fn(bool)) {
+        if std::mem::take(&mut self.shown) && !self.hold_tree {
+            pulled(false);
+            self.to_show = true;
+        }
+    }
+
+    /// Say `false` once: a load that was still to come would show rows out of
+    /// their place.
+    fn hold_tree(&mut self, pulled: Option<&dyn Fn(bool)>) {
+        if !std::mem::replace(&mut self.hold_tree, true) {
+            pulled.inspect(|pulled| pulled(false));
+        }
+    }
+
     /// Tell the user a limit held back some of a space's push, once per
     /// space.
     fn limit_reached(&mut self, notice: LimitReached) {
@@ -341,12 +383,17 @@ async fn open_vault(
 
 /// Pull and push everything. The caller has checked the server's protocol
 /// level first, see [`RunError::from_server_check`].
+///
+/// `pulled` hears `true` when folders and notes are here while the rest still
+/// comes, many times in a long pull, and `false` when the tree is not to be
+/// loaded before the next `true` or the end.
 #[maybe_async::maybe_async]
 pub async fn run(
     db: &Db,
     account: &Account,
     self_username: Option<&str>,
     seal: Option<&room_keys::Seal>,
+    pulled: &dyn Fn(bool),
 ) -> Result<SyncDelta, RunError> {
     let started_at = mindstream_storage_core::time::now_ms();
     let mut delta = SyncDelta::default();
@@ -398,6 +445,7 @@ pub async fn run(
         preserve_local_edits: true,
         root: None,
         seal,
+        pulled: Some(pulled),
     };
     let mut held: Vec<Held> = Vec::new();
     if let Some(vault_im) = &vault_im {
@@ -408,7 +456,7 @@ pub async fn run(
     // there (a manifest that does not decode, a folder that cannot be
     // fetched) is logged and must never stop the user's own notes from
     // syncing.
-    let pulled = scopes::pull_scopes(
+    let scopes = scopes::pull_scopes(
         db,
         account,
         &cm,
@@ -417,8 +465,9 @@ pub async fn run(
         self_username,
         &mut held,
         seal,
+        pulled,
     );
-    let shared = match pulled.await {
+    let shared = match scopes.await {
         Ok(shared) => shared,
         Err(e) => {
             log::error!("[sync] shared folders not synced (vault sync unaffected): {e}");

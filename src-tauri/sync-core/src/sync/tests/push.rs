@@ -1698,7 +1698,7 @@ fn a_revision_the_row_already_is_writes_nothing() {
     let (account, username) = signup("same-revision");
     let seal = room_keys::Seal::from_session_secret(&[9; 32]).unwrap();
     let sync = |db: &Db| -> Vec<String> {
-        let mut delta = run(db, &account, Some(&username), Some(&seal))
+        let mut delta = run(db, &account, Some(&username), Some(&seal), &|_| {})
             .unwrap_or_else(|_| panic!("the sync failed"));
         room_keys::keep(db, Some(&seal), std::mem::take(&mut delta.room_keys)).unwrap();
         delta.notes_pulled_ids
@@ -1777,10 +1777,11 @@ fn a_pull_downloads_nothing_this_device_already_holds() {
     let seal = room_keys::Seal::from_session_secret(&[9; 32]).unwrap();
     // As `run_session` does, room keys included.
     let sync = |db: &Db, account: &Account, username: &str| -> Result<(), String> {
-        let mut delta = run(db, account, Some(username), Some(&seal)).map_err(|e| match e {
-            RunError::Unreachable(detail) => detail,
-            RunError::Failed(err) => err.to_string(),
-        })?;
+        let mut delta =
+            run(db, account, Some(username), Some(&seal), &|_| {}).map_err(|e| match e {
+                RunError::Unreachable(detail) => detail,
+                RunError::Failed(err) => err.to_string(),
+            })?;
         room_keys::keep(db, Some(&seal), std::mem::take(&mut delta.room_keys)).unwrap();
         Ok(())
     };
@@ -1941,7 +1942,7 @@ fn a_pull_counts_a_moved_row_once_and_its_own_deletes_not_at_all() {
     let (account, username) = signup("pull-counts");
     let seal = room_keys::Seal::from_session_secret(&[9; 32]).unwrap();
     let sync = |db: &Db| {
-        let Ok(mut delta) = run(db, &account, Some(&username), Some(&seal)) else {
+        let Ok(mut delta) = run(db, &account, Some(&username), Some(&seal), &|_| {}) else {
             panic!("sync failed");
         };
         room_keys::keep(db, Some(&seal), std::mem::take(&mut delta.room_keys)).unwrap();

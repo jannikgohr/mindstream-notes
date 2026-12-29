@@ -171,7 +171,9 @@ export type StorageResponse =
   | { id: number; partial: unknown }
   | { id?: undefined; progress: ImportProgressMessage }
   /** A request left something in the vault for a sync to send. */
-  | { id?: undefined; changed: true };
+  | { id?: undefined; changed: true }
+  /** See the `tree-pulled` event. */
+  | { id?: undefined; pulled: boolean };
 
 const errorCodes = new Set<StorageErrorCode>(ERROR_CODES);
 

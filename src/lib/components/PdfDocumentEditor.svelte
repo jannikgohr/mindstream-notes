@@ -67,6 +67,7 @@
           bind:this={reader}
           {noteId}
           onHandwriting={write}
+          onFileArrived={() => generation++}
         />{/key}
     {/if}
   </div>

@@ -31,6 +31,7 @@ describe('TauriEventName', () => {
     expect(TauriEventName.SyncIncompatible).toBe('sync-incompatible');
     expect(TauriEventName.SyncUnreachable).toBe('sync-unreachable');
     expect(TauriEventName.TrayNoteCreated).toBe('tray-note-created');
+    expect(TauriEventName.TreePulled).toBe('tree-pulled');
   });
 });
 

@@ -103,6 +103,7 @@ pub(super) async fn pull_scopes(
     self_username: Option<&str>,
     held: &mut Vec<Held>,
     seal: Option<&room_keys::Seal>,
+    show: &dyn Fn(bool),
 ) -> AppResult<PulledScopes> {
     let mut pulled = PulledScopes {
         open: Vec::new(),
@@ -133,6 +134,7 @@ pub(super) async fn pull_scopes(
             held,
             &mut pulled,
             seal,
+            show,
         )
         .await;
     }
@@ -180,6 +182,7 @@ pub(super) async fn pull_scopes(
                     held,
                     &mut pulled,
                     seal,
+                    show,
                 )
                 .await
             }
@@ -234,6 +237,7 @@ pub(crate) async fn pull_shared_folder(
         self_username,
         &mut held,
         None,
+        &|_| {},
     )
     .await?;
     // An item that could not be applied is content not pulled. Its cursor
@@ -260,6 +264,7 @@ async fn visit_scope(
     held: &mut Vec<Held>,
     pulled: &mut PulledScopes,
     seal: Option<&room_keys::Seal>,
+    show: &dyn Fn(bool),
 ) {
     let uid = collection.uid().to_string();
     let standing = match format::settle(db, account, &collection, Some(&uid), self_username).await {
@@ -283,7 +288,18 @@ async fn visit_scope(
         return;
     }
     let waits = standing == Standing::WaitingForOwner;
-    match pull_one_scope(db, cm, collection, waits, delta, self_username, held, seal).await {
+    let pull = pull_one_scope(
+        db,
+        cm,
+        collection,
+        waits,
+        delta,
+        self_username,
+        held,
+        seal,
+        show,
+    );
+    match pull.await {
         Ok(scope) => pulled.open.push(scope),
         Err(e) => {
             log::warn!("[sync] shared folder {uid} pull failed: {e}");
@@ -310,6 +326,7 @@ async fn pull_one_scope(
     self_username: Option<&str>,
     held: &mut Vec<Held>,
     seal: Option<&room_keys::Seal>,
+    show: &dyn Fn(bool),
 ) -> AppResult<OpenScope> {
     let manifest = decode_manifest(&collection)?;
     let im = cm
@@ -323,7 +340,11 @@ async fn pull_one_scope(
         waits_for_owner,
     };
     let scope = open.scope();
-    db.with_conn(|c| spaces::add_shared(c, scope))?;
+    let owned = owned_by(open.collection.owner(), open.access, self_username);
+    let shows = db.with_conn(|c| {
+        spaces::add_shared(c, scope)?;
+        shows_while_pulled(c, scope, open.collection.owner(), open.access, owned)
+    })?;
 
     // In a folder that is read-only here, an unsent row is a bug or what is
     // left of one. Drop those edits, rewind the cursor, and let the pull
@@ -343,10 +364,12 @@ async fn pull_one_scope(
         preserve_local_edits: open.writable(),
         root: Some(ShareTop {
             id: &manifest.root_folder_id,
-            owned: owned_by(open.collection.owner(), open.access, self_username),
+            owned,
         }),
         seal,
+        pulled: shows.then_some(show),
     };
+    delta.pause_tree(show);
     held.extend(pull_space(db, &open.im, &space, delta).await?);
 
     // The pull brings the root folder like any other, with a name and a
@@ -361,7 +384,35 @@ async fn pull_one_scope(
         open.access,
         self_username,
     )?;
+    delta.show(db, show)?;
     Ok(open)
+}
+
+/// Whether the share `scope` can be shown while it is pulled. The first pull
+/// of one somebody else shares says before its rows come whose it is, or it
+/// would show as a folder of this account's own. One this account shares is
+/// shown once it is all here: from then on the clean-up of the trash may
+/// delete from it.
+fn shows_while_pulled(
+    conn: &Connection,
+    scope: &str,
+    owner: Option<&str>,
+    access: CollectionAccessLevel,
+    owned: bool,
+) -> AppResult<bool> {
+    let known = "SELECT role IS NOT NULL FROM spaces WHERE id = ?1";
+    if owned {
+        return Ok(conn.query_row(known, params![scope], |r| r.get(0))?);
+    }
+    conn.execute(
+        "UPDATE spaces SET owner = ?2, role = ?3 WHERE id = ?1 AND role IS NULL",
+        params![
+            scope,
+            owner,
+            share_access_level_to_db(ShareAccessLevel::from(access))
+        ],
+    )?;
+    Ok(true)
 }
 
 /// Push the deletions queued for each shared folder this device may write
