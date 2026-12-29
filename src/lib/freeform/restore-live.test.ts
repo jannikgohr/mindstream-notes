@@ -78,11 +78,27 @@ async function quiet() {
   }
 }
 
+/** As Excalidraw does: a missing or misplaced index makes a new version. */
+function indexed(elements: readonly ExcalidrawElement[]) {
+  let last = '';
+  for (const el of elements as Array<{ index?: string } & ExcalidrawElement>) {
+    if (!el.index || el.index <= last) {
+      Object.assign(el, {
+        index: `${last || 'a'}V`,
+        version: el.version + 1,
+        versionNonce: Math.floor(Math.random() * 2 ** 31)
+      });
+    }
+    last = el.index!;
+  }
+  return elements;
+}
+
 /** A device with the drawing open. Its canvas reports changes a moment later. */
 function device(name: string, state: Uint8Array) {
   const yDoc = new Y.Doc();
   Y.applyUpdate(yDoc, state);
-  let elements: readonly ExcalidrawElement[] = readSceneFromYDoc(yDoc).elements;
+  let elements = indexed(readSceneFromYDoc(yDoc).elements);
   let appState = readSceneFromYDoc(yDoc).appState;
   const listeners = new Set<(...args: unknown[]) => void>();
   const changed = () => {
@@ -103,7 +119,7 @@ function device(name: string, state: Uint8Array) {
       elements: readonly ExcalidrawElement[];
       appState?: typeof appState;
     }) => {
-      elements = scene.elements;
+      elements = indexed(scene.elements);
       setTimeout(() => {
         appState = { ...appState, ...scene.appState };
         changed();
@@ -250,6 +266,28 @@ describe('restoring a drawing that another device has open', () => {
     expect(ann.order()).toEqual(['kept', 'box', 'image']);
     expect(bob.order()).toEqual(['kept', 'box', 'image']);
   });
+
+  it.each(['a3', undefined])(
+    'goes quiet after both devices drew at the same time (index %s)',
+    async (index) => {
+      // With these nonces, scenes merged in the order they arrive in keep
+      // swapping the two elements.
+      let nonce = 0;
+      vi.spyOn(Math, 'random').mockImplementation(
+        () => (nonce = (nonce + 0.61) % 1)
+      );
+      const { ann, bob } = await changedTogether([]);
+      ann.draw(element('ann', 5, { index }));
+      bob.draw(element('bob', 5, { index }));
+      await quiet();
+      expect(ann.order().slice(0, 3)).toEqual(['kept', 'box', 'image']);
+      expect(ann.order()).toHaveLength(5);
+      expect(bob.order()).toEqual(ann.order());
+      const before = scenesSent();
+      await quiet();
+      expect(scenesSent() - before).toBe(0);
+    }
+  );
 
   it('holds against a change that waits to be written', async () => {
     const { ann, version } = await changedTogether([]);
