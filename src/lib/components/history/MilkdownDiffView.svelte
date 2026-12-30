@@ -25,7 +25,11 @@
   import { editorViewCtx } from '@milkdown/kit/core';
   import { $prose as proseFactory } from '@milkdown/kit/utils';
   import { callCommand } from '@milkdown/kit/utils';
-  import { DOMSerializer, type Slice } from '@milkdown/kit/prose/model';
+  import {
+    DOMSerializer,
+    type Schema,
+    type Slice
+  } from '@milkdown/kit/prose/model';
   import { Plugin, PluginKey } from '@milkdown/kit/prose/state';
   import { Decoration, DecorationSet } from '@milkdown/kit/prose/view';
   import {
@@ -34,6 +38,7 @@
     startDiffReviewCmd
   } from '@milkdown/plugin-diff';
   import { tUi } from '$lib/settings/i18n.svelte';
+  import { isTaskChange, wholeBlockChanges } from './diff-blocks';
   import { drawnAtOnce, historyCrepe, painted } from './readonly-crepe';
 
   interface Props {
@@ -68,12 +73,38 @@
     return hasStructuralNode;
   }
 
+  function hasFormula(slice: Slice) {
+    let found = false;
+    slice.content.forEach((node) => {
+      found ||= node.type.name === 'math_inline';
+    });
+    return found;
+  }
+
+  function drawn(slice: Slice, schema: Schema) {
+    const content = DOMSerializer.fromSchema(schema).serializeFragment(
+      slice.content,
+      { document }
+    ) as DocumentFragment;
+    for (const item of content.querySelectorAll<HTMLElement>(
+      'li[data-checked]'
+    )) {
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      // Not disabled, which every browser draws grey.
+      box.tabIndex = -1;
+      box.checked = item.dataset.checked === 'true';
+      item.prepend(box);
+    }
+    return content;
+  }
+
   /**
    * Reads the changeset the diff plugin computed (current editor doc → selected
    * snapshot) and renders it: `diff-del` over removed ranges, `diff-ins` inline
    * widgets for text edits, and DOM-serialized structural widgets for inserted
-   * blocks such as whole tables. No ctx access — it only reads the diff plugin's
-   * state — so it's safe to build at setup time.
+   * blocks such as whole tables, code blocks and ticked tasks. No ctx access —
+   * it only reads the diff plugin's state — so it's safe to build at setup time.
    */
   function diffDecorationsPlugin() {
     return proseFactory(() => {
@@ -85,62 +116,64 @@
             const ds = diffPluginKey.getState(state) as any;
             if (!ds) return null;
             const decos: Decoration[] = [];
-            for (const ch of ds.changes) {
+            for (const ch of wholeBlockChanges(
+              state.doc,
+              ds.newDoc,
+              ds.changes
+            )) {
+              const isTask = isTaskChange(state.doc, ds.newDoc, ch);
               if (ch.toA > ch.fromA) {
-                const slice = state.doc.slice(ch.fromA, ch.toA);
-                const isStructural = isClosedStructuralSlice(slice);
-                if (isStructural) {
-                  state.doc.nodesBetween(ch.fromA, ch.toA, (node, pos) => {
-                    const to = pos + node.nodeSize;
-                    if (pos < ch.fromA || to > ch.toA) return undefined;
-
-                    if (node.type.name === 'table') {
-                      decos.push(
-                        Decoration.node(pos, to, { class: 'diff-del-block' })
-                      );
-                      return undefined;
-                    }
-
-                    if (
-                      node.type.name === 'table_cell' ||
-                      node.type.name === 'table_header'
-                    ) {
-                      decos.push(
-                        Decoration.node(pos, to, { class: 'diff-del-cell' })
-                      );
-                    }
-
-                    return undefined;
-                  });
-                }
+                state.doc.nodesBetween(ch.fromA, ch.toA, (node, pos) => {
+                  const to = pos + node.nodeSize;
+                  const { name, spec } = node.type;
+                  const removed = pos >= ch.fromA && to <= ch.toA;
+                  if (
+                    removed
+                      ? name === 'list_item' && node.attrs.checked !== null
+                      : isTask && pos === ch.fromA
+                  )
+                    decos.push(
+                      Decoration.node(pos, to, { class: 'diff-del-task' })
+                    );
+                  if (!removed) return;
+                  // The editor draws these itself, without inline marks.
+                  if (
+                    name === 'table' ||
+                    spec.code ||
+                    (node.isBlock && node.isAtom)
+                  )
+                    decos.push(
+                      Decoration.node(pos, to, { class: 'diff-del-block' })
+                    );
+                  else if (name === 'table_cell' || name === 'table_header')
+                    decos.push(
+                      Decoration.node(pos, to, { class: 'diff-del-cell' })
+                    );
+                });
                 decos.push(
                   Decoration.inline(ch.fromA, ch.toA, { class: 'diff-del' })
                 );
               }
               if (ch.toB > ch.fromB) {
-                const slice = ds.newDoc.slice(ch.fromB, ch.toB);
-                const isStructural = isClosedStructuralSlice(slice);
+                const slice: Slice = ds.newDoc.slice(ch.fromB, ch.toB);
+                const isStructural = isTask || isClosedStructuralSlice(slice);
                 const text = ds.newDoc.textBetween(ch.fromB, ch.toB, ' ', ' ');
                 if (isStructural || text) {
                   decos.push(
                     Decoration.widget(
                       ch.toA,
                       () => {
-                        if (isStructural) {
-                          const el = document.createElement('div');
-                          el.className = 'diff-ins diff-ins-block';
-                          el.contentEditable = 'false';
-                          el.appendChild(
-                            DOMSerializer.fromSchema(
-                              state.schema
-                            ).serializeFragment(slice.content, { document })
-                          );
-                          return el;
-                        }
-
-                        const el = document.createElement('span');
+                        const el = document.createElement(
+                          isStructural ? 'div' : 'span'
+                        );
                         el.className = 'diff-ins';
-                        el.textContent = text;
+                        if (isStructural) {
+                          el.classList.add('diff-ins-block');
+                          el.contentEditable = 'false';
+                        }
+                        if (isStructural || hasFormula(slice))
+                          el.append(drawn(slice, state.schema));
+                        else el.textContent = text;
                         return el;
                       },
                       { side: 1 }

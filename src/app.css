@@ -2395,6 +2395,65 @@ body.dv-tab-dragging .freeform-canvas-host * {
   padding: 0.5rem 0.75rem;
   vertical-align: top;
 }
+.milkdown-diff .diff-ins [data-type='math_inline'] {
+  color: inherit;
+}
+.milkdown-diff .diff-ins-block pre {
+  margin: 0;
+}
+.milkdown-diff .diff-ins-block pre,
+.milkdown-diff .diff-ins-block pre code {
+  overflow-x: auto;
+  color: inherit;
+  background: transparent;
+}
+.milkdown-diff
+  .diff-ins-block
+  pre[data-language]:not([data-language=''])::before {
+  content: attr(data-language);
+  display: block;
+  margin-bottom: 0.5rem;
+  font-family: var(--crepe-font-default);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.milkdown-diff .milkdown-code-block.diff-del-block .language-button {
+  background: transparent;
+  color: var(--diff-remove);
+  opacity: 1;
+}
+.milkdown-diff .milkdown-code-block.diff-del-block .expand-icon {
+  display: none;
+}
+.milkdown-diff .diff-ins-block li[data-checked] {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.milkdown-diff .diff-ins-block li[data-checked] > input {
+  accent-color: var(--diff-add);
+  pointer-events: none;
+}
+.milkdown-diff :is(.milkdown-code-block, hr, img).diff-del-block {
+  background: var(--diff-remove-subtle);
+  outline: 1px solid color-mix(in oklch, var(--diff-remove) 45%, transparent);
+}
+.milkdown-diff
+  .milkdown-code-block.diff-del-block
+  :is(.cm-editor, .cm-gutters) {
+  background: transparent;
+}
+.milkdown-diff .diff-del-task > li > .label-wrapper {
+  background: var(--diff-remove-subtle);
+}
+.milkdown-diff
+  .milkdown-list-item-block.diff-del-task
+  > li
+  > .label-wrapper
+  .label
+  svg {
+  fill: var(--diff-remove);
+}
 .milkdown-diff table.diff-del-block,
 .milkdown-diff .diff-del-block table {
   background: var(--diff-remove-subtle);
