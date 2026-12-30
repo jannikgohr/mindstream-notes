@@ -487,9 +487,10 @@ pub async fn run(
     quarantine::arrive_where_awaited(db)?;
     db.with_conn_mut(follow_parent_space)?;
     db.with_conn_mut(|c| finish_waiting(c, shared.complete))?;
+    db.with_conn(mindstream_storage_core::assets::adopt_ownerless)?;
     pull::count_deleted(db, &mut delta)?;
     if !holds_remain(db)? {
-        db.with_conn(forget_moves_seen)?;
+        db.with_conn(|c| forget_moves_seen(c, shared.complete))?;
     }
     db.with_conn(mindstream_storage_core::favourites::drop_deleted)?;
     // A shared space's members choose what its deletes say, so its record of

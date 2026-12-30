@@ -326,12 +326,9 @@ fn give_up(conn: &Connection, table: &str, id: &str, lost: Lost) -> AppResult<()
     };
     // Nobody here changed it, so there is nothing to keep.
     if !holds(conn, table, id, EDITED)? {
-        // A note in it that a plugin wrote to may have gone elsewhere than
-        // the folder. Its own delete says so.
-        if table == "collections"
-            && !mindstream_storage_core::sharing::is_share_anchor(conn, id)?
-            && holds(conn, table, id, UNSENT)?
-        {
+        // What is in it may not have gone, or have gone elsewhere than the
+        // folder. Its own delete says so.
+        if table == "collections" && !mindstream_storage_core::sharing::is_share_anchor(conn, id)? {
             return drop_folder(conn, id);
         }
         conn.execute(&format!("DELETE FROM {table} WHERE id = ?1"), params![id])?;
@@ -343,7 +340,10 @@ fn give_up(conn: &Connection, table: &str, id: &str, lost: Lost) -> AppResult<()
                 keep_copy(conn, id, CopyPlace::Instead)?;
                 return Ok(());
             }
-            "collections" if shared_with_me(conn, row.scope.as_deref())? => {
+            "collections"
+                if shared_with_me(conn, row.scope.as_deref())?
+                    && !mindstream_storage_core::sharing::is_share_anchor(conn, id)? =>
+            {
                 let kept = crate::sharing::keep_unpushed_notes(
                     conn,
                     row.scope.as_deref().unwrap_or(""),
@@ -351,9 +351,11 @@ fn give_up(conn: &Connection, table: &str, id: &str, lost: Lost) -> AppResult<()
                 )?;
                 for (old, new) in kept {
                     record_replaced(conn, &old, &new)?;
+                    if old != new {
+                        conn.execute("DELETE FROM notes WHERE id = ?1", params![old])?;
+                    }
                 }
-                conn.execute("DELETE FROM collections WHERE id = ?1", params![id])?;
-                return Ok(());
+                return drop_folder(conn, id);
             }
             // Its id went with the item: what is in it stays, at the top.
             "collections" if !mindstream_storage_core::sharing::is_share_anchor(conn, id)? => {
@@ -452,11 +454,13 @@ impl Fate {
 /// `scope` to `table`.
 ///
 /// A row whose item was moved goes, if this device has nothing of it to
-/// send: the item it was moved to makes it again. One that holds unsent
-/// changes waits for that item, see [`wait_for`]. A note deleted for good
-/// goes, unless it holds unsent changes: an edit wins over a delete, see
-/// [`give_up`]. A folder deleted for good goes, see [`drop_folder`], unless
-/// it was restored here meanwhile: it stays with what is in it (`restored`).
+/// send: the item it was moved to makes it again. A folder leaves what is in
+/// it, which the move may not have known of, see [`drop_folder`]. One that
+/// holds unsent changes waits for that item, see [`wait_for`]. A note deleted
+/// for good goes, unless it holds unsent changes: an edit wins over a delete,
+/// see [`give_up`]. A folder deleted for good goes, see [`drop_folder`],
+/// unless it was restored here meanwhile: it stays with what is in it
+/// (`restored`).
 ///
 /// A move this device has queued from the same item meets the other one,
 /// see [`resolve_pending`]. A delete nothing here was waiting for is kept
@@ -602,6 +606,11 @@ fn deleted_item(
             }
             None if restored => go_up_again(conn, table, &id)?,
             None if edited || table == "collections" => give_up(conn, table, &id, Lost::Deleted)?,
+            _ if table == "collections"
+                && !mindstream_storage_core::sharing::is_share_anchor(conn, &id)? =>
+            {
+                drop_folder(conn, &id)?
+            }
             _ => {
                 conn.execute(&format!("DELETE FROM {table} WHERE id = ?1"), params![id])?;
             }
@@ -1329,18 +1338,21 @@ pub(super) fn finish_waiting(conn: &mut Connection, pulled_all: bool) -> AppResu
     Ok(())
 }
 
-/// What a pull saw go is kept only while an item is held back for it.
-pub(super) fn forget_moves_seen(conn: &Connection) -> AppResult<()> {
+/// What a pull saw go is kept only while an item is held back for it. That
+/// this device stopped sharing a folder is kept until every space has been
+/// pulled (`pulled_all`), see [`crate::sharing::ends_here`].
+pub(super) fn forget_moves_seen(conn: &Connection, pulled_all: bool) -> AppResult<()> {
     // Kept: a move out of the item its row is still at home in here. Its
     // own delete has not been met, and may not read when it is
     // (`quarantine`).
     conn.execute(
         "DELETE FROM moves_seen
-          WHERE NOT EXISTS(SELECT 1 FROM sync_items t JOIN spaces s ON s.id = t.space_id
+          WHERE (?1 OR uid != space_id)
+            AND NOT EXISTS(SELECT 1 FROM sync_items t JOIN spaces s ON s.id = t.space_id
                             WHERE t.state = 'live' AND t.row_id = moves_seen.row_id
                               AND t.uid = moves_seen.from_uid
                               AND COALESCE(s.collection_uid, s.id) = moves_seen.from_space)",
-        [],
+        params![pulled_all],
     )?;
     Ok(())
 }

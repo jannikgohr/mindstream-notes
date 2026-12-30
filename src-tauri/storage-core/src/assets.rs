@@ -389,6 +389,37 @@ pub fn release_note_assets(conn: &Connection, note_id: &str) -> AppResult<usize>
     Release::of([note_id]).note(conn, note_id)
 }
 
+/// Give each attachment whose note is gone to a note of its space that shows
+/// it, and mark it to send. Only a note deleted here leaves its attachments to
+/// another ([`Release`]). One deleted elsewhere, by a device that did not have
+/// the attachment yet, leaves them to nobody, and without a note an attachment
+/// neither goes up nor is taken from the server. Every device picks the same.
+/// One that only a note's history still shows stays as it is.
+pub fn adopt_ownerless(conn: &Connection) -> AppResult<()> {
+    let heirs: Vec<(String, String, String)> = {
+        let mut stmt = conn.prepare(&format!(
+            "SELECT a.space_id, a.id, n.id
+               FROM assets a JOIN asset_refs r ON r.asset_id = a.id
+               JOIN notes n ON n.id = r.note_id AND n.space_id = a.space_id
+              WHERE a.owning_note_id IS NULL AND n.claim = 'home' AND NOT {}
+              ORDER BY 1, 2, 3",
+            crate::spaces::read_only_sql("a.space_id")
+        ))?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    for (space, asset, note) in heirs {
+        if shown_by(conn, &note)?.contains(&asset) {
+            conn.execute(
+                "UPDATE assets SET rev = rev + 1, owning_note_id = ?3
+                  WHERE space_id = ?1 AND id = ?2 AND owning_note_id IS NULL",
+                params![space, asset, note],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// Notes that all go for good in one transaction, and with them the
 /// attachments only they show. The vault is read at most once for all of
 /// them, to find the notes that show one without a reference row.
@@ -1328,6 +1359,34 @@ mod tests {
 
     fn note_ref(id: &str) -> TreeItemRef {
         TreeItemRef::Note { id: id.into() }
+    }
+
+    /// Its row can be for an older version of the note, which shows it no more.
+    #[test]
+    fn an_attachment_without_an_owner_goes_to_a_note_that_shows_it_now() {
+        let db = open_memory_for_tests();
+        let conn = db.lock();
+        for id in ["gone", "old", "shows", "shows_too"] {
+            note(&conn, id, None);
+        }
+        for id in ["asset_shown", "asset_old"] {
+            attachment(&conn, id, "gone");
+            add_ref(&conn, id, "old").unwrap();
+        }
+        for id in ["shows", "shows_too"] {
+            shows(&conn, id, "asset_shown");
+            add_ref(&conn, "asset_shown", id).unwrap();
+        }
+        conn.execute("DELETE FROM notes WHERE id = 'gone'", [])
+            .unwrap();
+        adopt_ownerless(&conn).unwrap();
+        assert_eq!(
+            attachments(&conn),
+            [
+                "vault/asset_old: , old",
+                "vault/asset_shown: shows, old shows shows_too"
+            ]
+        );
     }
 
     #[test]

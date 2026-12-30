@@ -90,16 +90,16 @@ pub async fn room_ticket(
     }
 }
 
-/// The key a note carries, read off the note as the server has it. `None`
-/// where there is no room to be had: the collection or the note is gone or
-/// cannot be fetched, or the note is from before live sessions and has no
-/// key.
+/// The key a note carries and the revision it was read off, as the server has
+/// the note. `None` where there is no room to be had: the collection or the
+/// note is gone or cannot be fetched, or the note is from before live sessions
+/// and has no key.
 #[maybe_async::maybe_async]
 async fn fetch_note_key(
     account: &Account,
     col_uid: &str,
     note_uid: &str,
-) -> Result<Option<Vec<u8>>, String> {
+) -> Result<Option<(Vec<u8>, String)>, String> {
     let cm = account
         .collection_manager()
         .map_err(|e| format!("collection_manager: {e}"))?;
@@ -134,7 +134,7 @@ async fn fetch_note_key(
     };
     // Empty for a note from before live sessions. No room, rather than a
     // key made of nothing.
-    Ok(Some(payload.crypto_key).filter(|key| !key.is_empty()))
+    Ok((!payload.crypto_key.is_empty()).then(|| (payload.crypto_key, item.etag().to_string())))
 }
 
 /// Where the note `id` lives on the server: its item uid and the
@@ -183,20 +183,25 @@ pub async fn room_info(
     // open, is fetched as it always was, and kept for next time.
     let kept = match seal {
         Some(seal) => db
-            .with_conn(|conn| room_keys::load(conn, seal, note_id))
+            .with_conn(|conn| match sync_items::live(conn, "note", note_id)? {
+                Some((uid, etag)) if uid == note_uid => {
+                    room_keys::load_revision(conn, seal, note_id, &uid, &etag)
+                }
+                _ => Ok(None),
+            })
             .map_err(|e| format!("read the kept room key: {e}"))?,
         None => None,
     };
     let note_key = match kept {
         Some(key) => key,
         None => {
-            let Some(key) = fetch_note_key(account, &col_uid, &note_uid).await? else {
+            let Some((key, etag)) = fetch_note_key(account, &col_uid, &note_uid).await? else {
                 return Ok(None);
             };
-            if let Some(seal) = seal {
-                if let Err(err) = db.with_conn(|conn| room_keys::store(conn, seal, note_id, &key)) {
-                    log::warn!("[room_info] could not keep the room key: {err}");
-                }
+            let mut learned = room_keys::Learned::default();
+            learned.note(note_id, &key, &note_uid, &etag);
+            if let Err(err) = room_keys::keep(db, seal, learned) {
+                log::warn!("[room_info] could not keep the room key: {err}");
             }
             key
         }
