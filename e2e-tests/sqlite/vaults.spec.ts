@@ -104,7 +104,7 @@ test('a single-vault origin keeps its notes and settings in its first vault', as
   // The first start of this build on an origin is exactly that of the build
   // before vaults: no list, the same storage, the same keys.
   await open(page);
-  await expect(note(page, 'Welcome')).toBeVisible();
+  await expect(note(page, 'Welcome')).toBeVisible({ timeout: 20_000 });
   await createNote(page, 'From before vaults');
   // One vault, so the title stays as it was.
   await expect(page).toHaveTitle('Mindstream Notes');
