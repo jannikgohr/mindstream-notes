@@ -245,13 +245,12 @@ first, so it needs the server. What the others wrote reaches you before they
 lose access. If it fails, the folder stays shared and you can try again.
 Someone you shared with can choose **Leave shared folder…**.
 
-When a folder is taken off someone's devices because they were removed,
-sharing stopped or the folder was deleted, notes with changes that had not
-synced yet stay as their own notes at the top of **Home**, named
+When a folder goes from someone's devices because they left it, they were
+removed, sharing stopped or the folder was deleted, notes with changes that had
+not synced yet stay as their own notes at the top of **Home**, named
 `<title> (unsynced, from <folder>)`. The same happens when someone is changed
 from **Can edit** to **Can view**: their unsynced changes stay as such notes,
-and the folder shows the shared version again. Leaving a folder yourself
-keeps nothing.
+and the folder shows the shared version again.
 
 ### Invite links
 

@@ -31,8 +31,9 @@ fn share_metadata(db: &Db, collection_id: &str) -> AppResult<Option<ShareMetadat
 }
 
 /// Leave a folder that was shared with the current user. Gives up the
-/// membership on the server and removes the folder's rows here. The owner
-/// and the other members are unaffected, and the user can be invited again.
+/// membership on the server and removes the folder's rows here, but for the
+/// notes with unpushed changes. The owner and the other members are
+/// unaffected, and the user can be invited again.
 /// No sync may run meanwhile: it must not write into the folder's space
 /// while it goes.
 #[maybe_async::maybe_async]
@@ -101,21 +102,11 @@ async fn leave_best_effort(cm: &CollectionManager, uid: &str) {
 /// Delete every row this device holds of a scope: its folders, notes and
 /// attachments, the deletions queued for it, and the space itself. Used when the
 /// folder is left or taken away, so it stops showing and nothing of it is
-/// pushed again.
-pub(crate) fn purge_local_scope(db: &Db, scope: &str) -> AppResult<()> {
-    db.with_conn_mut(|conn| {
-        let tx = conn.transaction()?;
-        purge_scope_rows(&tx, scope)?;
-        tx.commit()?;
-        Ok(())
-    })
-}
-
-/// [`purge_local_scope`] for a folder that was taken away: the notes with
-/// unpushed changes are moved out first, see [`keep_unpushed_notes`]. One
-/// transaction, so no save can land between the two.
-fn purge_lost_scope(db: &Db, scope: &str) -> AppResult<()> {
-    log::info!("[sharing] shared folder {scope} is no longer accessible; removing it locally");
+/// pushed again. The notes with unpushed changes are moved out first, see
+/// [`keep_unpushed_notes`]. One transaction, so no save can land between the
+/// two.
+pub(super) fn purge_local_scope(db: &Db, scope: &str) -> AppResult<()> {
+    log::info!("[sharing] removing shared folder {scope} from this device");
     db.with_conn_mut(|conn| {
         let tx = conn.transaction()?;
         keep_unpushed_notes(&tx, scope, None)?;
@@ -232,7 +223,7 @@ pub(super) fn scopes_to_purge<'a>(
 pub(crate) fn reconcile_revoked_shares(db: &Db, live_scopes: &HashSet<String>) -> AppResult<()> {
     let local_scopes = local_received_scopes(db)?;
     for scope in scopes_to_purge(&local_scopes, live_scopes) {
-        purge_lost_scope(db, scope)?;
+        purge_local_scope(db, scope)?;
     }
     let owned_scopes = local_owned_scopes(db)?;
     for scope in scopes_to_purge(&owned_scopes, live_scopes) {
@@ -241,9 +232,9 @@ pub(crate) fn reconcile_revoked_shares(db: &Db, live_scopes: &HashSet<String>) -
     Ok(())
 }
 
-/// Before rows of a shared folder that was shared with this account are
-/// removed here because the folder, or a folder in it, was taken away, keep
-/// the notes with unpushed edits ([`EDITED`]). Each becomes a note of the
+/// Before rows of a folder that was shared with this account are removed here,
+/// because the user left it or because it, or a folder in it, was taken away,
+/// keep the notes with unpushed edits ([`EDITED`]). Each becomes a note of the
 /// user's own at the top of the vault, named after the shared folder it came
 /// from, and goes up with the next sync. The folder's owner never sees it:
 /// what was written here and never arrived is not lost with the access.
@@ -253,8 +244,6 @@ pub(crate) fn reconcile_revoked_shares(db: &Db, live_scopes: &HashSet<String>) -
 /// would stand in the way of the shared note if the folder came back. A note
 /// that was never sent keeps its id: the folder never had it. Returns each
 /// replaced note's old and new id.
-///
-/// Leaving a folder does not do this. That is the user's own choice.
 pub(crate) fn keep_unpushed_notes(
     conn: &Connection,
     scope: &str,
@@ -327,7 +316,9 @@ pub(crate) fn keep_unpushed_notes(
             )?;
         }
         // What it shows goes to the vault with it, under the same ids. The
-        // folder's own rows go with the folder.
+        // folder's own rows go with the folder. An image the vault still has
+        // from a deleted note is this one's now: without an owner on the
+        // server, a new device leaves it out.
         conn.execute(
             "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified,
                                 space_id, content_hash, unknown_fields)
@@ -337,7 +328,8 @@ pub(crate) fn keep_unpushed_notes(
               WHERE space_id = ?3
                 AND (owning_note_id = ?1
                      OR id IN (SELECT asset_id FROM asset_refs WHERE note_id = ?1))
-             ON CONFLICT (space_id, id) DO NOTHING",
+             ON CONFLICT (space_id, id) DO UPDATE SET owning_note_id = excluded.owning_note_id
+              WHERE assets.owning_note_id IS NULL",
             params![old, kept, scope],
         )?;
         if !sent {
@@ -356,6 +348,10 @@ pub(crate) fn keep_unpushed_notes(
         kept_as.push((old.clone(), kept));
     }
     if !unpushed.is_empty() {
+        // A note on its way in from the vault is back where its item is. Not
+        // so its images: an item another device deleted meanwhile would come
+        // back as one to change, and the image could never go up.
+        mindstream_storage_core::sharing::take_back_left_items(conn, "notes", "note")?;
         log::info!(
             "[sharing] kept {} note(s) with unpushed changes from {scope}",
             unpushed.len()
@@ -464,7 +460,7 @@ pub(crate) fn purge_lost_shares(db: &Db, lost: &[String]) -> AppResult<()> {
         .iter()
         .filter(|scope| lost.contains(scope))
     {
-        purge_lost_scope(db, scope)?;
+        purge_local_scope(db, scope)?;
     }
     for scope in local_owned_scopes(db)?
         .iter()
