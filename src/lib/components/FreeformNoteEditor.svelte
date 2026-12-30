@@ -576,7 +576,7 @@
       {
         noteKind: 'freeform',
         snapshot: currentFreeformSnapshot,
-        save: saveScheduler.flush
+        save: saveScheduler.flushOnce
       },
       clear
     );

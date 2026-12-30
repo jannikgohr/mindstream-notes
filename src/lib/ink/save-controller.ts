@@ -68,6 +68,7 @@ export function createInkSaveController(options: {
       if (state) queue([state]);
     },
     flush: scheduler.flush,
+    flushOnce: scheduler.flushOnce,
     subscribeSuspend: scheduler.subscribeSuspend,
     destroy() {
       closed = true;

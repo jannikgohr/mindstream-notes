@@ -116,4 +116,40 @@ describe('Ink save controller', () => {
     doc.destroy();
     restored.destroy();
   });
+
+  it('saves the strokes of an earlier save that failed before a clearing goes on', async () => {
+    vi.useFakeTimers();
+    const doc = new Y.Doc();
+    const restored = new Y.Doc();
+    let fail!: (error: Error) => void;
+    let started!: () => void;
+    const saving = new Promise<void>((resolve) => (started = resolve));
+    const persist = vi.fn(async (_id: string, state: number[]) => {
+      if (persist.mock.calls.length === 1)
+        await new Promise<void>((_resolve, reject) => {
+          fail = reject;
+          started();
+        });
+      Y.applyUpdate(restored, new Uint8Array(state));
+    });
+    const controller = createInkSaveController({
+      noteId: () => 'ink',
+      canSave: () => true,
+      encode: () => null,
+      persist,
+      onStatus: vi.fn()
+    });
+    controller.queue([update(doc, 'first')]);
+    const autosave = controller.flush().catch(() => {});
+    controller.queue([update(doc, ' second')]);
+    const saved = controller.flushOnce();
+    await saving;
+    fail(new Error('disk full'));
+    await saved;
+    expect(restored.getText('body').toString()).toBe('first second');
+    await autosave;
+    await controller.destroy();
+    doc.destroy();
+    restored.destroy();
+  });
 });

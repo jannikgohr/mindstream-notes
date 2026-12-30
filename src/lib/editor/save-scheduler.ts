@@ -26,12 +26,17 @@ export function createSaveScheduler(options: {
   let captureVersion = 0;
   let saveTail: Promise<void> = Promise.resolve();
   let saving = 0;
+  let failures = 0;
   function cancel() {
     if (timer !== null) clearTimeout(timer);
     timer = null;
     pending = false;
   }
-  async function flush(): Promise<void> {
+  const flush = () => save(true);
+  /** Save the edits made so far. `flush` also waits for those made meanwhile,
+   *  which never ends while a peer keeps drawing. */
+  const flushOnce = () => save(false);
+  async function save(untilIdle: boolean): Promise<void> {
     options.beforeFlush?.();
     while (true) {
       const shouldSave = pending && options.canSave();
@@ -60,6 +65,7 @@ export function createSaveScheduler(options: {
             })
             .finally(() => (saving -= 1))
             .catch((error) => {
+              failures += 1;
               if (!disposed && version === captureVersion) pending = true;
               options.onError?.(error);
               if (noteId && !disposed) {
@@ -72,9 +78,12 @@ export function createSaveScheduler(options: {
         }
       }
       const waiting = saveTail;
+      const failedBefore = failures;
       await waiting;
       // A reload/suspend flush also drains edits captured while it was waiting.
       if (waiting === saveTail && !pending) return;
+      // The edits of an earlier save that failed are pending again.
+      if (!untilIdle && failures === failedBefore) return;
     }
   }
   function schedule() {
@@ -109,6 +118,7 @@ export function createSaveScheduler(options: {
   return {
     schedule,
     flush,
+    flushOnce,
     saveNow,
     cancel,
     get pending() {

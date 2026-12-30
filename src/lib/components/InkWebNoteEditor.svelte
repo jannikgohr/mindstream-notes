@@ -2410,7 +2410,7 @@
         {
           noteKind: allowPageEditing ? 'ink' : 'pdf',
           snapshot: currentInkSnapshot,
-          save: inkSave.flush
+          save: inkSave.flushOnce
         },
         () => {
           if (!doc) return false;
