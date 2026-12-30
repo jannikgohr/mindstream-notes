@@ -507,7 +507,8 @@
       }
       acknowledge();
       markNoteSaved(input.id);
-      if (opts.updateStatus ?? true) savingState = 'saved';
+      if (opts.updateStatus ?? true)
+        savingState = saveScheduler.pending ? 'pending' : 'saved';
     };
   }
 

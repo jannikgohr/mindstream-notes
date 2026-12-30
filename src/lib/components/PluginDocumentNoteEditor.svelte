@@ -842,7 +842,7 @@
         if (held && !saving) takeIn(held);
       }
       acknowledge();
-      savingState = 'saved';
+      savingState = saveScheduler.pending ? 'pending' : 'saved';
     };
   }
 

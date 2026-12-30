@@ -388,6 +388,101 @@ describe('save scheduler', () => {
 
     expect(save).toHaveBeenCalledTimes(1);
   });
+
+  describe('while someone types without a pause', () => {
+    /** Types a key every 100 ms and returns when each save was captured. */
+    async function typeFor(
+      ms: number,
+      options: {
+        captureTime?: number;
+        persist?: () => Promise<void>;
+        delayMs?: () => number;
+      } = {}
+    ) {
+      const start = Date.now();
+      const captured: number[] = [];
+      let blocked = 0;
+      vi.spyOn(performance, 'now').mockImplementation(
+        () => Date.now() + blocked
+      );
+      const onError = vi.fn();
+      const scheduler = createSaveScheduler({
+        canSave: () => true,
+        delayMs: options.delayMs,
+        onError,
+        capture: () => {
+          captured.push(Date.now() - start);
+          blocked += options.captureTime ?? 0;
+          return options.persist ?? (async () => {});
+        }
+      });
+      for (let typed = 0; typed < ms; typed += 100) {
+        scheduler.schedule();
+        await vi.advanceTimersByTimeAsync(100);
+      }
+      return { captured, scheduler, onError };
+    }
+    afterEach(() => vi.restoreAllMocks());
+
+    it('saves at the longest wait after the first unsaved edit', async () => {
+      const { captured, scheduler } = await typeFor(10_000);
+      expect(captured).toEqual([3000, 6000, 9000]);
+      await vi.advanceTimersByTimeAsync(SAVE_DEBOUNCE_MS);
+      expect(captured).toHaveLength(4);
+      expect(scheduler.pending).toBe(false);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(captured).toHaveLength(4);
+    });
+
+    it('waits as long again for the edits made during a save', async () => {
+      const { captured } = await typeFor(10_000, {
+        persist: () => new Promise((resolve) => setTimeout(resolve, 250))
+      });
+      expect(captured).toEqual([3000, 6000, 9000]);
+    });
+
+    it('keeps one save waiting when saving takes longer than the wait', async () => {
+      const { captured } = await typeFor(16_000, {
+        persist: () => new Promise((resolve) => setTimeout(resolve, 7000))
+      });
+      expect(captured).toEqual([3000, 10_000]);
+    });
+
+    it.each([
+      ['captured', { captureTime: 700 }],
+      [
+        'stored',
+        { persist: () => new Promise<void>((done) => setTimeout(done, 700)) }
+      ]
+    ])('saves a note that is slow to be %s less often', async (_, slow) => {
+      const { captured } = await typeFor(20_000, slow);
+      expect(captured[0]).toBe(3000);
+      expect(captured[2] - captured[1]).toBe(7000);
+    });
+
+    it('waits no longer than the limit, however slow a save was', async () => {
+      const { captured } = await typeFor(40_000, { captureTime: 60_000 });
+      expect(captured).toEqual([3000, 13_000, 23_000, 33_000]);
+    });
+
+    it('does not repeat a failing save faster than it saves', async () => {
+      const { captured, scheduler, onError } = await typeFor(7000, {
+        persist: () => Promise.reject(new Error('disk full'))
+      });
+      expect(captured).toEqual([3000, 6000]);
+      await vi.advanceTimersByTimeAsync(SAVE_DEBOUNCE_MS);
+      expect(captured).toHaveLength(3);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(captured).toHaveLength(3);
+      expect(onError).toHaveBeenCalledTimes(3);
+      expect(scheduler.pending).toBe(true);
+    });
+
+    it('never waits shorter than the chosen delay', async () => {
+      const { captured } = await typeFor(11_000, { delayMs: () => 5000 });
+      expect(captured).toEqual([5000, 10_000]);
+    });
+  });
 });
 
 function deferred<T>() {

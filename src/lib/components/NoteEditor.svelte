@@ -1591,7 +1591,8 @@
       // Mirror the new modified timestamp in every window's cache so the
       // metadata panel reflects the save without a tree refetch.
       markNoteSaved(capturedNoteId);
-      if (updateStatus) savingState = 'saved';
+      if (updateStatus)
+        savingState = saveScheduler.pending ? 'pending' : 'saved';
     };
   }
 

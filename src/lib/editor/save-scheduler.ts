@@ -11,6 +11,12 @@ import {
 } from './suspend-flush';
 
 export const SAVE_DEBOUNCE_MS = 800;
+/** Someone who types without a pause has unsaved edits no longer than this. */
+const LONGEST_WAIT_MS = 3000;
+/** A save holds up the typing in a long note, so there the longest wait is
+ *  this many times what the last save took, up to the limit. */
+const WAIT_PER_SAVE_TIME = 10;
+const WAIT_LIMIT_MS = 10_000;
 
 /** One pending-save contract for debounce, suspend, and component teardown.
  * Capture runs synchronously; persistence runs in capture order. */
@@ -29,17 +35,30 @@ export function createSaveScheduler(options: {
   delayMs?: () => number;
   onError?: (error: unknown) => void;
 }) {
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  /** Runs from the first edit that no save has taken in. */
+  let longestTimer: ReturnType<typeof setTimeout> | undefined;
+  /** How long the last save took, from its capture on, without the time it
+   *  waited for the one before. */
+  let saveTime = 0;
   let pending = false;
   let disposed = false;
   let captureVersion = 0;
   let saveTail: Promise<void> = Promise.resolve();
   let saving = 0;
   let failures = 0;
+  function stopTimers() {
+    clearTimeout(timer);
+    clearTimeout(longestTimer);
+    timer = longestTimer = undefined;
+  }
   function cancel() {
-    if (timer !== null) clearTimeout(timer);
-    timer = null;
+    stopTimers();
     pending = false;
+  }
+  function longestWait() {
+    const wait = Math.max(LONGEST_WAIT_MS, saveTime * WAIT_PER_SAVE_TIME);
+    return Math.min(wait, WAIT_LIMIT_MS);
   }
   const flush = () => save(true);
   /** Save the edits made so far. `flush` also waits for those made meanwhile,
@@ -53,6 +72,7 @@ export function createSaveScheduler(options: {
       cancel();
       if (shouldSave) {
         const version = ++captureVersion;
+        const captureStart = performance.now();
         let persist: (() => Promise<void>) | null;
         try {
           // Capture before the first await so teardown may release the document.
@@ -65,14 +85,22 @@ export function createSaveScheduler(options: {
         }
         if (persist) {
           const save = persist;
+          const captureTime = performance.now() - captureStart;
+          let start = 0;
           saving += 1;
           saveTail = saveTail
             .catch(() => {})
-            .then(save)
+            .then(() => {
+              start = performance.now();
+              return save();
+            })
             .then(() => {
               if (noteId) clearSaveFailure(noteId);
             })
-            .finally(() => (saving -= 1))
+            .finally(() => {
+              saving -= 1;
+              saveTime = captureTime + performance.now() - start;
+            })
             .catch((error) => {
               failures += 1;
               if (!disposed && version === captureVersion) pending = true;
@@ -97,29 +125,31 @@ export function createSaveScheduler(options: {
   }
   function schedule() {
     if (disposed || !options.canSave()) return;
-    cancel();
+    clearTimeout(timer);
     pending = true;
     try {
       options.checkpoint?.();
     } catch (error) {
       options.onError?.(error);
     }
-    timer = setTimeout(autosave, options.delayMs?.() ?? SAVE_DEBOUNCE_MS);
+    const delay = options.delayMs?.() ?? SAVE_DEBOUNCE_MS;
+    timer = setTimeout(autosave, delay);
+    longestTimer ??= setTimeout(autosave, Math.max(delay, longestWait()));
   }
   /** While a save waits for the vault, the edits after it stay in the editor
-   *  and go into one save once it is made. */
+   *  and go into one save once it is made. Those made during this save have
+   *  timers of their own. */
   function autosave() {
-    timer = null;
-    if (!saving) return void flush().catch(() => {});
+    stopTimers();
+    if (!saving) return void flushOnce().catch(() => {});
     void saveTail
       .catch(() => {})
-      .then(() => (pending ? flush() : undefined))
+      .then(() => (pending ? flushOnce() : undefined))
       .catch(() => {});
   }
   function saveNow(): Promise<void> {
     if (!disposed && options.canSave()) {
-      if (timer !== null) clearTimeout(timer);
-      timer = null;
+      stopTimers();
       pending = true;
     }
     return flush();
