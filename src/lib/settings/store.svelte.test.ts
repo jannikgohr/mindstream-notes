@@ -518,6 +518,22 @@ describe('native-only entries', () => {
     });
   });
 
+  it.each([true, false])(
+    'shows the update scan on a phone only if it runs there: %s',
+    (available) => {
+      Object.defineProperty(window.navigator, 'userAgent', {
+        value: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36',
+        configurable: true
+      });
+      settings.values['about.updateScanAvailable'] = available;
+      inApp(() => {
+        expect(isVisible(schemaSetting('about.scanForUpdates')!)).toBe(
+          available
+        );
+      });
+    }
+  );
+
   // The agreed list. Dropping a flag here puts a control back in the browser
   // that can do nothing there.
   it.each([

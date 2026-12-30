@@ -13,8 +13,7 @@
     shownNotifications,
     dropShareInviteNotifications,
     scanForShareInviteNotifications,
-    scanForUpdateNotifications,
-    UPDATE_RESCAN_INTERVAL_MS
+    startUpdateScans
   } from './store.svelte';
   import LazyNotificationWidget from './LazyNotificationWidget.svelte';
 
@@ -89,11 +88,7 @@
   }
 
   onMount(() => {
-    void scanForUpdateNotifications();
-    const updateRescan = setInterval(
-      () => void scanForUpdateNotifications(true),
-      UPDATE_RESCAN_INTERVAL_MS
-    );
+    const stopUpdateScans = startUpdateScans();
     void scanForShareInviteNotifications();
     // The server says when an invitation arrives or goes away, so the list
     // does not wait for a restart. A browser hears it after each sync.
@@ -112,7 +107,7 @@
     document.addEventListener('keydown', handleKeydown);
     return () => {
       stopSession();
-      clearInterval(updateRescan);
+      stopUpdateScans();
       void unlistenInvitations.then((unlisten) => unlisten());
       document.removeEventListener(
         'pointerdown',

@@ -2,20 +2,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const {
   isTauri,
-  isMobile,
   getSettingValue,
   checkForAvailableUpdate,
   installAvailableUpdate
 } = vi.hoisted(() => ({
   isTauri: vi.fn(),
-  isMobile: vi.fn(),
   getSettingValue: vi.fn(),
   checkForAvailableUpdate: vi.fn(),
   installAvailableUpdate: vi.fn()
 }));
 
 vi.mock('$lib/api/core', () => ({ isTauri }));
-vi.mock('$lib/platform', () => ({ isMobile }));
 vi.mock('$lib/settings/store.svelte', () => ({ getSettingValue }));
 vi.mock('$lib/updater', () => ({
   checkForAvailableUpdate,
@@ -33,24 +30,17 @@ beforeEach(() => {
   notificationState.items = [];
   notificationState.updateScanPending = false;
   isTauri.mockReset().mockReturnValue(true);
-  isMobile.mockReset().mockReturnValue(false);
   getSettingValue.mockReset().mockReturnValue(true);
   checkForAvailableUpdate.mockReset().mockResolvedValue(null);
   installAvailableUpdate.mockReset().mockResolvedValue(undefined);
 });
 
-describe('scanForUpdateNotifications (Tauri desktop)', () => {
+describe('scanForUpdateNotifications (Tauri)', () => {
   it('does nothing when the scan-for-updates setting is off', async () => {
     getSettingValue.mockReturnValue(false);
     await scanForUpdateNotifications(true);
     expect(checkForAvailableUpdate).not.toHaveBeenCalled();
     expect(notificationState.updateScanPending).toBe(false);
-  });
-
-  it('skips on mobile even inside Tauri', async () => {
-    isMobile.mockReturnValue(true);
-    await scanForUpdateNotifications(true);
-    expect(checkForAvailableUpdate).not.toHaveBeenCalled();
   });
 
   it('clears stale update notifications when nothing is available', async () => {

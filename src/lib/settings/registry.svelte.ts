@@ -31,6 +31,7 @@ import {
   TrayIconStyle
 } from '$lib/api/desktop-settings';
 import { isTauri } from '$lib/api/core';
+import { installSource } from '$lib/api/system';
 import { openExternalUrl } from '$lib/api/external-url';
 import { getPlatform, isMobile } from '$lib/platform';
 import {
@@ -92,6 +93,14 @@ export const SETTING_BINDINGS: Record<string, Binding> = {
       if (!autostartAvailable()) return;
       await setStartOnLogin(v === true);
     }
+  },
+  // Not a setting: decides whether `about.scanForUpdates` shows. On a phone
+  // only an APK install scans, see `checkForAvailableUpdate`.
+  'about.updateScanAvailable': {
+    hydrate: 'on-demand',
+    get: async () =>
+      isTauri() && (!isMobile() || (await installSource()) === 'sideload'),
+    set: async () => {}
   },
   'general.closeToTray': {
     document: 'desktop',

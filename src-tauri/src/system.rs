@@ -54,6 +54,10 @@ fn detect() -> InstallSource {
 
 #[cfg(target_os = "android")]
 fn detect() -> InstallSource {
+    // The package manager calls a `tauri android dev` install a sideload too.
+    if tauri::is_dev() {
+        return InstallSource::Unknown;
+    }
     match android::installer_package() {
         Ok(Some(installer)) if installer == "com.android.vending" => InstallSource::GooglePlay,
         Ok(_) => InstallSource::Sideload,

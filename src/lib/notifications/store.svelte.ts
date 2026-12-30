@@ -1,11 +1,10 @@
 import { isTauri } from '$lib/api/core';
 import { browserStorageEnabled } from '$lib/browser/commands';
-import { isMobile } from '$lib/platform';
 import { getSettingValue } from '$lib/settings/store.svelte';
 import type { AppNotification, NotificationKind } from './types';
 import type { AvailableUpdate } from '$lib/updater';
 
-export const UPDATE_RESCAN_INTERVAL_MS = 60 * 60 * 1000;
+const UPDATE_RESCAN_INTERVAL_MS = 60 * 60 * 1000;
 
 interface NotificationState {
   items: AppNotification[];
@@ -74,7 +73,7 @@ export async function openNotification(id: string): Promise<void> {
 }
 
 export async function scanForUpdateNotifications(force = false): Promise<void> {
-  if (!isTauri() || isMobile()) return;
+  if (!isTauri()) return;
   if (!force && checkedForUpdatesThisSession) return;
   if (getSettingValue('about.scanForUpdates') !== true) return;
 
@@ -122,6 +121,16 @@ export async function scanForUpdateNotifications(force = false): Promise<void> {
   } finally {
     notificationState.updateScanPending = false;
   }
+}
+
+/** Scan now and every hour, until the returned function is called. */
+export function startUpdateScans(): () => void {
+  void scanForUpdateNotifications();
+  const rescan = setInterval(
+    () => void scanForUpdateNotifications(true),
+    UPDATE_RESCAN_INTERVAL_MS
+  );
+  return () => clearInterval(rescan);
 }
 
 /** Bumped when the account signs out, so a scan from before drops its
