@@ -1,4 +1,5 @@
-import { syncOnReturn } from '$lib/api/sync';
+import { syncOnLeave, syncOnReturn } from '$lib/api/sync';
+import { flushEditorSavesOnce } from '$lib/editor/suspend-flush';
 
 /** One return raises several events, within a few milliseconds. */
 const SAME_RETURN_MS = 50;
@@ -29,4 +30,25 @@ export function watchUserReturn(): () => void {
     window.removeEventListener('online', back);
     document.removeEventListener('visibilitychange', back);
   };
+}
+
+/**
+ * Have what the editors hold saved and sent when the app leaves the screen.
+ * A phone stops a hidden app or tab after a few seconds.
+ */
+export function watchUserLeave(): () => void {
+  const gone = async () => {
+    if (!document.hidden) return;
+    try {
+      await flushEditorSavesOnce();
+    } catch (error) {
+      console.warn('[sync] saving editors on leave failed', error);
+    }
+    if (!document.hidden) return;
+    await syncOnLeave().catch((error: unknown) =>
+      console.warn('[sync] on leave', error)
+    );
+  };
+  document.addEventListener('visibilitychange', gone);
+  return () => document.removeEventListener('visibilitychange', gone);
 }

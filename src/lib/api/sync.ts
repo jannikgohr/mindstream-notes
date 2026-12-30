@@ -80,6 +80,20 @@ export async function syncOnReturn(): Promise<void> {
   );
 }
 
+/** The app is no longer on screen, and may be stopped soon. With the setting
+ *  "Live" what is still to be sent goes up at once. */
+export async function syncOnLeave(): Promise<void> {
+  if (!isTauri()) {
+    const { browserSyncOnLeave } = await import('../browser/account');
+    browserSyncOnLeave();
+    return;
+  }
+  assertVoid(
+    await invokeTauri<unknown>(TauriCommandName.SyncOnLeave),
+    'sync_on_leave response'
+  );
+}
+
 /**
  * What the live-collab editor needs to join a note's room. `null` means
  * the note can't be joined yet — typically because it hasn't been pushed

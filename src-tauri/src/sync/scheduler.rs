@@ -29,7 +29,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, State};
-use tokio::sync::{Mutex, MutexGuard, Notify};
+use tokio::sync::{watch, Mutex, MutexGuard, Notify};
 use tokio::time::Instant;
 
 use crate::app_events::AppEvent;
@@ -79,6 +79,9 @@ pub struct SyncScheduler {
     /// Whether the last sync got everything through. After one that did not,
     /// changes wait for the tick: the server may be away or full.
     all_sent: AtomicBool,
+    /// The app left the screen and may be stopped soon, so the next sync for
+    /// a change does not wait. One such sync, or a return, ends it.
+    leaving: watch::Sender<bool>,
     pub(super) feed: FeedLink,
 }
 
@@ -96,6 +99,7 @@ impl SyncScheduler {
             wake: Notify::new(),
             server_reached: AtomicBool::new(false),
             all_sent: AtomicBool::new(false),
+            leaving: watch::Sender::new(false),
             feed: FeedLink::new(|| chrono::Utc::now().timestamp_millis()),
         }
     }
@@ -137,7 +141,10 @@ impl SyncScheduler {
     async fn next_sync(&self, tick: Instant, changes: Option<&LocalChanges>) -> bool {
         let due = async {
             match changes {
-                Some(changes) => changes.due().await,
+                Some(changes) => {
+                    changes.due(self.leaving.subscribe()).await;
+                    self.leaving.send_replace(false);
+                }
                 None => std::future::pending().await,
             }
         };
@@ -165,8 +172,15 @@ struct LocalChanges {
 impl LocalChanges {
     /// Resolves when a change should go up. One made before this was called
     /// and not waited for since counts from now.
-    async fn due(&self) {
+    async fn due(&self, mut leaving: watch::Receiver<bool>) {
         self.made.notified().await;
+        tokio::select! {
+            _ = self.settled() => {}
+            _ = leaving.wait_for(|leaving| *leaving) => {}
+        }
+    }
+
+    async fn settled(&self) {
         let first = Instant::now();
         loop {
             let settled = (Instant::now() + SETTLE).min(first + CHANGES_GAP);
@@ -375,7 +389,14 @@ pub fn set_sync_schedule(
 /// says so, see `src/lib/sync/user-return.ts`.
 #[tauri::command]
 pub fn sync_on_return(scheduler: State<'_, SyncScheduler>) {
+    scheduler.leaving.send_replace(false);
     scheduler.feed.user_is_back();
+}
+
+/// The app or its window left the screen, and the editors have saved.
+#[tauri::command]
+pub fn sync_on_leave(scheduler: State<'_, SyncScheduler>) {
+    scheduler.leaving.send_replace(true);
 }
 
 fn apply_sync_schedule(
@@ -531,6 +552,36 @@ mod tests {
         let started = Instant::now();
         assert!(scheduler.next_sync(started + HOUR, Some(&changes)).await);
         assert_eq!(started.elapsed(), SETTLE);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_change_does_not_wait_when_the_app_leaves_the_screen() {
+        let scheduler = SyncScheduler::new();
+        let mut changes = changes();
+        changes.not_before = Instant::now() + CHANGES_GAP;
+        let started = Instant::now();
+        let leave = async {
+            changes.made.notify_one();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            scheduler.leaving.send_replace(true);
+        };
+        let (for_changes, ()) =
+            tokio::join!(scheduler.next_sync(started + HOUR, Some(&changes)), leave);
+        assert!(for_changes);
+        assert_eq!(started.elapsed(), Duration::from_secs(1));
+
+        // That was the one sync for it.
+        let started = Instant::now();
+        changes.not_before = started + CHANGES_GAP;
+        changes.made.notify_one();
+        assert!(scheduler.next_sync(started + HOUR, Some(&changes)).await);
+        assert_eq!(started.elapsed(), CHANGES_GAP);
+
+        // With nothing to send, leaving makes no sync.
+        scheduler.leaving.send_replace(true);
+        let started = Instant::now();
+        assert!(!scheduler.next_sync(started + HOUR, Some(&changes)).await);
+        assert_eq!(started.elapsed(), HOUR);
     }
 
     #[test]

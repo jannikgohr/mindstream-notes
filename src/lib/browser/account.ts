@@ -166,7 +166,7 @@ export const browserAccount = {
    * speaks another protocol, or that ended the session.
    */
   async syncOnce(): Promise<SyncReport> {
-    asked = false;
+    asked = leaving = false;
     const started = Date.now();
     lastTry = started;
     // What is on screen goes up, not what the last save held. The worker
@@ -243,6 +243,9 @@ let lastTry = 0;
 let lastSync = 0;
 /** The user came back, and no sync has started since. */
 let asked = false;
+/** The tab was hidden and may be stopped soon, so the next sync for a change
+ *  does not wait. One sync, or a return, ends it. */
+let leaving = false;
 /** The last sync got everything through. After one that did not, changes wait for the tick: the server may be away or full. */
 let allSent = false;
 
@@ -276,8 +279,15 @@ onBrowserVaultChange(() => {
  * answered by it, so they make at most three times as many as the schedule.
  */
 export function browserSyncOnReturn(): void {
+  leaving = false;
   if (!schedule.enabled) return;
   asked = true;
+  plan();
+}
+
+/** The tab was hidden, and the editors have saved. */
+export function browserSyncOnLeave(): void {
+  leaving = true;
   plan();
 }
 
@@ -302,7 +312,7 @@ function plan() {
       unsent.last + SETTLE_MS,
       unsent.first + CHANGES_GAP_MS
     );
-    at = Math.min(at, Math.max(settled, notBefore));
+    at = Math.min(at, leaving ? now : Math.max(settled, notBefore));
   }
   clearTimeout(timer);
   timer = setTimeout(run, at - now, at < tick, generation);

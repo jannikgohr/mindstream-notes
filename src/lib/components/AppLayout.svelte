@@ -27,7 +27,7 @@
   import { setNativeHotkeyDisplays } from '$lib/api/hotkeys';
   import { isMainWindow } from '$lib/api/window';
   import { setSyncSchedule } from '$lib/api/sync';
-  import { watchUserReturn } from '$lib/sync/user-return';
+  import { watchUserLeave, watchUserReturn } from '$lib/sync/user-return';
   import LazyRootSingletons from '$lib/components/LazyRootSingletons.svelte';
   import ImportProgressOverlay from '$lib/components/ImportProgressOverlay.svelte';
   import { installImportActivityBridge } from '$lib/storage/import-activity-bridge';
@@ -241,6 +241,7 @@
       // unreachable (and clear it on the next successful sync).
       const teardownSyncStatus = installSyncStatusBridge();
       const stopWatchingReturns = watchUserReturn();
+      const stopWatchingLeaves = watchUserLeave();
       // Items a sync could not read: the file tree's marks and the notice.
       const teardownQuarantine = installQuarantineBridge();
       // An invite link clicked outside the app, now or to start it.
@@ -258,6 +259,7 @@
         stopShortcutOwnership();
         teardownSyncStatus();
         stopWatchingReturns();
+        stopWatchingLeaves();
         teardownQuarantine();
         teardownOpenedLinks();
         void teardownGlobalShortcuts();
