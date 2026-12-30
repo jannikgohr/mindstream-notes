@@ -322,6 +322,30 @@ test('a PDF opens fitted to the width of a phone', async ({ page }) => {
   expect(x + width).toBeLessThanOrEqual(412);
 });
 
+test('a narrow phone reaches every handwriting tool', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto('/');
+  await page
+    .getByRole('button', { name: 'Show everything you can create' })
+    .click();
+  await page
+    .getByRole('dialog', { name: 'Create' })
+    .getByRole('button', { name: 'New handwritten note', exact: true })
+    .click();
+  await page.getByRole('dialog').getByRole('textbox').fill('Sketch');
+  await page.keyboard.press('Enter');
+
+  // Clicks, because a button under another one is still visible.
+  await page.getByRole('button', { name: 'Ink settings' }).click();
+  const menu = page.getByRole('menu', { name: 'Ink settings' });
+  await expect(menu.getByText('Recognized text')).toBeInViewport({ ratio: 1 });
+  await page.getByRole('button', { name: 'Ink settings' }).click();
+  await page.getByRole('button', { name: 'Pages', exact: true }).click();
+  await expect(
+    page.getByRole('region', { name: 'Pages', exact: true })
+  ).toBeVisible();
+});
+
 test.describe('on a tablet', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 

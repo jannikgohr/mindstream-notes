@@ -58,6 +58,34 @@ A new sheet, dialog or menu that the mobile shell can show needs the helper.
 Back inside a focused text field first hides the keyboard. The WebView does
 that, not us.
 
+## A folder that goes while it is open
+
+Another device can put the open folder in the trash, delete it, move it or end
+its share. A list left in it would create notes in the trash. `whenFoldersGo`
+is the one rule, for the phone, the tablet and the desktop tree's name field:
+
+- The list goes up to the nearest folder its view still has, else to the view's
+  root, and one toast names the folder that is gone. Every Back level follows.
+  Levels that show the same afterwards become one, or a Back would do nothing.
+- A note open from the folder stays open. The list under or beside it moves.
+- An open name sheet keeps the typed name and says where it creates now. In
+  Shared it closes when no folder is left, since its root takes no notes.
+- A sync can take a folder's row out and put it back, so a missing row counts
+  only once the sync and the reload after it have ended. A folder in the trash
+  counts at once.
+
+## Where a list was scrolled to
+
+A phone unmounts the list under a note, so `state.svelte.ts` keeps a place for
+each list and `rowWindow` brings the list back to it.
+
+- The place is the rows that were in view, not only a scroll position. A sync
+  may have added rows above them, and the first of them may be gone.
+- The note last opened doesn't count as one of those rows. Editing it moves it
+  to the top of a list sorted by date, and the list would follow it there.
+- Going forward into a folder or another bucket forgets the place of the list
+  it opens, so that one starts at its top. Only Back returns to a place.
+
 ## Note list toolbar
 
 Plugin views come first: tab views (Graph), then sidebar views (Journal).

@@ -19,6 +19,7 @@ vi.mock('./core', async (importOriginal) => ({
   invokeTauri
 }));
 
+import { toasts } from '$lib/components/toast.svelte';
 import { openExternalUrl } from './external-url';
 
 let windowOpen: MockInstance<typeof window.open>;
@@ -62,13 +63,18 @@ describe('openExternalUrl', () => {
     );
   });
 
-  it('logs instead of throwing when the browser cannot be opened', async () => {
+  it('names the link that nothing could open', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    invokeTauri.mockRejectedValue(new Error('denied'));
-    await expect(
-      openExternalUrl('https://example.com/')
-    ).resolves.toBeUndefined();
-    expect(warn).toHaveBeenCalled();
+    invokeTauri.mockRejectedValue('No Activity found to handle Intent');
+    await openExternalUrl('zotero://select/items/1');
+    expect(toasts.items).toMatchObject([
+      {
+        variant: 'error',
+        message:
+          "Couldn't open the link “zotero://select/items/1”. This device may have no app for it."
+      }
+    ]);
+    toasts.items.length = 0;
     warn.mockRestore();
   });
 });

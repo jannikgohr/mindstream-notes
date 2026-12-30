@@ -30,6 +30,8 @@ export type Draft = {
   share?: boolean;
   /** Back after a failure while the user was elsewhere: takes no focus. */
   unfocused?: boolean;
+  /** Its folder went while the user was typing, and this is another one. */
+  moved?: boolean;
 };
 
 export type Rename = {

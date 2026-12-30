@@ -71,7 +71,18 @@ import {
   type WikilinkBridge
 } from './plugins';
 import { crepeLabels } from './crepe-labels';
+import { mobileToolbarRoom } from './mobile-toolbar-room';
 import { useNoteLinkRules } from './note-link-schema';
+
+/** `px` on every side. The toolbar comes and goes while the editor stays. */
+const aboveToolbar = (px: number) => ({
+  top: px,
+  right: px,
+  left: px,
+  get bottom() {
+    return px + mobileToolbarRoom();
+  }
+});
 
 export interface CrepeSetupOptions {
   /** Mount point; Crepe owns the DOM under it. */
@@ -293,7 +304,10 @@ export function buildCrepe(opts: CrepeSetupOptions): Crepe {
   crepe.editor.config((ctx) => {
     ctx.update(editorViewOptionsCtx, (prev) => ({
       ...prev,
-      dispatchTransaction: dispatchReselectOncePerFrame()
+      dispatchTransaction: dispatchReselectOncePerFrame(),
+      // ProseMirror's own values, plus what the phone's toolbar covers.
+      scrollThreshold: aboveToolbar(0),
+      scrollMargin: aboveToolbar(5)
     }));
 
     // The entries of the code block's language picker. Crepe's own `languages`

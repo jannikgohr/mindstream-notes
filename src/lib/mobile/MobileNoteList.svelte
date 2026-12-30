@@ -70,7 +70,10 @@
     tagFilter
   } from '$lib/stores/tag-filter.svelte';
   import ContextMenu from '$lib/components/ContextMenu.svelte';
-  import { nodeKey } from '$lib/components/file-explorer-helpers';
+  import {
+    nodeKey,
+    selectionKeyForItem
+  } from '$lib/components/file-explorer-helpers';
   import {
     drawnKey,
     rowList,
@@ -103,6 +106,8 @@
     clearMobileBatchSelection,
     isFavourite,
     isMobileBatchSelected,
+    listKey,
+    listPlaces,
     mobileBatchSelection,
     mobileState,
     setCurrentFolder,
@@ -267,7 +272,15 @@
       ].join('\n'),
     // A fling can move on before the browser ends the press, and tells only
     // the row pressed. Without it a long press would go on and select it.
-    keep: () => [pressed]
+    keep: () => [pressed],
+    places: {
+      kept: listPlaces,
+      list: () => listKey(mobileState.view, mobileState.currentFolderId),
+      // Editing a note moves it to the top of a list sorted by date.
+      ignore: () =>
+        ui.activeNoteId &&
+        selectionKeyForItem({ kind: 'note', id: ui.activeNoteId })
+    }
   });
   const visibleItems = $derived<MobileBatchItem[]>(
     visible.map((node) => ({ kind: node.kind, id: node.id }))

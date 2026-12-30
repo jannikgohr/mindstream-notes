@@ -26,6 +26,7 @@
    * out is a signature made with a key derived from it. And we never
    * persist it.
    */
+  import { onMount } from 'svelte';
   import {
     parseInviteLink,
     sameServer,
@@ -53,6 +54,7 @@
   } from '$lib/api/auth.svelte';
   import { type SyncReport } from '$lib/api/sync';
   import { isTauri } from '$lib/api/core';
+  import { listen, TauriEventName } from '$lib/api/events';
   import { browserStorageEnabled } from '$lib/browser/commands';
   import { hostingServer, type HostingServer } from '$lib/browser/server';
   import { normalizeServerUrl } from '$lib/api/server-urls';
@@ -432,6 +434,16 @@
       busy = false;
     }
   }
+
+  // The next sync may start elsewhere: on the schedule, or from the notice.
+  onMount(() => {
+    const listening = listen(TauriEventName.SyncCompleted, ({ report }) => {
+      if (syncError === null) return;
+      syncError = null;
+      lastReport = report;
+    });
+    return () => void listening.then((unlisten) => unlisten());
+  });
 
   async function triggerSync() {
     if (syncing) return;

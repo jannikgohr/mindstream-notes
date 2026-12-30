@@ -2,6 +2,8 @@
  * A Folio editor on one note: the core, built to Wasm, owns the document,
  * and a CodeMirror view shows it.
  */
+import { EditorView } from '@codemirror/view';
+import { mobileToolbarRoom } from '../mobile-toolbar-room';
 import {
   attachFolio,
   createFolio,
@@ -12,7 +14,12 @@ import {
 
 export interface FolioSessionOptions extends Omit<
   CreateOptions,
-  'state' | 'markdown' | 'mentions' | 'uncheckedLinks' | 'hostKeys'
+  | 'state'
+  | 'markdown'
+  | 'mentions'
+  | 'uncheckedLinks'
+  | 'hostKeys'
+  | 'extensions'
 > {
   /** The note's stored state. Folio seeds an empty one from `markdown`,
    *  alike on every device. */
@@ -27,7 +34,10 @@ const fixed = {
   // Shortcuts are the hotkey bus's, whose bindings the user can change.
   hostKeys: true,
   // The handle is a grip only; `/` adds blocks.
-  blockAdd: false
+  blockAdd: false,
+  extensions: EditorView.scrollMargins.of(() => ({
+    bottom: mobileToolbarRoom()
+  }))
 } as const;
 
 export async function createFolioSession(

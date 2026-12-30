@@ -291,6 +291,8 @@
   let unsubSession: (() => void) | null = null;
   let editorListener: EditorListener | null = null;
   let mobileToolbar = $state(false);
+  /** Where a toolbar over the canvas ends, which takes two rows on a phone. */
+  let toolbarBottom = 0;
   let zoomMenuOpen = $state(false);
   let toolbarMenuOpen = $state<'style' | 'selection' | 'settings' | null>(null);
   useNavOverlay(
@@ -775,6 +777,13 @@
   });
   const setupCollabProvider = collabSession.setup;
 
+  function measureToolbar() {
+    toolbarBottom =
+      mobileToolbar && toolbarEl
+        ? toolbarEl.offsetTop + toolbarEl.offsetHeight
+        : 0;
+  }
+
   function resizeCanvas() {
     if (!canvasHostEl || !canvasEl) return;
     const rect = canvasHostEl.getBoundingClientRect();
@@ -785,6 +794,7 @@
       settledLayer.release();
       return;
     }
+    measureToolbar();
     // Also runs when the window comes back, and a browser may have dropped
     // canvas contents while it was away.
     settledLayer.invalidate();
@@ -807,7 +817,7 @@
       Object.assign(
         view,
         resizeView(view, { width: rect.width, height: rect.height }, layout, {
-          mobileToolbar
+          toolbarBottom
         })
       );
     }
@@ -841,11 +851,11 @@
   }
 
   function clampView() {
-    Object.assign(view, viewClamp(view, layout, { mobileToolbar }));
+    Object.assign(view, viewClamp(view, layout, { toolbarBottom }));
   }
 
   function fitWidth() {
-    Object.assign(view, fitWidthView(view, layout, { mobileToolbar }));
+    Object.assign(view, fitWidthView(view, layout, { toolbarBottom }));
   }
 
   function canvasBackdropColor(): string {
@@ -2135,7 +2145,7 @@
   }
 
   function setInkZoom(value: number) {
-    Object.assign(view, zoomToScale(view, layout, value, { mobileToolbar }));
+    Object.assign(view, zoomToScale(view, layout, value, { toolbarBottom }));
     scheduleDraw();
     updateLiveInkOverlayStyle();
     zoomMenuOpen = false;
@@ -2678,10 +2688,11 @@
     pageBackground = settings.pageBackground ?? 'clear';
     refreshFromDoc();
     if (allowPageEditing && memory?.inkPlace) {
+      measureToolbar();
       Object.assign(
         view,
         viewAtPlace(memory.inkPlace, layoutForPages(documentPages), {
-          mobileToolbar
+          toolbarBottom
         })
       );
       viewInitialized = true;
@@ -2953,7 +2964,11 @@
 
 {#snippet inkToolbar(dense: boolean, className: string)}
   <Toolbar {dense} aria-label={tUi('ink.toolbar.label')} class={className}>
-    <div class="flex min-w-0 flex-1 items-center gap-0.5">
+    <div
+      class="flex min-w-0 flex-1 items-center gap-0.5 {dense
+        ? ''
+        : 'flex-wrap'}"
+    >
       {#if onBack}<ToolbarButton
           aria-label={tUi('ink.pdf.read')}
           title={tUi('ink.pdf.read')}
@@ -2993,7 +3008,9 @@
 
       <ToolbarSeparator />
 
-      <div class="relative shrink-0">
+      <!-- On a phone the menu hangs from the whole toolbar: from this button it
+           would run past the window's edge. -->
+      <div class="shrink-0 {dense ? 'relative' : ''}">
         <ToolbarButton
           bind:ref={styleMenuButton}
           wide
@@ -3124,166 +3141,175 @@
         {/if}
       </div>
 
-      <ToolbarSeparator />
-
-      <div class="flex shrink-0 items-center gap-0.5">
-        <ToolbarButton
-          aria-label={tUi('ink.toolbar.undo')}
-          title={tUi('ink.toolbar.undo')}
-          disabled={isTrashed || !doc || undoDepth === 0}
-          onclick={undo}
-        >
-          <Undo2 aria-hidden="true" />
-        </ToolbarButton>
-        <ToolbarButton
-          aria-label={tUi('ink.toolbar.redo')}
-          title={tUi('ink.toolbar.redo')}
-          disabled={isTrashed || !doc || redoDepth === 0}
-          onclick={redo}
-        >
-          <Redo2 aria-hidden="true" />
-        </ToolbarButton>
-      </div>
-
-      {#if hasSelection || hasSelectionClipboard}
-        <ToolbarSeparator />
-        <ToolbarCollapseWhenOverflow
-          class="items-center gap-0.5"
-          margin={6}
-          expanded={selectionActionsExpanded}
-          collapsed={selectionActionsCollapsed}
-        />
-      {/if}
-
-      <div class="ml-auto flex shrink-0 items-center gap-0.5 pl-2">
-        <ToolbarSeparator />
-        <div class="relative shrink-0">
+      {#snippet laterTools()}
+        <div class="flex shrink-0 items-center gap-0.5">
           <ToolbarButton
-            bind:ref={settingsMenuButton}
-            active={toolbarMenuOpen === 'settings'}
-            aria-label={tUi('ink.toolbar.settings')}
-            title={tUi('ink.toolbar.settings')}
-            aria-haspopup="menu"
-            aria-expanded={toolbarMenuOpen === 'settings'}
-            onclick={() => toggleToolbarMenu('settings')}
+            aria-label={tUi('ink.toolbar.undo')}
+            title={tUi('ink.toolbar.undo')}
+            disabled={isTrashed || !doc || undoDepth === 0}
+            onclick={undo}
           >
-            <Settings2 aria-hidden="true" />
+            <Undo2 aria-hidden="true" />
           </ToolbarButton>
-
-          {#if toolbarMenuOpen === 'settings'}
-            <div
-              bind:this={settingsMenuEl}
-              role="menu"
-              class="absolute right-0 top-full z-50 mt-1 min-w-52 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-lg"
-              aria-label={tUi('ink.toolbar.settings')}
-            >
-              <button
-                type="button"
-                role="menuitem"
-                class="flex h-8 w-full items-center justify-between gap-3 rounded-sm px-2 text-left text-sm hover:bg-accent hover:text-accent-foreground"
-                use:tooltip={`${tUi('ink.toolbar.eraserMode')}: ${tValue('editor.ink.eraserMode', eraserMode)}`}
-                aria-label={`${tUi('ink.toolbar.eraserMode')}: ${tValue('editor.ink.eraserMode', eraserMode)}`}
-                onclick={cycleEraserMode}
-              >
-                <span>{tUi('ink.toolbar.eraserMode')}</span>
-                <span
-                  class="flex items-center gap-1.5 text-xs text-muted-foreground"
-                >
-                  <span>{tValue('editor.ink.eraserMode', eraserMode)}</span>
-                  {#if eraserMode === 'pixel'}
-                    <CircleDashed class="size-4" aria-hidden="true" />
-                  {:else}
-                    <Eraser class="size-4" aria-hidden="true" />
-                  {/if}
-                </span>
-              </button>
-              <button
-                type="button"
-                role="menuitemcheckbox"
-                class="flex h-8 w-full items-center justify-between gap-3 rounded-sm px-2 text-left text-sm hover:bg-accent hover:text-accent-foreground"
-                aria-checked={fingerDrawingAllowed}
-                use:tooltip={tUi('ink.toolbar.fingerDrawing')}
-                aria-label={tUi('ink.toolbar.fingerDrawing')}
-                onclick={toggleFingerDrawing}
-              >
-                <span>{tUi('ink.toolbar.fingerDrawing')}</span>
-                <span class="flex items-center text-muted-foreground">
-                  {#if fingerDrawingAllowed}
-                    <Pointer class="size-4" aria-hidden="true" />
-                  {:else}
-                    <PointerOff class="size-4" aria-hidden="true" />
-                  {/if}
-                </span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                class="flex h-8 w-full items-center justify-between gap-3 rounded-sm px-2 text-left text-sm hover:bg-accent hover:text-accent-foreground"
-                use:tooltip={`${tUi('ink.toolbar.pageTheme')}: ${tValue('editor.ink.pageTheme', pageThemeMode)}`}
-                aria-label={`${tUi('ink.toolbar.pageTheme')}: ${tValue('editor.ink.pageTheme', pageThemeMode)}`}
-                onclick={cyclePageTheme}
-              >
-                <span>{tUi('ink.toolbar.pageTheme')}</span>
-                <span class="flex items-center text-muted-foreground">
-                  {#if pageThemeMode === 'dark'}
-                    <MoonStar class="size-4" aria-hidden="true" />
-                  {:else if pageThemeMode === 'system'}
-                    <Monitor class="size-4" aria-hidden="true" />
-                  {:else}
-                    <Sun class="size-4" aria-hidden="true" />
-                  {/if}
-                </span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                class="flex h-8 w-full items-center justify-between gap-3 rounded-sm px-2 text-left text-sm hover:bg-accent hover:text-accent-foreground"
-                use:tooltip={`${tUi('ink.toolbar.pageBackground')}: ${tValue('editor.ink.pageBackground', pageBackground)}`}
-                aria-label={`${tUi('ink.toolbar.pageBackground')}: ${tValue('editor.ink.pageBackground', pageBackground)}`}
-                onclick={cyclePageBackground}
-              >
-                <span>{tUi('ink.toolbar.pageBackground')}</span>
-                <span class="flex items-center text-muted-foreground">
-                  {#if pageBackground === 'points'}
-                    <Grip class="size-4" aria-hidden="true" />
-                  {:else if pageBackground === 'lines'}
-                    <AlignJustify class="size-4" aria-hidden="true" />
-                  {:else if pageBackground === 'grid'}
-                    <Grid3x3 class="size-4" aria-hidden="true" />
-                  {:else}
-                    <Square class="size-4" aria-hidden="true" />
-                  {/if}
-                </span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                class="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-sm hover:bg-accent hover:text-accent-foreground"
-                onclick={() => {
-                  toolbarMenuOpen = null;
-                  recognizedTextOpen = true;
-                }}
-              >
-                <ScanText class="size-4" aria-hidden="true" />
-                <span>{tUi('ink.recognizedText.title')}</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                class="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-sm text-destructive hover:bg-destructive/10 disabled:pointer-events-none disabled:opacity-50"
-                disabled={isTrashed || strokeCount === 0}
-                onclick={() => {
-                  toolbarMenuOpen = null;
-                  void confirmClearCanvas();
-                }}
-              >
-                <Shredder class="size-4" aria-hidden="true" />
-                <span>{clearButtonLabel}</span>
-              </button>
-            </div>
-          {/if}
+          <ToolbarButton
+            aria-label={tUi('ink.toolbar.redo')}
+            title={tUi('ink.toolbar.redo')}
+            disabled={isTrashed || !doc || redoDepth === 0}
+            onclick={redo}
+          >
+            <Redo2 aria-hidden="true" />
+          </ToolbarButton>
         </div>
-      </div>
+
+        {#if hasSelection || hasSelectionClipboard}
+          <ToolbarSeparator />
+          <ToolbarCollapseWhenOverflow
+            class="items-center gap-0.5"
+            margin={6}
+            expanded={selectionActionsExpanded}
+            collapsed={selectionActionsCollapsed}
+          />
+        {/if}
+
+        <div class="ml-auto flex shrink-0 items-center gap-0.5 pl-2">
+          <ToolbarSeparator />
+          <div class="relative shrink-0">
+            <ToolbarButton
+              bind:ref={settingsMenuButton}
+              active={toolbarMenuOpen === 'settings'}
+              aria-label={tUi('ink.toolbar.settings')}
+              title={tUi('ink.toolbar.settings')}
+              aria-haspopup="menu"
+              aria-expanded={toolbarMenuOpen === 'settings'}
+              onclick={() => toggleToolbarMenu('settings')}
+            >
+              <Settings2 aria-hidden="true" />
+            </ToolbarButton>
+
+            {#if toolbarMenuOpen === 'settings'}
+              <div
+                bind:this={settingsMenuEl}
+                role="menu"
+                class="absolute right-0 top-full z-50 mt-1 w-max min-w-52 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+                aria-label={tUi('ink.toolbar.settings')}
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="flex h-8 w-full items-center justify-between gap-3 rounded-sm px-2 text-left text-sm hover:bg-accent hover:text-accent-foreground"
+                  use:tooltip={`${tUi('ink.toolbar.eraserMode')}: ${tValue('editor.ink.eraserMode', eraserMode)}`}
+                  aria-label={`${tUi('ink.toolbar.eraserMode')}: ${tValue('editor.ink.eraserMode', eraserMode)}`}
+                  onclick={cycleEraserMode}
+                >
+                  <span>{tUi('ink.toolbar.eraserMode')}</span>
+                  <span
+                    class="flex items-center gap-1.5 text-xs text-muted-foreground"
+                  >
+                    <span>{tValue('editor.ink.eraserMode', eraserMode)}</span>
+                    {#if eraserMode === 'pixel'}
+                      <CircleDashed class="size-4" aria-hidden="true" />
+                    {:else}
+                      <Eraser class="size-4" aria-hidden="true" />
+                    {/if}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  class="flex h-8 w-full items-center justify-between gap-3 rounded-sm px-2 text-left text-sm hover:bg-accent hover:text-accent-foreground"
+                  aria-checked={fingerDrawingAllowed}
+                  use:tooltip={tUi('ink.toolbar.fingerDrawing')}
+                  aria-label={tUi('ink.toolbar.fingerDrawing')}
+                  onclick={toggleFingerDrawing}
+                >
+                  <span>{tUi('ink.toolbar.fingerDrawing')}</span>
+                  <span class="flex items-center text-muted-foreground">
+                    {#if fingerDrawingAllowed}
+                      <Pointer class="size-4" aria-hidden="true" />
+                    {:else}
+                      <PointerOff class="size-4" aria-hidden="true" />
+                    {/if}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="flex h-8 w-full items-center justify-between gap-3 rounded-sm px-2 text-left text-sm hover:bg-accent hover:text-accent-foreground"
+                  use:tooltip={`${tUi('ink.toolbar.pageTheme')}: ${tValue('editor.ink.pageTheme', pageThemeMode)}`}
+                  aria-label={`${tUi('ink.toolbar.pageTheme')}: ${tValue('editor.ink.pageTheme', pageThemeMode)}`}
+                  onclick={cyclePageTheme}
+                >
+                  <span>{tUi('ink.toolbar.pageTheme')}</span>
+                  <span class="flex items-center text-muted-foreground">
+                    {#if pageThemeMode === 'dark'}
+                      <MoonStar class="size-4" aria-hidden="true" />
+                    {:else if pageThemeMode === 'system'}
+                      <Monitor class="size-4" aria-hidden="true" />
+                    {:else}
+                      <Sun class="size-4" aria-hidden="true" />
+                    {/if}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="flex h-8 w-full items-center justify-between gap-3 rounded-sm px-2 text-left text-sm hover:bg-accent hover:text-accent-foreground"
+                  use:tooltip={`${tUi('ink.toolbar.pageBackground')}: ${tValue('editor.ink.pageBackground', pageBackground)}`}
+                  aria-label={`${tUi('ink.toolbar.pageBackground')}: ${tValue('editor.ink.pageBackground', pageBackground)}`}
+                  onclick={cyclePageBackground}
+                >
+                  <span>{tUi('ink.toolbar.pageBackground')}</span>
+                  <span class="flex items-center text-muted-foreground">
+                    {#if pageBackground === 'points'}
+                      <Grip class="size-4" aria-hidden="true" />
+                    {:else if pageBackground === 'lines'}
+                      <AlignJustify class="size-4" aria-hidden="true" />
+                    {:else if pageBackground === 'grid'}
+                      <Grid3x3 class="size-4" aria-hidden="true" />
+                    {:else}
+                      <Square class="size-4" aria-hidden="true" />
+                    {/if}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-sm hover:bg-accent hover:text-accent-foreground"
+                  onclick={() => {
+                    toolbarMenuOpen = null;
+                    recognizedTextOpen = true;
+                  }}
+                >
+                  <ScanText class="size-4" aria-hidden="true" />
+                  <span>{tUi('ink.recognizedText.title')}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-sm text-destructive hover:bg-destructive/10 disabled:pointer-events-none disabled:opacity-50"
+                  disabled={isTrashed || strokeCount === 0}
+                  onclick={() => {
+                    toolbarMenuOpen = null;
+                    void confirmClearCanvas();
+                  }}
+                >
+                  <Shredder class="size-4" aria-hidden="true" />
+                  <span>{clearButtonLabel}</span>
+                </button>
+              </div>
+            {/if}
+          </div>
+        </div>
+      {/snippet}
+      {#if dense}
+        <ToolbarSeparator />
+        {@render laterTools()}
+      {:else}
+        <!-- Goes to a second row as a whole where the toolbar has no room. -->
+        <div class="flex min-w-0 grow items-center gap-0.5">
+          {@render laterTools()}
+        </div>
+      {/if}
     </div>
   </Toolbar>
 {/snippet}

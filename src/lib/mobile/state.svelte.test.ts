@@ -22,6 +22,9 @@ import {
   installMobileHistoryNav,
   isFavourite,
   isMobileBatchSelected,
+  leaveGoneFolders,
+  listKey,
+  listPlaces,
   mobileBatchSelection,
   mobileBatchKey,
   mobileState,
@@ -265,6 +268,46 @@ describe('history navigation', () => {
     expect(mobileState.view).toBe('home');
     expect(mobileState.currentFolderId).toBeNull();
     cleanup();
+  });
+
+  it('keeps the place of a list for back, not for opening it again', () => {
+    const place = { view: '', scrollTop: 900, keys: [], offset: 0 };
+    const cleanup = installMobileHistoryNav();
+    listPlaces.set(listKey('home', null), place);
+    setCurrentFolder('f1');
+    listPlaces.set(listKey('home', 'f1'), place);
+    navigateToEditor('n1');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(listPlaces.size).toBe(2);
+    setCurrentFolder('f1');
+    expect([...listPlaces.keys()]).toEqual([listKey('home', null)]);
+    cleanup();
+  });
+
+  it('every level leaves a folder that is gone, and back never does nothing', async () => {
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    const cleanup = installMobileHistoryNav();
+    setCurrentFolder('outer');
+    setCurrentFolder('gone');
+    navigateToEditor('n1');
+    const nearest = (_: string, id: string) => (id === 'gone' ? 'outer' : id);
+    expect(leaveGoneFolders({ nearest, nameOf: String })).toBe('gone');
+    expect(leaveGoneFolders({ nearest, nameOf: String })).toBeNull();
+    await Promise.resolve();
+    expect(back).toHaveBeenCalledTimes(1);
+    expect(mobileState.screen).toBe('editor');
+    expect(mobileState.currentFolderId).toBe('outer');
+
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(mobileState.screen).toBe('home');
+    expect(mobileState.currentFolderId).toBe('outer');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(mobileState.currentFolderId).toBeNull();
+    cleanup();
+    back.mockRestore();
   });
 
   it('a sidebar view takes the place of the list, and back walks out of it', () => {

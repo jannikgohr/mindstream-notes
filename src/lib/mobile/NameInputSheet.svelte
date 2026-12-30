@@ -41,6 +41,8 @@
     initialValue?: string;
     /** Confirm-button label. Defaults to the translated "Save". */
     submitLabel?: string;
+    /** A line above the buttons, for what changed while the sheet is open. */
+    notice?: string;
     /** Resolves to what to tell the user when the name could not be saved. */
     onSubmit: (name: string) => void | Promise<string | void>;
     onClose: () => void;
@@ -50,6 +52,7 @@
     placeholder,
     initialValue = '',
     submitLabel,
+    notice,
     onSubmit,
     onClose
   }: Props = $props();
@@ -71,6 +74,11 @@
   let saving = $state(false);
   let failure = $state<string | null>(null);
   let closed = false;
+  // What went wrong was about the place it was created in before.
+  $effect(() => {
+    void notice;
+    failure = null;
+  });
   const canSubmit = $derived(trimmed.length > 0 && !saving);
 
   onMount(() => {
@@ -169,12 +177,19 @@
       bind:ref={inputEl}
       bind:value
       placeholder={placeholder ?? title}
+      oninput={() => (failure = null)}
       onkeydown={onKeydown}
       readonly={saving}
       autocomplete="off"
       spellcheck="false"
       class="h-11 text-base"
     />
+    <p
+      class="text-sm text-muted-foreground wrap-anywhere empty:hidden"
+      role="status"
+    >
+      {notice}
+    </p>
     {#if failure !== null}
       <p class="text-sm text-destructive wrap-anywhere" role="alert">
         {failure}

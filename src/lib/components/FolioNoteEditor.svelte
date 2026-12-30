@@ -991,7 +991,7 @@
     {/if}
     <div
       bind:this={pane}
-      class="themed-scrollbar h-full w-full overflow-y-auto"
+      class="themed-scrollbar h-full w-full scroll-pb-[var(--mobile-toolbar-height)] overflow-y-auto"
       role="presentation"
       onscroll={keepAnchor}
       data-note-scroll="line"

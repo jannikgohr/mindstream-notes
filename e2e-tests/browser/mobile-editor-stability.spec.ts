@@ -104,3 +104,42 @@ test('switching to another note of the same kind remounts the editor', async ({
   ).toBeVisible();
   await expect(editor(page).getByText('browser fallback mode')).toHaveCount(0);
 });
+
+test('the line being typed stays above the floating toolbar', async ({
+  page
+}) => {
+  await page.goto('/');
+  await page
+    .getByRole('button', { name: /Welcome/ })
+    .first()
+    .click();
+  await editor(page).getByText('browser fallback mode').click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  for (let i = 0; i < 30; i++) {
+    await page.keyboard.type(`Line ${i}`);
+    await page.keyboard.press('Enter');
+  }
+  await page.keyboard.type('Last line');
+
+  const edges = async () => {
+    const lineEnd = await editor(page)
+      .getByText('Last line')
+      .evaluate((line) => {
+        const text = document.createRange();
+        text.selectNodeContents(line);
+        return text.getBoundingClientRect().bottom;
+      });
+    const toolbar = await page.getByRole('toolbar').boundingBox();
+    return { lineEnd, toolbar: toolbar!.y };
+  };
+  const last = await edges();
+  expect(last.lineEnd).toBeLessThanOrEqual(last.toolbar);
+
+  // A line further up is in view already, so typing in it moves nothing.
+  for (let i = 0; i < 8; i++) await page.keyboard.press('ArrowUp');
+  const before = await edges();
+  await page.keyboard.type('more ');
+  await expect(editor(page).getByText(/more/)).toBeVisible();
+  expect(await edges()).toEqual(before);
+});

@@ -99,6 +99,13 @@
     trashView,
     type DesktopNoteSource
   } from '$lib/stores/note-source.svelte';
+  import {
+    movePickTarget,
+    pickedInto,
+    reachesTop,
+    whenFoldersGo,
+    type PickTarget
+  } from '$lib/stores/gone-folders.svelte';
   import { trashPurgeCount } from '$lib/stores/trash-count.svelte';
   import TrashScopeTabs from './TrashScopeTabs.svelte';
   import { isBrowserDemo } from '$lib/browser/demo';
@@ -388,7 +395,6 @@
   let rename = $state<Rename | null>(null);
   let nameInput = $state<HTMLInputElement | null>(null);
   let pdfInput = $state<HTMLInputElement | null>(null);
-  let pdfImportParentId = $state<string | null>(null);
   let emptyTrashPending = $state(false);
   let emptyTrashAnimation = $state(0);
   let emptyTrashParticleCount = $state(0);
@@ -419,7 +425,7 @@
     if (!nameInput || !named || named.unfocused) return;
     queueMicrotask(() => {
       nameInput?.focus();
-      nameInput?.select();
+      if (!draft?.moved) nameInput?.select();
     });
   });
 
@@ -485,11 +491,14 @@
       }
     };
   }
-  let pdfImportFavourite = false;
+  let pdfImport: (PickTarget & { favourite: boolean }) | null = null;
   function startPdfImport(parentId: string | null) {
     if (!canStartDraft(parentId)) return;
-    pdfImportParentId = parentId;
-    pdfImportFavourite = source === 'favourites';
+    pdfImport = {
+      view: source === 'shared' ? 'shared' : 'home',
+      parentId,
+      favourite: source === 'favourites'
+    };
     if (pdfInput) pdfInput.value = '';
     pdfInput?.click();
   }
@@ -497,11 +506,17 @@
     const input = e.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = '';
+    const target = pdfImport ?? {
+      view: 'home' as const,
+      parentId: null,
+      favourite: false
+    };
+    pdfImport = null;
     if (!file) return;
-    const parentId = pdfImportParentId;
-    pdfImportParentId = null;
+    const parentId = pickedInto(target);
+    if (parentId === undefined) return;
     await importPdfs([file], parentId, async (id) => {
-      if (pdfImportFavourite)
+      if (target.favourite)
         await setNoteFavourite(id, true).catch((err) =>
           toastNameFailure(
             'fileTree.favouriteFailed',
@@ -582,10 +597,28 @@
     const left = draft;
     setTimeout(() => {
       if (!draft || draft !== left) return;
+      // A sync took its folder out, and it comes back or moves up.
+      const { parentId } = draft;
+      if (parentId && !reachesTop(parentId, tree.collectionsById)) return;
       if (!draftHasName(draft)) cancelDraft();
       else void commitDraft(true);
     }, 0);
   }
+
+  whenFoldersGo((ways) => {
+    movePickTarget(pdfImport, ways);
+    const from = draft?.parentId;
+    if (!draft || !from || (source !== 'home' && source !== 'shared'))
+      return null;
+    const parentId = ways.nearest(source, from);
+    if (parentId === from) return null;
+    if (parentId) openFolder(parentId);
+    draft =
+      parentId || source === 'home'
+        ? { ...draft, parentId, moved: true }
+        : null;
+    return from;
+  });
 
   function startRename(kind: 'note' | 'folder', id: string, current: string) {
     if (draft?.unfocused) draft = null;

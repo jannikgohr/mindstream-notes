@@ -28,7 +28,7 @@ const desktop: InkView = {
   panX: 0,
   panY: 0
 };
-const fit = { mobileToolbar: false };
+const fit = { toolbarBottom: 0 };
 
 describe('coordinate conversion', () => {
   it('round-trips a point through screen and back', () => {
@@ -115,11 +115,19 @@ describe('clampView', () => {
     expect(farLeft.panX).toBeGreaterThanOrEqual(desktop.width - contentW - 16);
   });
 
-  it('leaves more room at the top when the mobile toolbar overlays', () => {
-    const scrolledUp = { ...desktop, scale: 3, panY: 10_000 };
-    const plain = clampView(scrolledUp, layout, { mobileToolbar: false });
-    const mobile = clampView(scrolledUp, layout, { mobileToolbar: true });
-    expect(mobile.panY).toBeGreaterThanOrEqual(plain.panY);
+  it('lets the page out from under a toolbar over it, in one row or two', () => {
+    const scrolledUp = { ...desktop, scale: 0.3, panY: 10_000 };
+    const top = (toolbarBottom: number) =>
+      clampView(scrolledUp, layout, { toolbarBottom }).panY;
+    expect(top(58)).toBeGreaterThan(Math.max(58, top(0)));
+    expect(top(94)).toBeGreaterThan(94);
+
+    // All of a small document fits below the toolbar, but not centred.
+    const tall = { ...desktop, width: 200, height: 5000, scale: 0.3 };
+    const small = 5000 - 2 * clampView(tall, layout, fit).panY;
+    const phone = { ...tall, height: small + 140 };
+    expect(clampView(phone, layout, { toolbarBottom: 94 }).panY).toBe(110);
+    expect(clampView(phone, layout, fit).panY).toBeCloseTo(70);
   });
 
   it('does not disturb the window size', () => {
