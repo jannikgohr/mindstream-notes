@@ -151,7 +151,8 @@ export const browserAccount = {
 
   /** One sync, between the two events that say that one runs. */
   async sync(): Promise<SyncReport> {
-    if (++running === 1) await emit('sync-running', true);
+    running++;
+    await emit('sync-running', true);
     try {
       return await browserAccount.syncOnce();
     } finally {

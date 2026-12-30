@@ -209,7 +209,9 @@ export type TauriEvents = {
   'tree-pulled': boolean;
   /**
    * A sync started, or ended one way or the other. The end comes after
-   * whatever says how it went. Mirrors `app_events::AppEvent::SyncRunning`.
+   * whatever says how it went. In a browser syncs can overlap: each says its
+   * start, and the last one the end for all. Mirrors
+   * `app_events::AppEvent::SyncRunning`.
    */
   'sync-running': boolean;
   /**

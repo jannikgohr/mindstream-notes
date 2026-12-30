@@ -48,7 +48,9 @@ class PullProgress {
   /** A sync that started before the user did what brings the notes. In the
    *  browser the next one can overlap it, without an end in between. */
   #early: 'runs' | 'completed' | null = null;
-  #lastWentThrough = $state(false);
+  /** The syncs this window heard start that have yet to go through. */
+  #open = 0;
+  #caughtUp = $state(false);
   /** How the last sync since the sign-in ended. */
   #last = $state<'completed' | 'failed' | null>(null);
   /** `tree.loads` when a sync ended that the tree has yet to show. */
@@ -96,9 +98,10 @@ class PullProgress {
     return this.#running;
   }
 
-  /** The last sync went through, and this window has heard all it says. */
+  /** The last sync went through, and this window has heard all it says. False
+   *  when it was already running as this window opened. */
   get caughtUp(): boolean {
-    return !this.#running && this.#lastWentThrough;
+    return this.#caughtUp;
   }
 
   /** The last sync could not get what this device waits for. Holds while the
@@ -127,9 +130,12 @@ class PullProgress {
 
   running(running: boolean): void {
     if (running) {
-      this.#lastWentThrough = false;
-      this.#before = tree.ready ? noteCount() : null;
+      this.#open++;
+      this.#caughtUp = false;
+      if (!this.#running) this.#before = tree.ready ? noteCount() : null;
     } else {
+      this.#caughtUp = this.#running && this.#open === 0;
+      this.#open = 0;
       // A sync that went through has said so before. One that started before
       // this window listened counts, too.
       if (this.#last !== 'completed' && !this.#early) this.#last = 'failed';
@@ -140,12 +146,11 @@ class PullProgress {
   }
 
   brought(): void {
-    this.#lastWentThrough = false;
     this.#brought = true;
   }
 
   completed(treeChanged: boolean): void {
-    this.#lastWentThrough = true;
+    if (this.#open > 0) this.#open--;
     if (treeChanged && (this.#brought || this.#wanted))
       this.#loadsAtEnd = tree.loads;
     if (this.#early === 'runs') {

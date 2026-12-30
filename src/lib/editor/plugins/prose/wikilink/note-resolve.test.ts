@@ -106,10 +106,9 @@ describe('noteLinkTarget', () => {
     await Promise.resolve();
     tree.notesById = { ...tree.notesById };
     expect(noteLinkTarget('gone')).toBe('note');
-    const first = deletedNotesAnswered();
+    const answered = deletedNotesAnswered();
     release();
-    await first;
-    await deletedNotesAnswered();
+    await answered;
     expect(noteLinkTarget('gone')).toBe('deleted');
   });
 
