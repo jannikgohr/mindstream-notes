@@ -29,7 +29,7 @@
     tagFilterOptions,
     toggleTagFilter
   } from '$lib/stores/tag-filter.svelte';
-  import { tagsInUse, tree } from '$lib/stores/tree.svelte';
+  import { notesUnread, tagsInUse } from '$lib/stores/tree.svelte';
   import { useNavOverlay } from './state.svelte';
   import { shortName } from '$lib/utils';
 
@@ -58,6 +58,7 @@
   const options = $derived(
     tagFilterOptions([...tagsInUse(), ...tagFilter.tags])
   );
+  const unread = $derived(notesUnread());
   const needle = $derived(query.trim().toLowerCase());
   const visible = $derived(
     needle
@@ -242,8 +243,8 @@
           {#if options.length === 0}
             <EmptyState
               class="px-4 py-3 text-sm"
-              title={tUi(tree.error ? 'fileTree.error' : 'tagFilter.empty')}
-              message={tree.error ?? tUi('tagFilter.empty.hint')}
+              title={unread === null ? tUi('tagFilter.empty') : undefined}
+              message={unread ?? tUi('tagFilter.empty.hint')}
             />
           {:else}
             <EmptyState

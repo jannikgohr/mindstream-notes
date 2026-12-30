@@ -119,6 +119,8 @@
    *  filling in the rest of the form leaves it up. */
   let serverInfoError = $state<string | null>(null);
   let syncing = $state(false);
+  /** Apart from `error`, which the form for signing in shows, too. */
+  let syncError = $state<string | null>(null);
   let lastReport = $state<SyncReport | null>(null);
   let checkingUrl = $state(false);
   let checkUrlStatus = $state<string | null>(null);
@@ -375,7 +377,7 @@
     newPassword.tell();
     if (!serverReady || (mode !== 'signin' && !newPassword.good)) return;
     busy = true;
-    error = null;
+    error = syncError = null;
     try {
       if (mode === 'signin') await signIn();
       else if (mode === 'signup') await signUp();
@@ -400,7 +402,7 @@
 
   async function signOut() {
     busy = true;
-    error = null;
+    error = syncError = null;
     try {
       // A notification, since the form may give way to another panel now.
       if (await etebaseLogout())
@@ -426,11 +428,11 @@
   async function triggerSync() {
     if (syncing) return;
     syncing = true;
-    error = null;
+    error = syncError = null;
     try {
       lastReport = await runSync();
     } catch (err) {
-      error = describeRefusal(err);
+      syncError = describeRefusal(err);
     } finally {
       syncing = false;
     }
@@ -555,13 +557,13 @@
           {tUi('account.session.logOut')}
         </Button>
       </div>
-      {#if lastReport && !error}
+      {#if lastReport && !syncError && !error}
         <p class="text-xs text-muted-foreground">
           {summariseSyncReport(lastReport)}
         </p>
       {/if}
-      {#if error}
-        <FieldError>{error}</FieldError>
+      {#if syncError ?? error}
+        <FieldError>{syncError ?? error}</FieldError>
       {/if}
     </div>
   {:else if inBrowser && hosted === undefined}

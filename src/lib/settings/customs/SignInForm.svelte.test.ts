@@ -12,6 +12,7 @@ import {
   waitFor
 } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { tick } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { CommandErrorCode } from '$lib/api/core';
 import type { ServerCheckResult } from '$lib/api/auth.svelte';
@@ -24,10 +25,10 @@ Object.defineProperty(Comment, Symbol.hasInstance, {
 const etebaseLogin = vi.fn();
 const etebaseLogout = vi.fn();
 const upsertNotification = vi.fn();
-const auth = vi.hoisted(() => ({
+const auth = $state({
   initialised: true,
   current: null as null | { username: string; server_url: string }
-}));
+});
 const adoptSession = vi.fn();
 const accountSignup = vi.fn();
 const accountRecover = vi.fn();
@@ -37,7 +38,14 @@ const settings = new SvelteMap<string, unknown>();
 
 vi.mock('$lib/api/auth.svelte', () => ({
   MANAGED_SERVER_URL: 'https://managed.example.test/',
-  authSession: auth,
+  authSession: {
+    get initialised() {
+      return auth.initialised;
+    },
+    get current() {
+      return auth.current;
+    }
+  },
   adoptSession: (session: unknown) => adoptSession(session),
   checkEtebaseServerUrl: (url: string) => checkEtebaseServerUrl(url),
   etebaseLogin: (input: unknown) => etebaseLogin(input),
@@ -68,6 +76,7 @@ vi.mock('../store.svelte', () => ({
 }));
 
 import { pendingReveal } from '$lib/account/pending-reveal.svelte';
+import { runSync } from '$lib/sync/runner';
 import SignInForm from './SignInForm.svelte';
 
 const SESSION = { username: 'ann', server_url: 'https://notes.example.test/' };
@@ -674,6 +683,22 @@ describe('recovering', () => {
       ''
     );
     expect(screen.queryByLabelText('Recovery key')).toBeNull();
+  });
+});
+
+describe('a session that ends during a sync', () => {
+  it('leaves the error of that sync out of the sign-in form', async () => {
+    auth.current = SESSION;
+    vi.mocked(runSync).mockImplementationOnce(async () => {
+      auth.current = null;
+      throw new Error('session expired');
+    });
+    render(SignInForm);
+    await fireEvent.click(button('Sync now'));
+    await vi.mocked(runSync).mock.results[0].value.catch(() => {});
+    await screen.findByTestId('account-form');
+    await tick();
+    expect(screen.queryByText(/session expired/)).toBeNull();
   });
 });
 

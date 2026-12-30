@@ -199,6 +199,15 @@ export async function ensureNoteLoaded(id: string): Promise<boolean> {
   return id in tree.notesById;
 }
 
+/**
+ * What a list without entries says while the notes behind it are unknown: the
+ * vault is still being read, or could not be. Null once a load worked.
+ */
+export function notesUnread(): string | null {
+  if (tree.error) return `${tUi('fileTree.error')}: ${tree.error}`;
+  return tree.ready ? null : tUi('fileTree.loading');
+}
+
 async function doLoadTree(): Promise<void> {
   changedElsewhere = false;
   try {

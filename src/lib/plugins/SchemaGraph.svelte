@@ -1107,7 +1107,7 @@
           onRetry={() => void loadTree()}
           busy={tree.loading}
         />
-      {:else}
+      {:else if tree.ready}
         <EmptyState
           class="pointer-events-auto max-w-xs"
           title={tUi('graph.empty')}

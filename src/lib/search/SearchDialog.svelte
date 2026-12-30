@@ -34,7 +34,7 @@
   import { NoteKindEnum } from '$lib/api/notes';
   import { folderPathLabel } from '$lib/notes/folder-path';
   import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
-  import { tree } from '$lib/stores/tree.svelte';
+  import { notesUnread, tree } from '$lib/stores/tree.svelte';
   import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import { closeSearch, searchDialog } from './store.svelte';
   import {
@@ -249,6 +249,8 @@
 
   function clearFilters() {
     setFilters(EMPTY_NOTE_SEARCH_FILTERS);
+    // The button goes away, and the focus with it.
+    inputEl?.focus();
   }
 
   function clearQuery() {
@@ -326,7 +328,6 @@
 
   function retry() {
     attempt += 1;
-    // The button goes away, and the focus with it.
     inputEl?.focus();
   }
 
@@ -620,7 +621,9 @@
           <EmptyState
             class="px-4 py-8 text-sm"
             message={browsing
-              ? tUi(filtering ? 'search.filter.noMatches' : 'search.empty')
+              ? filtering
+                ? (notesUnread() ?? tUi('search.filter.noMatches'))
+                : tUi('search.empty')
               : tUiFormat(
                   filtering ? 'search.noResults.filtered' : 'search.noResults',
                   { query: shortName(searchText) }

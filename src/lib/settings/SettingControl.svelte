@@ -33,6 +33,7 @@
     SETTING_ACTIONS
   } from './registry.svelte';
   import { tDescription, tLabel, tUi, tUiFormat, tValue } from './i18n.svelte';
+  import { notesUnread } from '$lib/stores/tree.svelte';
   import { trashPaused } from '$lib/trash/notice.svelte';
   import { TRASH_RETENTION } from '$lib/trash/setting';
   import SettingSelect from './SettingSelect.svelte';
@@ -556,7 +557,7 @@
         onChange={commit}
         unsetLabel={tUi('picker.none')}
         searchLabel={tUi('picker.search')}
-        noItemsLabel={tUi('picker.noFolders')}
+        noItemsLabel={notesUnread() ?? tUi('picker.noFolders')}
         ariaLabel={label}
       />
     {:else if setting.type === 'tag'}
@@ -566,7 +567,7 @@
         onChange={commit}
         unsetLabel={tUi('picker.none')}
         searchLabel={tUi('picker.search')}
-        noItemsLabel={tUi('picker.noTags')}
+        noItemsLabel={notesUnread() ?? tUi('picker.noTags')}
         ariaLabel={label}
       />
     {:else if setting.type === 'note'}
@@ -576,7 +577,7 @@
         onChange={commit}
         unsetLabel={tUi('picker.none')}
         searchLabel={tUi('picker.search')}
-        noItemsLabel={tUi('picker.noNotes')}
+        noItemsLabel={notesUnread() ?? tUi('picker.noNotes')}
         ariaLabel={label}
       />
     {:else if setting.type === 'color'}
