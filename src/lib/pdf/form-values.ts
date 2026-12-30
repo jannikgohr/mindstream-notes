@@ -1,8 +1,12 @@
 import type { PdfFormValue } from './types';
-import type { PdfDocument } from './viewer-helpers';
+import {
+  clonePdfFormValue,
+  type PdfAnnotationStorage,
+  type PdfDocument
+} from './viewer-helpers';
 
 type PdfPage = Awaited<ReturnType<PdfDocument['getPage']>>;
-type FormStorage = Pick<PdfDocument['annotationStorage'], 'getRawValue'>;
+type FormStorage = Pick<PdfAnnotationStorage, 'getRawValue'>;
 interface PdfFieldData {
   id: string;
   fieldType?: string | null;
@@ -34,4 +38,29 @@ export function showStoredFormValues(page: PdfPage, storage: FormStorage) {
     Object.getPrototypeOf(page).getAnnotations;
   page.getAnnotations = async (params) =>
     preferStoredValues(await load.call(page, params), storage);
+}
+
+/**
+ * Calls `record` with what the user enters into the form. pdf.js also sets
+ * values while it draws: a chosen radio button turns the others of its group
+ * off. Stored, those would overwrite what someone else chose in the meantime.
+ */
+export function recordFormInput(
+  storage: Pick<PdfAnnotationStorage, 'setValue'>,
+  host: HTMLElement,
+  record: (id: string, value: PdfFormValue) => void
+) {
+  let last: Event | null = null;
+  const remember = (event: Event) => (last = event);
+  for (const type of ['input', 'change', 'click'])
+    host.addEventListener(type, remember, { capture: true });
+  // Null again once the event has been handled.
+  const fromUser = () => !!last?.currentTarget;
+
+  const setValue = storage.setValue.bind(storage);
+  storage.setValue = (id: string, value: object) => {
+    setValue(id, value);
+    const entered = fromUser() && clonePdfFormValue(value);
+    if (entered) record(id, entered);
+  };
 }

@@ -137,7 +137,6 @@
     SEARCH_DEBOUNCE_MS,
     SIGNATURE_COLOR,
     type PageSize,
-    type PdfAnnotationStorage,
     type PdfDocument,
     type PdfJs,
     type PdfTool,
@@ -146,6 +145,7 @@
     type ZoomMode,
     ZOOM_STEP
   } from '$lib/pdf/viewer-helpers';
+  import { recordFormInput } from '$lib/pdf/form-values';
   import { createPageRenderer } from '$lib/pdf/page-render';
   import { createPageRenderWindow } from '$lib/pdf/page-render-window';
   import { createViewerZoom } from '$lib/pdf/viewer-zoom';
@@ -295,7 +295,6 @@
   let formValuesObserver:
     | ((event: Y.YMapEvent<PdfFormValue>, transaction: Y.Transaction) => void)
     | null = null;
-  let suppressFormStorageSync = false;
   let pdfFieldObjectsPromise: ReturnType<
     PdfDocument['getFieldObjects']
   > | null = null;
@@ -430,32 +429,9 @@
   function applyStoredFormValuesToPdfStorage() {
     if (!pdfDoc || !formValuesMap) return;
     const storage = pdfDoc.annotationStorage;
-    suppressFormStorageSync = true;
-    try {
-      for (const [id, value] of formValuesMap) {
-        storage.setValue(id, clonePdfFormValue(value) ?? value);
-      }
-    } finally {
-      suppressFormStorageSync = false;
+    for (const [id, value] of formValuesMap) {
+      storage.setValue(id, clonePdfFormValue(value) ?? value);
     }
-  }
-
-  function installPdfFormStorageSync(doc: PdfDocument) {
-    const storage = doc.annotationStorage as PdfAnnotationStorage & {
-      __mindstreamFormSyncInstalled?: boolean;
-    };
-    if (storage.__mindstreamFormSyncInstalled) return;
-    storage.__mindstreamFormSyncInstalled = true;
-    const setValue = storage.setValue.bind(storage);
-    storage.setValue = (key: string, value: object) => {
-      setValue(key, value);
-      if (suppressFormStorageSync || !formValuesMap) return;
-      const stored = clonePdfFormValue(value);
-      if (!stored) return;
-      runLocal(() => {
-        formValuesMap?.set(key, stored);
-      });
-    };
   }
 
   function createAnnotation(
@@ -1825,7 +1801,9 @@
         return;
       }
       pdfDoc = loadedDoc;
-      installPdfFormStorageSync(pdfDoc);
+      recordFormInput(pdfDoc.annotationStorage, hostEl!, (key, value) =>
+        runLocal(() => formValuesMap?.set(key, value))
+      );
       applyStoredFormValuesToPdfStorage();
       pdfFieldObjectsPromise = pdfDoc.getFieldObjects();
       const firstPage = await pdfDoc.getPage(1);
