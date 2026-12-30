@@ -74,6 +74,21 @@ async function expectAtTop(page: Page, number: number) {
   await expect.poll(() => pageTop(page, number)).toBe(16);
 }
 
+/** Resolves once these pages have their own sizes instead of the cover's. */
+async function expectMeasured(page: Page, first: number, last: number) {
+  for (let number = first; number <= last; number += 1) {
+    const [width, height] = SIZES[number % SIZES.length];
+    await expect
+      .poll(() =>
+        pageHost(page, number).evaluate((host) => {
+          const rect = host.getBoundingClientRect();
+          return rect.width / rect.height;
+        })
+      )
+      .toBeCloseTo(width / height, 2);
+  }
+}
+
 test.beforeEach(async ({ page }) => {
   await boot(page);
   await openMixedPdf(page);
@@ -150,6 +165,8 @@ test('a tab comes back at its place and zoom', async ({ page }) => {
   await field.fill('41');
   await field.press('Enter');
   await expectAtTop(page, 41);
+  // A size that arrives above a view on the move moves what it shows.
+  await expectMeasured(page, 26, 40);
   const top = await scroller.evaluate((el) => (el.scrollTop += 300));
   await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBe(top);
   const before = await middle(page);

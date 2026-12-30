@@ -407,11 +407,14 @@ export function createViewerZoom(ctx: ViewerZoomContext) {
 
   /**
    * Apply a page's real size. WebKit ends a wheel scroll or a fling when
-   * scrollTop is written, so a view on the move is left to move.
+   * scrollTop is written, so a view on the move is left to move. No scroll
+   * event tells of that.
    */
   async function applyPageSize(change: () => void) {
-    if (scrolling && !currentHold()) change();
-    else await holdWhile(change);
+    if (!scrolling || currentHold()) return holdWhile(change);
+    change();
+    await tick();
+    keep();
   }
 
   async function zoomHolding(change: () => void, hold: Hold | null) {
