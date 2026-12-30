@@ -31,13 +31,12 @@ import {
   moveNoteTo,
   restoreMany as restoreManyItems,
   restoreCollection,
-  restoreNote,
-  convertMarkdownNote
+  restoreNote
 } from '$lib/stores/tree.svelte';
 import { getSettingValue } from '$lib/settings/store.svelte';
-import { purgeItems } from './file-tree-actions';
+import { convertMarkdown, purgeItems } from './file-tree-actions';
 import { trashWithUndo } from './trash-with-undo';
-import { toastNameFailure, toastRefusal } from '$lib/account/refusal';
+import { toastRefusal } from '$lib/account/refusal';
 import { pushToast } from './toast.svelte';
 import {
   itemsMoveRefusal,
@@ -626,10 +625,7 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
               ? 'fileTree.menu.convertToFolio'
               : 'fileTree.menu.convertToClassic'
           ),
-          onSelect: () =>
-            void convertMarkdownNote(id, toFolio).catch((err: unknown) =>
-              toastNameFailure('fileTree.convertFailed', note.title, err)
-            )
+          onSelect: () => void convertMarkdown(note, toFolio)
         });
       }
       if (exporters.length > 0) {

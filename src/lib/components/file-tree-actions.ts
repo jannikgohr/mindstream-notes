@@ -12,9 +12,12 @@ import {
 } from './toast.svelte';
 import type { TreeItemRef } from './file-explorer-helpers';
 import { flushPendingEditorSaves } from '$lib/editor/suspend-flush';
+import type { NoteSummary } from '$lib/api';
 import { toErrorMessage } from '$lib/api/errors';
+import { nameFailure } from '$lib/account/refusal';
 import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
 import {
+  convertMarkdownNote,
   leaveSharedCollection,
   purgeMany,
   stopSharingCollection,
@@ -98,8 +101,8 @@ export async function convertPdfNote(
   }
 }
 
-/** What a command the user confirmed is still doing: asking for it again
- *  before it ends does nothing. */
+/** What a command the user gave is still doing: asking for it again before
+ *  it ends does nothing. */
 const running = new Set<string>();
 
 async function runOnce(
@@ -130,6 +133,19 @@ export function purgeItems(items: TreeItemRef[]): Promise<boolean> {
     tUi('fileTree.purge.running'),
     () => purgeMany(items),
     (err) => tUiFormat('fileTree.purge.failed', { error: toErrorMessage(err) })
+  );
+}
+
+/** Turn a Markdown note into a Folio note, or back into a classic one. */
+export function convertMarkdown(
+  note: NoteSummary,
+  folio: boolean
+): Promise<boolean> {
+  return runOnce(
+    `convert:${note.id}`,
+    tUi('fileTree.convert.running'),
+    () => convertMarkdownNote(note.id, folio),
+    (err) => nameFailure('fileTree.convertFailed', note.title, err)
   );
 }
 

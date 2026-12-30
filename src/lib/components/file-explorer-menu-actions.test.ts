@@ -302,6 +302,22 @@ describe('converting a Markdown note', () => {
     expect(h.convertMarkdownNote).toHaveBeenCalledWith('n1', false);
     expect(h.pushToast.mock.calls[0][0]).toMatch(/^Couldn't convert “Trip”: ./);
   });
+
+  it('converts once when it is asked for again meanwhile', async () => {
+    tree.notesById = { n1: note({ folio: true }) };
+    let converted = () => {};
+    h.convertMarkdownNote
+      .mockClear()
+      .mockReturnValueOnce(
+        new Promise<void>((resolve) => (converted = resolve))
+      );
+    const { menuItemsForTarget } = createMenuBuilder(context());
+    const items = await menuItemsForTarget({ kind: 'note', id: 'n1' });
+    find(items, 'Convert to classic note').onSelect!();
+    find(items, 'Convert to classic note').onSelect!();
+    expect(h.convertMarkdownNote).toHaveBeenCalledOnce();
+    converted();
+  });
 });
 
 describe('note actions (trash)', () => {
