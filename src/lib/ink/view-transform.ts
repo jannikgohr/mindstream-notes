@@ -107,12 +107,13 @@ export function pageToScreen(
  *
  * Horizontally and vertically the content is centred when it is smaller
  * than the window and clamped to its edges when it is larger. The top
- * margin grows on mobile, where the toolbar overlays the canvas.
+ * margin grows on mobile, where the toolbar overlays the canvas down to
+ * `toolbarBottom`. Zero: no toolbar over it.
  */
 export function clampView(
   view: InkView,
   layout: DocumentLayout,
-  options: { mobileToolbar: boolean }
+  options: { toolbarBottom: number }
 ): InkView {
   const scale = Math.max(view.scale, minScale(view, layout));
   const contentW = layout.page.width * scale;
@@ -127,15 +128,19 @@ export function clampView(
         );
 
   const bottomMargin = Math.max(PAGE_FIT_MARGIN, layout.pageGap * scale);
-  const topMargin = options.mobileToolbar
-    ? Math.max(PAGE_FIT_TOP_MARGIN, bottomMargin)
+  const topMargin = options.toolbarBottom
+    ? Math.max(
+        PAGE_FIT_TOP_MARGIN,
+        bottomMargin,
+        options.toolbarBottom + PAGE_FIT_MARGIN
+      )
     : PAGE_FIT_MARGIN;
   const minY = view.height - contentH - bottomMargin;
   const maxY = topMargin;
   const panY =
     minY <= maxY
       ? Math.min(maxY, Math.max(minY, view.panY))
-      : (view.height - contentH) * 0.5;
+      : Math.max(topMargin, (view.height - contentH) * 0.5);
 
   return { ...view, scale, panX, panY };
 }
@@ -144,7 +149,7 @@ export function clampView(
 export function fitWidthView(
   view: InkView,
   layout: DocumentLayout,
-  options: { mobileToolbar: boolean }
+  options: { toolbarBottom: number }
 ): InkView {
   const scale = fitWidthScale(view, layout);
   return clampView(
@@ -164,7 +169,7 @@ export function resizeView(
   view: InkView,
   size: Pick<InkView, 'width' | 'height'>,
   layout: DocumentLayout,
-  options: { mobileToolbar: boolean }
+  options: { toolbarBottom: number }
 ): InkView {
   if (size.width === view.width && size.height === view.height) return view;
   const resized = { ...view, ...size };
@@ -208,7 +213,7 @@ export function placeOfView(view: InkView, layout: DocumentLayout): InkPlace {
 export function viewAtPlace(
   place: InkPlace,
   layout: DocumentLayout,
-  options: { mobileToolbar: boolean }
+  options: { toolbarBottom: number }
 ): InkView {
   const { view } = place;
   const index = layout.pages?.findIndex(({ id }) => id === place.pageId) ?? -1;
@@ -265,7 +270,7 @@ export function zoomToScale(
   view: InkView,
   layout: DocumentLayout,
   scale: number,
-  options: { mobileToolbar: boolean }
+  options: { toolbarBottom: number }
 ): InkView {
   const zoomed = zoomAroundPoint(
     view,
