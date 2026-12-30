@@ -19,6 +19,7 @@
     shareDialog
   } from './share-dialog.svelte';
   import { parseRecipients } from './share-recipients';
+  import SyncWait from './SyncWait.svelte';
   import { pushToast } from './toast.svelte';
   import { describeRefusal, refusalReason } from '$lib/account/refusal';
   import KeyChangedNotice from './KeyChangedNotice.svelte';
@@ -254,6 +255,7 @@
           </div>
         {/if}
 
+        <SyncWait {pending} />
         <div class="flex items-center justify-end gap-2">
           <Button
             type="button"

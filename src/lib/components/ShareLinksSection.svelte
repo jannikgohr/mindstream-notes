@@ -21,6 +21,7 @@
   import { describeRefusal } from '$lib/account/refusal';
   import { loadTree } from '$lib/stores/tree.svelte';
   import { i18n, tUi, tUiCount, tUiFormat } from '$lib/settings/i18n.svelte';
+  import SyncWait from './SyncWait.svelte';
   import { pushToast } from './toast.svelte';
   import { tooltip } from '$lib/actions/tooltip';
 
@@ -259,6 +260,7 @@
       <span>{tUi('sharing.links.allowSignup')}</span>
     </label>
   {/if}
+  <SyncWait {pending} />
   {#if error}
     <FieldError>{error}</FieldError>
   {/if}

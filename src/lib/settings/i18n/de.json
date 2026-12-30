@@ -652,6 +652,7 @@
     "sync.pull.soFar.one": "bisher {count}",
     "sync.pull.soFar.other": "bisher {count}",
     "sync.pull.failed": "Deine Notizen konnten noch nicht vom Server geladen werden.",
+    "sync.wait": "Wartet, bis die laufende Synchronisierung fertig ist.",
     "fileTree.purge.running": "Wird endgültig gelöscht…",
     "fileTree.purge.failed": "Das Löschen ist fehlgeschlagen: {error}",
     "sharing.stop.running": "Das Teilen wird beendet…",

@@ -51,6 +51,8 @@ class PullProgress {
   /** The syncs this window heard start that have yet to go through. */
   #open = 0;
   #caughtUp = $state(false);
+  /** How many syncs have ended. Two that overlap end as one. */
+  #ended = $state(0);
   /** How the last sync since the sign-in ended. */
   #last = $state<'completed' | 'failed' | null>(null);
   /** `tree.loads` when a sync ended that the tree has yet to show. */
@@ -98,6 +100,16 @@ class PullProgress {
     return this.#running;
   }
 
+  /**
+   * For what takes turns with a sync, called as it starts: whether it still
+   * waits for the sync that ran then. One that starts later waits its turn.
+   */
+  behindSync(): () => boolean {
+    const ended = this.#ended;
+    const behind = this.#running;
+    return () => behind && this.#ended === ended;
+  }
+
   /** The last sync went through, and this window has heard all it says. False
    *  when it was already running as this window opened. */
   get caughtUp(): boolean {
@@ -135,6 +147,7 @@ class PullProgress {
       if (!this.#running) this.#before = tree.ready ? noteCount() : null;
     } else {
       this.#caughtUp = this.#running && this.#open === 0;
+      this.#ended++;
       this.#open = 0;
       // A sync that went through has said so before. One that started before
       // this window listened counts, too.

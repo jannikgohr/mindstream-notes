@@ -825,6 +825,7 @@
     "sync.pull.soFar.one": "{count} so far",
     "sync.pull.soFar.other": "{count} so far",
     "sync.pull.failed": "Couldn't get your notes from the server yet.",
+    "sync.wait": "Waiting for the current sync to finish.",
     "fileTree.purge.running": "Deleting for good…",
     "fileTree.purge.failed": "Couldn't delete: {error}",
     "sharing.stop.running": "Stopping sharing…",

@@ -64,6 +64,7 @@
   >
     {#each toasts.items as toast (toast.id)}
       {@const Icon = icons[toast.variant]}
+      {@const detail = toast.detail?.()}
       <div
         transition:flyIn
         role="status"
@@ -77,6 +78,9 @@
           class="min-w-0 flex-1 whitespace-pre-line text-sm [overflow-wrap:anywhere]"
         >
           {toast.message}
+          {#if detail}
+            <span class="block text-xs text-muted-foreground">{detail}</span>
+          {/if}
         </p>
         {#if toast.action}
           {@const action = toast.action}
