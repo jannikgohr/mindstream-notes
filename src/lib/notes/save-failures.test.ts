@@ -9,7 +9,7 @@ import {
 } from '$lib/notifications/store.svelte';
 import { tree } from '$lib/stores/tree.svelte';
 import { saveFailures } from '$lib/stores/note-status.svelte';
-import { explainSaveFailure } from './save-failures';
+import { explainSaveFailure, reportClosedUnsaved } from './save-failures';
 
 vi.mock('$lib/stores/tree.svelte', () => ({
   tree: {
@@ -28,7 +28,7 @@ function editor(noteId = 'note_1') {
   return createSaveScheduler({
     noteId: () => noteId,
     canSave: () => true,
-    capture: () => persist
+    capture: () => () => persist()
   });
 }
 
@@ -95,6 +95,56 @@ it('gives up unsaved changes only when told to', async () => {
   answer(true);
   await vi.waitFor(() => expect(notificationState.items).toEqual([]));
   await flushPendingEditorSaves();
+});
+
+it('stays away once discarded, even if a try still running then fails', async () => {
+  let fail = () => {};
+  const save = () =>
+    new Promise<void>((_, reject) => {
+      fail = () => {
+        void reportClosedUnsaved('note_1', FULL, save);
+        reject(FULL);
+      };
+    });
+  await reportClosedUnsaved('note_1', FULL, save);
+  const [notice] = notificationState.items;
+  const trying = notice.onOpen?.();
+  dismissNotification(notice.id);
+  answer(true);
+  await vi.waitFor(() => expect(notificationState.items).toEqual([]));
+  fail();
+  await trying;
+  await vi.dynamicImportSettled();
+  expect(notificationState.items).toEqual([]);
+});
+
+it('shows one notice for a save that reports its own failed retry', async () => {
+  const save = async () => {
+    void reportClosedUnsaved('note_1', FULL, save);
+    throw FULL;
+  };
+  await reportClosedUnsaved('note_1', FULL, save);
+  await notificationState.items[0].onOpen?.();
+  await vi.dynamicImportSettled();
+  expect(notificationState.items).toHaveLength(1);
+  dismissNotification(notificationState.items[0].id);
+  answer(true);
+  await vi.waitFor(() => expect(notificationState.items).toEqual([]));
+});
+
+it('names the note as it is called now', async () => {
+  persist.mockRejectedValue(FULL);
+  await reportClosedUnsaved('note_1', FULL, () => persist());
+  tree.notesById.note_1.title = 'Paris';
+  await notificationState.items[0].onOpen?.();
+  expect(notificationState.items[0].data).toMatchObject({
+    title: '“Paris” closed before it was saved'
+  });
+  dismissNotification(notificationState.items[0].id);
+  expect(confirmQueue.items[0].message).toContain('“Paris”');
+  answer(true);
+  await vi.waitFor(() => expect(notificationState.items).toEqual([]));
+  tree.notesById.note_1.title = 'Trip';
 });
 
 it('gives up a note that was deleted since', async () => {

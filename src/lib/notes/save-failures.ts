@@ -58,6 +58,10 @@ export async function explainSaveFailure(noteId: string): Promise<void> {
 }
 
 let unsaved = 0;
+/** How to show the notice of a save anew, nothing once it is settled. A failed
+ *  retry can report the same save again. Another save of the same note has
+ *  content of its own. */
+const reported = new WeakMap<() => Promise<void>, (error: unknown) => void>();
 
 /**
  * A note closed and its last save failed. `save` still holds what the editor
@@ -71,18 +75,22 @@ export async function reportClosedUnsaved(
   save: () => Promise<void>
 ): Promise<void> {
   const { tree } = await import('$lib/stores/tree.svelte');
+  const showAgain = reported.get(save);
+  if (showAgain) return showAgain(error);
   const note = () => tree.notesById[currentNoteId(noteId)];
-  const title = note()?.title;
   // Deleted for good. There is nothing left to save it to.
-  if (title === undefined) return;
-  const name = shortName(title);
+  if (!note()) return;
+  const title = () => shortName(note()?.title ?? '');
   const id = `save-failed:${++unsaved}`;
   const createdAt = Date.now();
   const settle = () => {
+    reported.set(save, () => {});
     stopWaiting();
     removeNotification(id);
   };
-  const tryAgain = async () => {
+  let trying: Promise<void> | null = null;
+  const tryAgain = () => (trying ??= attempt().finally(() => (trying = null)));
+  const attempt = async () => {
     if (!note()) return settle();
     try {
       await save();
@@ -93,14 +101,16 @@ export async function reportClosedUnsaved(
     settle();
   };
   const stopWaiting = onAppSuspend(tryAgain);
-  const show = (error: unknown) =>
+  const show = (error: unknown) => {
+    // Settled while a try was still running.
+    if (reported.get(save) !== show) return;
     upsertNotification({
       id,
       kind: 'save-failed',
       widgetType: 'generic',
       createdAt,
       data: {
-        title: tUiFormat('editor.closedUnsaved.title', { title: name }),
+        title: tUiFormat('editor.closedUnsaved.title', { title: title() }),
         message: tUiFormat('editor.closedUnsaved.message', {
           reason: reasonOf(error)
         })
@@ -113,7 +123,7 @@ export async function reportClosedUnsaved(
         const discard = await confirm({
           title: tUi('editor.closedUnsaved.discard.title'),
           message: tUiFormat('editor.closedUnsaved.discard.message', {
-            title: name
+            title: title()
           }),
           confirmLabel: tUi('editor.closedUnsaved.discard.button'),
           destructive: true
@@ -121,5 +131,7 @@ export async function reportClosedUnsaved(
         if (discard) settle();
       }
     });
+  };
+  reported.set(save, show);
   show(error);
 }
