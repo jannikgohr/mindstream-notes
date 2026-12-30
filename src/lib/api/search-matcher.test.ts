@@ -163,6 +163,22 @@ describe('scoreNotes', () => {
     expect(out[1].score).toBe(3);
   });
 
+  it('puts the exact title first, then titles that start with the query', () => {
+    const out = scoreNotes(
+      [
+        note('All of note 0', 'note 0 '.repeat(9)),
+        note('Note 00', ''),
+        note('Note 0', '')
+      ],
+      'NOTE 0'
+    );
+    expect(out.map((hit) => hit.note.title)).toEqual([
+      'Note 0',
+      'Note 00',
+      'All of note 0'
+    ]);
+  });
+
   it('breaks score ties by most-recently-modified', () => {
     const older = { ...note('x needle', 'b'), modified: '2020-01-01' };
     const newer = { ...note('y needle', 'b'), modified: '2024-01-01' };

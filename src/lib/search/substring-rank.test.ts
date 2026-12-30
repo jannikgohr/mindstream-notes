@@ -18,6 +18,24 @@ describe('rankSubstringMatches', () => {
     ).toEqual(['a note', 'big note']);
   });
 
+  it('puts an exact match before the other prefix matches', () => {
+    const titles = Array.from({ length: 500 }, (_, i) => `Note ${i}`).reverse();
+    expect(rankSubstringMatches(titles, 'note 1', identity, 3)).toEqual([
+      'Note 1',
+      'Note 199',
+      'Note 198'
+    ]);
+    // Saved with a combining accent, as macOS file names have it.
+    expect(
+      rankSubstringMatches(
+        ['Été 2026', 'E\u0301te\u0301', 'Ete'],
+        'été',
+        identity,
+        8
+      )
+    ).toEqual(['E\u0301te\u0301', 'Été 2026']);
+  });
+
   it('breaks interior ties on shorter text and keeps input order otherwise', () => {
     expect(
       rankSubstringMatches(['ab note extra', 'ab note'], 'note', identity, 8)

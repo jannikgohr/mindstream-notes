@@ -91,6 +91,8 @@ export interface StrokeBounds {
 
 export interface StrokeMeta extends InkStroke {
   bounds: StrokeBounds;
+  /** Grows from stroke to stroke through the document. */
+  order: number;
 }
 
 export interface StrokeSpatialIndex {

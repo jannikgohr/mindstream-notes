@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
-import { boot } from './editor-helpers';
+import { boot, treeItem } from './editor-helpers';
 
 // A Letter cover, then sizes that differ from it both ways.
 const SIZES: [number, number][] = [
@@ -133,6 +133,43 @@ test('zooming and fit width keep the middle of the view', async ({ page }) => {
     page.getByRole('complementary', { name: 'PDF comments' })
   ).toBeVisible();
   await expect.poll(() => middle(page)).toEqual(before);
+});
+
+test('a tab comes back at its place and zoom', async ({ page }) => {
+  const tab = page
+    .locator('.dv-tabs-container > .dv-tab')
+    .filter({ hasText: 'Mixed sizes' });
+  const scroller = page.locator('.pdf-page-scroller');
+  await tab.dblclick();
+  await treeItem(page, 'Personal').click();
+  await treeItem(page, 'Work').click();
+  const zoomLabel = page.getByRole('button', { name: 'Choose zoom' });
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  await expect(zoomLabel).toHaveText('120%');
+  const field = page.getByRole('textbox', { name: 'Page number' });
+  await field.fill('41');
+  await field.press('Enter');
+  await expectAtTop(page, 41);
+  const top = await scroller.evaluate((el) => (el.scrollTop += 300));
+  await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBe(top);
+  const before = await middle(page);
+
+  await treeItem(page, 'Ideas').dblclick();
+  await expect(scroller).toHaveCount(0);
+  await page.setViewportSize({ width: 1000, height: 600 });
+  await tab.click();
+  await expect.poll(() => middle(page)).toEqual(before);
+
+  // The third tab opened after it unloads the viewer.
+  for (const note of ['Ideas', 'Sprint planning', 'Welcome']) {
+    await treeItem(page, note).dblclick();
+    await expect(scroller).toHaveCount(0);
+    await expect(page.locator('.ProseMirror:visible')).toBeVisible();
+  }
+  await tab.click();
+  await expect.poll(() => middle(page)).toEqual(before);
+  await expect(zoomLabel).toHaveText('120%');
+  await expect(field).toHaveValue('41');
 });
 
 test('search goes to its hits and wraps', async ({ page }) => {

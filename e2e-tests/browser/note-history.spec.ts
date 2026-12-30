@@ -101,3 +101,42 @@ test('restores an earlier version and offers a one-click undo', async ({
   );
   await expect(page.getByText('Edited', { exact: true })).toHaveCount(1);
 });
+
+test('marks a ticked task and a changed code block as a whole', async ({
+  page
+}) => {
+  await openIdeas(page);
+  const edited = page.getByRole('button', { name: /^Edited/ });
+  const task = editor(page).locator('.label.unchecked');
+  await editor(page).getByText('Try a graph view').click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('[ ] ');
+  await expect(task).toBeVisible();
+  await page.keyboard.type('Buy milk');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('```js ');
+  await expect(editor(page).locator('.cm-content')).toBeFocused();
+  await page.keyboard.type('let speed = 1');
+  await refreshHistory(page);
+  await expect(edited).toHaveCount(1);
+
+  await editor(page).locator('.cm-content').click();
+  await page.keyboard.press('End');
+  await page.keyboard.type('5');
+  await task.click();
+  await refreshHistory(page);
+  await expect(edited).toHaveCount(2);
+  await edited.last().click();
+
+  const compare = page.getByRole('dialog').locator('.milkdown-diff');
+  await expect(compare.locator('.diff-del-task .label.checked')).toBeVisible();
+  await expect(compare.locator('.milkdown-code-block')).toHaveClass(
+    /diff-del-block/
+  );
+  const added = compare.locator('.diff-ins');
+  await expect(added.filter({ hasText: 'Buy milk' })).toBeVisible();
+  await expect(added.getByRole('checkbox')).not.toBeChecked();
+  await expect(added.locator('code')).toHaveText('let speed = 1');
+});
