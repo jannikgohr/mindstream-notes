@@ -43,3 +43,26 @@ export async function listItemSettled(page: Page) {
       )
   );
 }
+
+/** Drag a tab, or a group by the empty part of its tab bar, into a group. */
+export async function dropOnGroup(
+  page: Page,
+  handle: Locator,
+  group: Locator,
+  side: 'left' | 'right' | 'bottom'
+) {
+  const from = (await handle.boundingBox())!;
+  const to = (await group.locator('.dv-content-container').boundingBox())!;
+  await page.mouse.move(from.x + 20, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(
+    side === 'left'
+      ? to.x + 20
+      : side === 'right'
+        ? to.x + to.width - 20
+        : to.x + to.width / 2,
+    side === 'bottom' ? to.y + to.height - 20 : to.y + to.height / 2,
+    { steps: 20 }
+  );
+  await page.mouse.up();
+}

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
-import { boot, treeItem } from './editor-helpers';
+import { boot, dropOnGroup, treeItem } from './editor-helpers';
 
 // A Letter cover, then sizes that differ from it both ways.
 const SIZES: [number, number][] = [
@@ -169,6 +169,38 @@ test('a tab comes back at its place and zoom', async ({ page }) => {
   await tab.click();
   await expect.poll(() => middle(page)).toEqual(before);
   await expect(zoomLabel).toHaveText('120%');
+  await expect(field).toHaveValue('41');
+});
+
+test('a tab alone in its group keeps its place when it moves', async ({
+  page
+}) => {
+  const groupWith = (title: string) =>
+    page.locator('.dv-groupview').filter({
+      has: page.locator('.dv-tab').filter({ hasText: title })
+    });
+  const pdfTab = page
+    .locator('.dv-tabs-container > .dv-tab')
+    .filter({ hasText: 'Mixed sizes' });
+  await pdfTab.dblclick();
+  await treeItem(page, 'Welcome').dblclick();
+  await dropOnGroup(page, pdfTab, groupWith('Welcome'), 'right');
+  await expect(page.locator('.dv-groupview')).toHaveCount(2);
+  const field = page.getByRole('textbox', { name: 'Page number' });
+  await field.fill('41');
+  await field.press('Enter');
+  await expectAtTop(page, 41);
+  const before = await middle(page);
+
+  await dropOnGroup(page, pdfTab, groupWith('Welcome'), 'left');
+  await expect
+    .poll(async () => {
+      const pdf = await groupWith('Mixed sizes').boundingBox();
+      const note = await groupWith('Welcome').boundingBox();
+      return pdf!.x < note!.x;
+    })
+    .toBe(true);
+  await expect.poll(() => middle(page)).toEqual(before);
   await expect(field).toHaveValue('41');
 });
 
