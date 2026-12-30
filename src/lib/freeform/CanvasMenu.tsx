@@ -177,9 +177,9 @@ function ClearCanvasItem({
       }
       onSelect={onSelect}
       data-testid="clear-canvas-button"
-      aria-label={t('buttons.clearReset')}
+      aria-label={t('clearCanvasDialog.title')}
     >
-      {t('buttons.clearReset')}
+      {t('clearCanvasDialog.title')}
     </MainMenu.Item>
   );
 }
