@@ -228,7 +228,10 @@ metadata of a delete.
   extra load on the server. Rows a sync stores have nothing to send, so two
   devices cannot wake each other. A sync that failed or left something behind
   goes back to the tick, so an unreachable server is asked no more often than
-  before.
+  before. When the app or its tab leaves the screen, the page has the editors
+  save and calls `sync_on_leave`, and a change that is waiting goes out at
+  once: a phone stops a hidden app after a few seconds. That is one sync per
+  leave, and none without a change.
 - **A push fetches what it builds on by the batch.** A push builds the next
   revision of an item on the item as the server has it, and asks for those by
   name, a batch per request. Notes come as their revision alone when the key of

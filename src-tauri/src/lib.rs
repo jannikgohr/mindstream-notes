@@ -895,6 +895,7 @@ pub fn run() {
                 sync::collab_room::note_room_ticket,
                 sync::scheduler::set_sync_schedule,
                 sync::scheduler::sync_on_return,
+                sync::scheduler::sync_on_leave,
                 // Sharing
                 sharing::list_incoming_shares,
                 sharing::accept_share,

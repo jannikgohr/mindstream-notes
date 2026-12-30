@@ -19,8 +19,12 @@ vi.mock('$lib/editor/suspend-flush', () => ({
   flushPendingEditorSaves: () => new Promise(() => {})
 }));
 
-const { browserAccount, browserSyncOnReturn, setBrowserSyncSchedule } =
-  await import('./account');
+const {
+  browserAccount,
+  browserSyncOnLeave,
+  browserSyncOnReturn,
+  setBrowserSyncSchedule
+} = await import('./account');
 const { resetVaultAccessForTests } =
   await import('$lib/storage/vault-access.svelte');
 
@@ -199,6 +203,25 @@ describe('the browser sync schedule', () => {
     invokeRemote.mockRejectedValueOnce(new Error('offline'));
     await expect(browserAccount.sync()).rejects.toThrow('offline');
     await changes(60);
+    expect(invokeRemote).toHaveBeenCalledTimes(2);
+  });
+
+  it('sends a change at once when the tab is hidden', async () => {
+    invokeRemote.mockResolvedValue(completed);
+    await idle(true);
+    browserSyncOnLeave();
+    browserSyncOnReturn();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(invokeRemote).not.toHaveBeenCalled();
+
+    vaultChanged();
+    browserSyncOnLeave();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(invokeRemote).toHaveBeenCalledTimes(1);
+    // The changes after that keep their distance, whoever makes them.
+    await changes(9);
+    expect(invokeRemote).toHaveBeenCalledTimes(1);
+    await changes(1);
     expect(invokeRemote).toHaveBeenCalledTimes(2);
   });
 

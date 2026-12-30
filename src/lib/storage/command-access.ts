@@ -283,6 +283,7 @@ const COMMAND_ACCESS: Record<`${TauriCommandName}`, CommandAccess> = {
   switch_profile: 'write',
   sync_now: 'write',
   sync_on_return: 'write',
+  sync_on_leave: 'write',
   quarantine_restore: 'write',
   trash_many: 'write',
   trash_note: 'write',

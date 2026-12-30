@@ -28,6 +28,8 @@ import {
   collectionScopeIsReadOnly,
   itemSharedRootId
 } from '$lib/stores/note-source.svelte';
+import { pullProgress } from '$lib/sync/pull-progress.svelte';
+import { refusedWhileArriving } from '$lib/sync/trash-while-arriving';
 import { shortName } from '$lib/utils';
 
 // An item is editable in the Shared view only inside a share received at
@@ -109,12 +111,13 @@ async function runOnce(
   key: string,
   message: string,
   run: () => Promise<unknown>,
-  onFailure: (err: unknown) => string
+  onFailure: (err: unknown) => string,
+  detail?: () => string | null
 ): Promise<boolean> {
   if (running.has(key)) return false;
   running.add(key);
   try {
-    await withProgressToast(message, run);
+    await withProgressToast(message, run, detail);
     return true;
   } catch (err) {
     console.error('[file-tree] failed', key, err);
@@ -126,8 +129,9 @@ async function runOnce(
 }
 
 /** Delete items in the trash for good, once the user has confirmed it.
- *  `false` when it failed, which the user has been told. */
-export function purgeItems(items: TreeItemRef[]): Promise<boolean> {
+ *  `false` when it failed or can't be done yet, which the user has been told. */
+export async function purgeItems(items: TreeItemRef[]): Promise<boolean> {
+  if (await refusedWhileArriving(items)) return false;
   return runOnce(
     `purge:${items.map((item) => item.id).join()}`,
     tUi('fileTree.purge.running'),
@@ -149,6 +153,12 @@ export function convertMarkdown(
   );
 }
 
+/** Moving a folder between spaces takes turns with the sync. */
+function syncWaitLine(): () => string | null {
+  const waits = pullProgress.behindSync();
+  return () => (waits() ? tUi('sync.wait') : null);
+}
+
 export async function leaveShared(id: string): Promise<void> {
   const name =
     tree.collectionsById[id]?.name ?? tUi('sharing.dialog.folderFallback');
@@ -166,7 +176,8 @@ export async function leaveShared(id: string): Promise<void> {
     `leave:${id}`,
     tUi('sharing.leave.running'),
     () => leaveSharedCollection(id),
-    () => tUi('sharing.leave.failed')
+    () => tUi('sharing.leave.failed'),
+    syncWaitLine()
   );
 }
 
@@ -187,6 +198,7 @@ export async function stopSharing(id: string): Promise<void> {
     `stop:${id}`,
     tUi('sharing.stop.running'),
     () => stopSharingCollection(id),
-    () => tUi('sharing.stop.failed')
+    () => tUi('sharing.stop.failed'),
+    syncWaitLine()
   );
 }

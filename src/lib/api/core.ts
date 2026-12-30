@@ -271,6 +271,7 @@ export enum TauriCommandName {
   QuarantineRestore = 'quarantine_restore',
   SyncNow = 'sync_now',
   SyncOnReturn = 'sync_on_return',
+  SyncOnLeave = 'sync_on_leave',
   TakeCreatedNotes = 'take_created_notes',
   TakeUndoHistory = 'take_undo_history',
   RetainUndoHistory = 'retain_undo_history',

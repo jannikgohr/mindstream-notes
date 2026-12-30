@@ -33,6 +33,7 @@
     serverName
   } from '$lib/sharing/invite-link';
   import FieldError from '$lib/components/FieldError.svelte';
+  import SyncWait from '$lib/components/SyncWait.svelte';
   import { Button } from '$lib/components/ui/button';
   import { CheckCircle2, LogOut, Loader2, RefreshCw } from '@lucide/svelte';
   import {
@@ -579,6 +580,8 @@
           {tUi('account.session.logOut')}
         </Button>
       </div>
+      <!-- In the app, signing out does not wait for a sync. -->
+      <SyncWait pending={inBrowser && busy} />
       {#if lastReport && !syncError && !error}
         <p class="text-xs text-muted-foreground">
           {summariseSyncReport(lastReport)}

@@ -28,6 +28,8 @@ export interface Toast {
   variant: ToastVariant;
   dismissible: boolean;
   action?: ToastAction;
+  /** Adds a line for as long as it returns one. */
+  detail?: () => string | null;
 }
 
 /** How long a toast stays up before auto-dismissing. */
@@ -49,6 +51,7 @@ export function pushToast(
     durationMs?: number;
     dismissible?: boolean;
     action?: ToastAction;
+    detail?: () => string | null;
   } = {}
 ): number {
   const id = ++nextId;
@@ -57,7 +60,8 @@ export function pushToast(
     message,
     variant: opts.variant ?? 'info',
     dismissible: opts.dismissible ?? true,
-    action: opts.action
+    action: opts.action,
+    detail: opts.detail
   });
 
   const duration = opts.durationMs ?? TOAST_DURATION_MS;
@@ -83,12 +87,17 @@ export function updateToast(id: number, message: string): void {
 /** Run something that can take a while, with a toast that says so if it does. */
 export async function withProgressToast<T>(
   message: string,
-  run: () => Promise<T>
+  run: () => Promise<T>,
+  detail?: () => string | null
 ): Promise<T> {
   let toast: number | null = null;
   let since = 0;
   const show = setTimeout(() => {
-    toast = pushToast(message, { variant: 'progress', durationMs: 0 });
+    toast = pushToast(message, {
+      variant: 'progress',
+      durationMs: 0,
+      detail
+    });
     since = performance.now();
   }, SIGN_AFTER_MS);
   try {
