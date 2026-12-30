@@ -167,6 +167,34 @@ describe('live freeform sync', () => {
     expect(bob.ids()).toEqual(['line@20']);
   });
 
+  it.each([false, true])(
+    'delivers a stroke that a lost connection held back (peer drew: %s)',
+    async (peerDrew) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      const ann = canvas('ann', ADMIN);
+      const bob = canvas('bob', READ_WRITE);
+      ann.open();
+      bob.open();
+      await settle();
+
+      ann.draw('sent');
+      ann.draw('held');
+      await settle();
+      if (peerDrew) bob.draw('theirs');
+      await settle();
+      server.drop('ann', 1006);
+      await vi.advanceTimersByTimeAsync(60);
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      await settle();
+      await vi.advanceTimersByTimeAsync(60);
+      await settle();
+      expect(server.usernames()).toContain('ann');
+      expect(bob.ids()).toContain('held@1');
+      expect(ann.ids()).toEqual(bob.ids());
+    }
+  );
+
   it('ignores a frame that is not a scene', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const ann = canvas('ann', ADMIN, ['a']);

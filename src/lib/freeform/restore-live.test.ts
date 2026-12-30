@@ -196,6 +196,14 @@ async function changedTogether(changes: ExcalidrawElement[], live = true) {
   return { ann, bob, version };
 }
 
+/** With these, scenes merged in the order they arrive in keep swapping. */
+function fixNonces() {
+  let nonce = 0;
+  vi.spyOn(Math, 'random').mockImplementation(
+    () => (nonce = (nonce + 0.61) % 1)
+  );
+}
+
 function scenesSent(): number {
   return server.received.filter(({ frame }) => frame[0] === ROOM_CLASS_UPDATE)
     .length;
@@ -270,12 +278,7 @@ describe('restoring a drawing that another device has open', () => {
   it.each(['a3', undefined])(
     'goes quiet after both devices drew at the same time (index %s)',
     async (index) => {
-      // With these nonces, scenes merged in the order they arrive in keep
-      // swapping the two elements.
-      let nonce = 0;
-      vi.spyOn(Math, 'random').mockImplementation(
-        () => (nonce = (nonce + 0.61) % 1)
-      );
+      fixNonces();
       const { ann, bob } = await changedTogether([]);
       ann.draw(element('ann', 5, { index }));
       bob.draw(element('bob', 5, { index }));
@@ -288,6 +291,26 @@ describe('restoring a drawing that another device has open', () => {
       expect(scenesSent() - before).toBe(0);
     }
   );
+
+  it('needs few scenes when three devices draw at the same time', async () => {
+    fixNonces();
+    const { ann, bob } = await changedTogether([]);
+    const cat = device('cat', Y.encodeStateAsUpdate(ann.yDoc));
+    cat.connect();
+    await quiet();
+    const before = scenesSent();
+    ann.draw(element('ann', 5, { index: 'a3' }));
+    bob.draw(element('bob', 5, { index: 'a3' }));
+    cat.draw(element('cat', 5, { index: 'a3' }));
+    await quiet();
+    const sent = scenesSent() - before;
+    expect(sent).toBeLessThan(20);
+    expect(ann.order()).toHaveLength(6);
+    expect(bob.order()).toEqual(ann.order());
+    expect(cat.order()).toEqual(ann.order());
+    await quiet();
+    expect(scenesSent() - before).toBe(sent);
+  });
 
   it('holds against a change that waits to be written', async () => {
     const { ann, version } = await changedTogether([]);
