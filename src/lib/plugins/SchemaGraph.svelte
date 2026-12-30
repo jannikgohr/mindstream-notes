@@ -148,7 +148,6 @@
   // that hides nothing: see `linkDetail`.
   let heavy = false;
   let slowFrames = 0;
-  let drawnAt = 0;
   let touchedAt = 0;
   // The area the nodes cover, for how far apart they are on screen.
   let spread = 0;
@@ -715,16 +714,19 @@
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const now = performance.now();
+    const moving = !glided || now - touchedAt < 200;
     const gliding = glide(now);
+    // How long until the browser's next frame, asked for before the next draw
+    // so its time does not count. That draw may come much later, when
+    // something moves again.
+    if (moving && !heavy)
+      requestAnimationFrame(() => {
+        slowFrames = performance.now() - now > 24 ? slowFrames + 1 : 0;
+        if (slowFrames > 8) heavy = true;
+      });
     if (gliding) schedule();
     fit();
     if (startWanted) startCursor();
-    const moving = gliding || now - touchedAt < 200;
-    if (moving && now - drawnAt < 100) {
-      slowFrames = now - drawnAt > 24 ? slowFrames + 1 : 0;
-      if (slowFrames > 8) heavy = true;
-    }
-    drawnAt = now;
     const detail = linkDetail();
     const css = getComputedStyle(canvas);
     const token = (name: string) => css.getPropertyValue(name).trim();

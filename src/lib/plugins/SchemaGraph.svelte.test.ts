@@ -2,8 +2,10 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { LayoutPositions, LayoutRequest } from './graph-layout';
+import type { GraphFrame } from './graph-renderer';
 
 const h = vi.hoisted(() => ({
+  frames: [] as unknown[],
   positions: (_: unknown) => {},
   request: undefined as unknown
 }));
@@ -30,7 +32,10 @@ vi.mock('./graph-renderer', async (original) => ({
     setStyles: () => {},
     setPositions: () => {},
     setLitLinks: () => {},
-    draw: () => {},
+    draw: (frame: unknown) => {
+      h.frames.push(frame);
+      now += drawing;
+    },
     destroy: () => {}
   })
 }));
@@ -44,11 +49,14 @@ Object.defineProperty(Comment, Symbol.hasInstance, {
 });
 
 let now = 0;
+/** How much of a frame drawing the graph takes. */
+let drawing = 0;
+let redrawn = 0;
 let waiting: FrameRequestCallback[] = [];
 
 /** The screen redraws, `ms` after the last time. */
 function frame(ms: number) {
-  now += ms;
+  now = redrawn += ms;
   const due = waiting;
   waiting = [];
   for (const callback of due) callback(now);
@@ -85,9 +93,13 @@ async function mountGraph() {
   return graph;
 }
 
+const sampled = () => (h.frames.at(-1) as GraphFrame).throughEvery > 1;
+
 beforeEach(() => {
-  now = 1000;
+  now = redrawn = 1000;
+  drawing = 0;
   waiting = [];
+  h.frames = [];
   h.request = undefined;
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
     waiting.push(callback)
@@ -104,6 +116,37 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it.each([
+  { ms: 16, perBatch: 2, fewer: false },
+  { ms: 16, perBatch: 2, fewer: false, busy: 12 },
+  { ms: 30, perBatch: 2, fewer: true },
+  { ms: 110, perBatch: 2, fewer: true },
+  // The layout can be faster than the screen, so each frame ends a glide.
+  { ms: 150, perBatch: 1, fewer: true }
+])(
+  'draws fewer links: $fewer, with $ms ms a frame, $perBatch to a batch, $busy ms of drawing',
+  async ({ ms, perBatch, fewer, busy = 0 }) => {
+    drawing = busy;
+    await mountGraph();
+    for (let i = 0; i < 40; i++) {
+      if (i % perBatch === 0) sendPositions(i);
+      frame(ms);
+    }
+    expect(sampled()).toBe(fewer);
+  }
+);
+
+it('draws every link after pauses between movements', async () => {
+  await mountGraph();
+  for (let i = 0; i < 30; i++) {
+    sendPositions(i);
+    frame(16);
+    frame(16);
+    redrawn += 80;
+  }
+  expect(sampled()).toBe(false);
 });
 
 it('names the node of the arrow keys as soon as there is one', async () => {
