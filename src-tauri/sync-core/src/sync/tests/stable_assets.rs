@@ -1089,3 +1089,48 @@ fn an_image_a_pull_adds_to_an_unrenderable_note_outlives_the_note_that_made_it()
         vec![("vault".into(), "uid_x".into(), "live".into())]
     );
 }
+
+/// Two notes show one picture, and another device deletes the note it was
+/// added to before it has the picture: right before the picture goes up, or
+/// before it could. It is the other note's then, on every device.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_picture_whose_note_is_deleted_unseen_goes_to_the_other_note() {
+    use super::push::before_every_commit;
+    use std::cell::Cell;
+    for sent in [true, false] {
+        let account: &'static (Account, String) = Box::leak(Box::new(signup("picture-heir")));
+        let here = Device::new(account);
+        here.add_folder("F", None);
+        here.add_note("first", "F");
+        here.add_note("N", "F");
+        here.sync();
+        let there = Rc::new(Device::new(account));
+        there.sync();
+        here.add_image("first");
+        here.add_image("N");
+
+        // The notes go up first, then the picture.
+        let (on, requests) = (Rc::new(Cell::new(true)), Cell::new(0));
+        let other = there.clone();
+        let change = move || {
+            requests.set(requests.get() + 1);
+            if requests.get() == 2 {
+                other.sync();
+                other.purge("first");
+                other.sync();
+                limit_bodies((!sent).then_some((0, Refusal::Cut)));
+            }
+        };
+        before_every_commit(on.clone(), Rc::new(change));
+        let done = run(&here.db, &account.0, Some(&account.1), None, &|_| {});
+        on.set(false);
+        limit_bodies(None);
+        assert_eq!(done.is_ok(), sent);
+
+        all_hold(&[&here, &there], &["F", "F/N"]);
+        let fresh = Device::new(account);
+        fresh.sync();
+        assert_eq!(fresh.image(), b"image");
+    }
+}
