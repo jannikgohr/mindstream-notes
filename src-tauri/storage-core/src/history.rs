@@ -374,7 +374,7 @@ pub fn insert_prepared(conn: &Connection, prepared: PreparedVersion) -> AppResul
     }
 }
 
-fn insert_and_cap(conn: &Connection, prepared: PreparedVersion) -> AppResult<VersionSummary> {
+fn insert_and_cap(conn: &Connection, mut prepared: PreparedVersion) -> AppResult<VersionSummary> {
     let ref_created: Option<i64> = if prepared.action == VersionAction::Reverted {
         match prepared.ref_version_id.as_deref() {
             Some(target) => conn
@@ -397,6 +397,17 @@ fn insert_and_cap(conn: &Connection, prepared: PreparedVersion) -> AppResult<Ver
             "DELETE FROM note_versions WHERE id = ?1",
             params![prepared.id],
         )?;
+    }
+    // The newest version is the latest by time, also after the clock was ahead
+    // and has been set back. With no version from ahead the times stand: one
+    // that was prepared before another belongs behind it.
+    let latest: Option<i64> = conn.query_row(
+        "SELECT MAX(created) FROM note_versions WHERE note_id = ?1",
+        params![prepared.note_id],
+        |r| r.get(0),
+    )?;
+    if let Some(ahead) = latest.filter(|latest| *latest > crate::time::now_ms()) {
+        prepared.created = ahead;
     }
     conn.execute(
         "INSERT INTO note_versions
@@ -993,6 +1004,50 @@ mod tests {
     fn save(db: &Db, body: &str) {
         db.with_conn(|c| Ok(c.execute("UPDATE notes SET body = ?1 WHERE id = 'n'", [body])?))
             .unwrap();
+    }
+
+    /// The clock was ahead and has been set right since.
+    #[test]
+    fn a_version_from_a_clock_that_was_ahead_does_not_stay_the_latest() {
+        let db = edited_note("markdown", "one", "one");
+        db.with_conn(|c| {
+            c.execute("UPDATE note_versions SET created = created + 3600000", [])?;
+            assert!(capture(c, "n", "markdown", "edited", None, "one two")?.is_some());
+            assert!(capture(c, "n", "markdown", "edited", None, "one two")?.is_none());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            versions(&db),
+            [
+                (VersionOrigin::Local, "one two".to_string()),
+                (VersionOrigin::Local, "one".to_string()),
+            ]
+        );
+    }
+
+    /// Compressed off the lock while a pull wrote the newer one down.
+    #[test]
+    fn a_version_written_down_late_stays_behind_a_newer_one() {
+        let db = edited_note("markdown", "one", "one");
+        db.with_conn(|c| {
+            let mut late = prepare_version(
+                Some("one".into()),
+                "n",
+                NoteKind::Markdown,
+                VersionAction::Edited,
+                VersionOrigin::Local,
+                None,
+                "one two",
+            )?
+            .unwrap();
+            late.created -= 1;
+            capture(c, "n", "markdown", "edited", None, "one two three")?;
+            insert_prepared(c, late)?;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(versions(&db)[0].1, "one two three");
     }
 
     /// Two people without a live room, one of whom writes over what the other
