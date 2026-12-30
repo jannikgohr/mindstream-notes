@@ -41,6 +41,7 @@ import {
   type PersistedFileRef
 } from './excalidraw-files';
 import { withoutGeneratedHtml } from './embed-policy';
+import { reconcileElements } from './excalidraw-room-client';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
 import { CaptureUpdateAction } from '@excalidraw/excalidraw';
 
@@ -113,15 +114,20 @@ function sanitizeAppState(
   };
 }
 
+type ElementState = Pick<
+  ExcalidrawElement,
+  'version' | 'versionNonce' | 'isDeleted'
+>;
+
 function elementChanged(
-  prev: ExcalidrawElement | undefined,
-  next: ExcalidrawElement
+  prev: ElementState | undefined,
+  next: ElementState
 ): boolean {
   return (
     !prev ||
     prev.version !== next.version ||
     prev.versionNonce !== next.versionNonce ||
-    prev.isDeleted !== next.isDeleted
+    Boolean(prev.isDeleted) !== Boolean(next.isDeleted)
   );
 }
 
@@ -431,23 +437,29 @@ export function bindExcalidrawToLocalYDoc({
   // a meaningless write. Initialised from the current Y.Doc snapshot so
   // the very first onChange after mount doesn't re-write what we just
   // loaded as initialData.
-  type ElState = { version: number; versionNonce: number; isDeleted: boolean };
-  const lastKnownEls = new Map<string, ElState>();
+  // Excalidraw makes a new version of an element whose index it repairs while
+  // it shows a scene. `stored` is the one that the document still holds.
+  const lastKnownEls = new Map<
+    string,
+    ElementState & { stored?: ElementState }
+  >();
   // `BinaryFileData.version` is optional in Excalidraw's types; treat it
   // as `number | undefined` so missing-version files round-trip cleanly
   // through the unchanged-check.
   const lastKnownFiles = new Map<string, number | undefined>();
   let lastKnownApp: Partial<PersistedAppState> = {};
 
+  function stateOf(el: ExcalidrawElement): ElementState {
+    return {
+      version: el.version,
+      versionNonce: el.versionNonce,
+      isDeleted: Boolean(el.isDeleted)
+    };
+  }
+
   function captureEls(els: readonly ExcalidrawElement[]): void {
     lastKnownEls.clear();
-    for (const el of els) {
-      lastKnownEls.set(el.id, {
-        version: el.version,
-        versionNonce: el.versionNonce,
-        isDeleted: Boolean(el.isDeleted)
-      });
-    }
+    for (const el of els) lastKnownEls.set(el.id, stateOf(el));
   }
 
   function captureFiles(files: BinaryFiles): void {
@@ -457,20 +469,12 @@ export function bindExcalidrawToLocalYDoc({
     }
   }
 
+  function elUnchanged(el: ExcalidrawElement): boolean {
+    return !elementChanged(lastKnownEls.get(el.id), el);
+  }
+
   function elsUnchanged(els: readonly ExcalidrawElement[]): boolean {
-    if (els.length !== lastKnownEls.size) return false;
-    for (const el of els) {
-      const k = lastKnownEls.get(el.id);
-      if (
-        !k ||
-        k.version !== el.version ||
-        k.versionNonce !== el.versionNonce ||
-        k.isDeleted !== Boolean(el.isDeleted)
-      ) {
-        return false;
-      }
-    }
-    return true;
+    return els.length === lastKnownEls.size && els.every(elUnchanged);
   }
 
   function filesUnchanged(files: BinaryFiles): boolean {
@@ -507,7 +511,7 @@ export function bindExcalidrawToLocalYDoc({
   {
     const seed = readSceneFromYDoc(yDoc);
     captureEls(seed.elements);
-    lastKnownApp = seed.appState;
+    lastKnownApp = sanitizeAppState(seed.appState);
     loadFiles(seed.storedFiles);
   }
 
@@ -584,21 +588,92 @@ export function bindExcalidrawToLocalYDoc({
     flush();
   });
 
-  const applyScene = () => {
-    const snapshot = readSceneFromYDoc(yDoc);
-    loadFiles(snapshot.storedFiles);
+  // The canvas can be ahead of the document, by a change that waits or by a
+  // live one that Excalidraw has yet to report, so the newer state of each
+  // element stays. Its own objects have to stay too: Excalidraw goes on
+  // changing the one of a stroke in progress.
+  const takeIn = (restored: boolean) => {
+    const waiting = restored ? null : pending;
+    pending = null;
+    clearFlushTimer();
+    const stored = readSceneFromYDoc(yDoc);
+    loadFiles(stored.storedFiles);
+    let { elements, appState } = stored;
+    let wrote = false;
+    const unwritten = new Set<string>();
+    if (!restored) {
+      const current = api.getAppState();
+      const shown = api.getSceneElementsIncludingDeleted();
+      const inDocument = new Map(elements.map((el) => [el.id, el]));
+      const onCanvas = new Set(shown.map((el) => el.id));
+      const repairedFrom = (el: ExcalidrawElement) =>
+        elUnchanged(el) ? lastKnownEls.get(el.id)?.stored : undefined;
+      // Both sides held an element in its last known state, so the one that
+      // lacks it now has removed it without leaving a deleted element.
+      const kept = elements.filter(
+        (el) =>
+          onCanvas.has(el.id) ||
+          current.isLoading ||
+          elementChanged(
+            lastKnownEls.get(el.id)?.stored ?? lastKnownEls.get(el.id),
+            el
+          )
+      );
+      const removedHere = kept.length < elements.length;
+      elements = reconcileElements(
+        shown.filter((el) => {
+          const other = inDocument.get(el.id);
+          if (!other) return !elUnchanged(el);
+          const repaired = repairedFrom(el);
+          return !repaired || !elementChanged(repaired, other);
+        }),
+        kept
+      );
+      if (waiting) {
+        const own = sanitizeAppState(waiting.appState);
+        const known: Record<string, unknown> = lastKnownApp;
+        const changed = Object.entries(own).filter(
+          ([key, value]) => known[key] !== undefined && known[key] !== value
+        );
+        appState = { ...own, ...appState, ...Object.fromEntries(changed) };
+      }
+      for (const el of elements) {
+        if (elementChanged(inDocument.get(el.id), el) && !repairedFrom(el))
+          unwritten.add(el.id);
+      }
+      if (
+        (waiting || removedHere || unwritten.size > 0) &&
+        !current.viewModeEnabled
+      ) {
+        pending = {
+          elements,
+          appState: { ...current, ...appState } as AppState,
+          files: api.getFiles()
+        };
+        flush();
+        wrote = true;
+        unwritten.clear();
+      }
+    }
+    if (!wrote) {
+      captureEls(stored.elements);
+      lastKnownApp = sanitizeAppState(stored.appState);
+    }
     applyingRemote = true;
     try {
       api.updateScene({
-        elements: withoutGeneratedHtml(snapshot.elements),
-        appState: snapshot.appState as Pick<AppState, keyof PersistedAppState>,
+        elements: withoutGeneratedHtml(elements),
+        appState: appState as Pick<AppState, keyof PersistedAppState>,
         captureUpdate: CaptureUpdateAction.NEVER
       });
     } finally {
       applyingRemote = false;
     }
-    captureEls(snapshot.elements);
-    lastKnownApp = snapshot.appState;
+    for (const el of api.getSceneElementsIncludingDeleted()) {
+      const known = lastKnownEls.get(el.id);
+      if (known && !unwritten.has(el.id) && elementChanged(known, el))
+        lastKnownEls.set(el.id, { ...stateOf(el), stored: known });
+    }
   };
 
   // Fires when something other than our own write touches the Y.Doc: a
@@ -614,17 +689,13 @@ export function bindExcalidrawToLocalYDoc({
     ) {
       return;
     }
-    // A restore has taken the canvas into account. Writing what waits here
+    // A restore has taken the canvas into account. Keeping what waits here
     // from before it would undo it.
-    if (
+    takeIn(
       events.some(
         (event) => event.transaction.origin === HISTORY_RESTORE_ORIGIN
       )
-    ) {
-      pending = null;
-      clearFlushTimer();
-    }
-    applyScene();
+    );
   };
 
   metaMap(yDoc).observeDeep(observer);
