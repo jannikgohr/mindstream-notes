@@ -383,7 +383,6 @@
     "notifications.title": "Benachrichtigungen",
     "notifications.empty": "Derzeit keine Benachrichtigungen.",
     "notifications.dismiss": "Benachrichtigung ausblenden",
-    "notifications.action.tryAgain": "Erneut versuchen",
     "notifications.action.failedAgain": "Es klappt immer noch nicht.",
     "details.copy": "Details kopieren",
     "details.copied": "Kopiert",

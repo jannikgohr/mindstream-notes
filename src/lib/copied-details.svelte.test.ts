@@ -26,7 +26,13 @@ vi.mock('$lib/api/updater', async (original) => ({
   checkCoordinatedUpdate
 }));
 vi.mock('$lib/stores/tree.svelte', () => ({
-  tree: { notesById: { note_1: { title: 'Divorce “plans” "2026"' } } }
+  tree: {
+    notesById: {
+      note_1: {
+        title: '"2026" Divorce “plans” for https://n.example/Dear/judge/smith'
+      }
+    }
+  }
 }));
 
 import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';

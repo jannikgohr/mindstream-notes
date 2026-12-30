@@ -11,6 +11,7 @@ import {
 } from '$lib/notifications/store.svelte';
 import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
 import { setSaveFailure, saveFailures } from '$lib/stores/note-status.svelte';
+import { shortName } from '$lib/utils';
 import { currentNoteId } from './replaced-ids';
 import { describeStorageFailure } from './storage-failure';
 
@@ -43,7 +44,7 @@ export async function explainSaveFailure(noteId: string): Promise<void> {
         reason: reasonOf(failure.error)
       }),
       problem: { cause: failure.error, at: failure.at },
-      confirmLabel: tUi('notifications.action.tryAgain'),
+      confirmLabel: tUi('retry'),
       cancelLabel: tUi('close')
     });
     if (!again) return;
@@ -74,6 +75,7 @@ export async function reportClosedUnsaved(
   const title = note()?.title;
   // Deleted for good. There is nothing left to save it to.
   if (title === undefined) return;
+  const name = shortName(title);
   const id = `save-failed:${++unsaved}`;
   const createdAt = Date.now();
   const settle = () => {
@@ -98,19 +100,21 @@ export async function reportClosedUnsaved(
       widgetType: 'generic',
       createdAt,
       data: {
-        title: tUiFormat('editor.closedUnsaved.title', { title }),
+        title: tUiFormat('editor.closedUnsaved.title', { title: name }),
         message: tUiFormat('editor.closedUnsaved.message', {
           reason: reasonOf(error)
         })
       },
       problem: { cause: error, at: Date.now() },
-      action: tUi('notifications.action.tryAgain'),
+      action: tUi('retry'),
       retry: true,
       onOpen: () => tryAgain().catch(() => {}),
       onDismiss: async () => {
         const discard = await confirm({
           title: tUi('editor.closedUnsaved.discard.title'),
-          message: tUiFormat('editor.closedUnsaved.discard.message', { title }),
+          message: tUiFormat('editor.closedUnsaved.discard.message', {
+            title: name
+          }),
           confirmLabel: tUi('editor.closedUnsaved.discard.button'),
           destructive: true
         });

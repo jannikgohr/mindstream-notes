@@ -31,6 +31,7 @@ import {
   setSettingValue
 } from '$lib/settings/store.svelte';
 import { requestShowFolder } from '$lib/stores/show-folder-intent';
+import { shortName } from '$lib/utils';
 import {
   clearNotificationsByKind,
   notificationState,
@@ -97,7 +98,7 @@ export function reportServerUnreachable(
       )
     },
     problem: { cause: detail, at: Date.now() },
-    action: tUi('notifications.action.tryAgain'),
+    action: tUi('retry'),
     retry: true,
     onOpen: async () => {
       // Retry: if the server is back, `sync-completed` clears this; if
@@ -153,7 +154,7 @@ function showSyncFailed(error: unknown): void {
       message: tUiFormat('notifications.sync.failed.message', { reason })
     },
     problem: { cause: error, at: Date.now() },
-    action: tUi('notifications.action.tryAgain'),
+    action: tUi('retry'),
     retry: true,
     onOpen: async () => {
       try {
@@ -315,10 +316,16 @@ export function reportSyncLimits(limits: readonly SyncLimitReached[]): void {
   }
 }
 
+function folderWord(name: string | null): string {
+  return name === null
+    ? tUi('notifications.sync.limit.unnamedFolder')
+    : shortName(name);
+}
+
 function limitWords(limit: SyncLimitReached): Record<string, string> {
   return {
     owner: limit.owner ?? '',
-    folder: limit.folder_name ?? tUi('notifications.sync.limit.unnamedFolder')
+    folder: folderWord(limit.folder_name)
   };
 }
 
@@ -363,7 +370,7 @@ export function reportFormatHolds(holds: readonly SyncFormatHold[]): void {
     const base = formatSentence(hold);
     const words = {
       owner: hold.owner ?? '',
-      folder: hold.folder_name ?? tUi('notifications.sync.limit.unnamedFolder')
+      folder: folderWord(hold.folder_name)
     };
     upsertNotification({
       id,
@@ -416,7 +423,7 @@ export function reportServerIncompatible(reason: string): void {
     problem: { cause: reason, at: Date.now() },
     ...(reason === 'server_protocol_too_old'
       ? {
-          action: tUi('notifications.action.tryAgain'),
+          action: tUi('retry'),
           retry: true,
           // The sync reports what it finds.
           onOpen: () =>

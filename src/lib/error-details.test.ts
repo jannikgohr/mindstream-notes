@@ -48,6 +48,10 @@ describe('redact', () => {
       '"…" closed before it was saved'
     ],
     [
+      '“"2026" divorce notes for https://n.example/divorce/j…” closed',
+      '"…" closed'
+    ],
+    [
       '„Siehe https://n.example/case“ wurde geschlossen',
       '"…" wurde geschlossen'
     ]

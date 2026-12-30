@@ -556,7 +556,6 @@
     "notifications.title": "Notifications",
     "notifications.empty": "No notifications right now.",
     "notifications.dismiss": "Dismiss notification",
-    "notifications.action.tryAgain": "Try again",
     "notifications.action.failedAgain": "It still doesn't work.",
     "details.copy": "Copy details",
     "details.copied": "Copied",
