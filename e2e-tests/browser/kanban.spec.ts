@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { clickFileTreeCreateAction } from './file-tree-toolbar';
 
 test.beforeEach(async ({ page }) => {
@@ -7,6 +7,20 @@ test.beforeEach(async ({ page }) => {
     page.getByRole('button', { name: 'Welcome', exact: true })
   ).toBeVisible();
 });
+
+/**
+ * Adds a card and waits for its editor. The editor focuses its title a moment
+ * after it opens, and Escape closes it only when the focus is inside.
+ */
+async function addCard(page: Page) {
+  await page
+    .getByRole('button', { name: 'Add card', exact: true })
+    .first()
+    .click();
+  const editor = page.locator('.kanban-card-editor');
+  await expect(editor.getByRole('textbox').first()).toBeFocused();
+  return editor;
+}
 
 test('opens Kanban search from the active-note search hotkey', async ({
   page
@@ -46,14 +60,11 @@ test('undoes and redoes board changes from the keyboard', async ({ page }) => {
   const redo = toolbar.getByRole('button', { name: 'Redo', exact: true });
   await expect(undo).toBeDisabled();
 
-  await page
-    .getByRole('button', { name: 'Add card', exact: true })
-    .first()
-    .click();
+  const cardEditor = await addCard(page);
   await expect(undo).toBeEnabled();
-  // Leave the card editor so the keys reach the board, not a text field.
+  // Close the card editor so the keys reach the board, not a text field.
   await page.keyboard.press('Escape');
-  await page.locator('body').click({ position: { x: 5, y: 5 } });
+  await expect(cardEditor).toBeHidden();
 
   await page.keyboard.press('Control+z');
   await expect(undo).toBeDisabled();
@@ -72,12 +83,10 @@ test('undo in a board text field undoes the typing, not the board', async ({
   await draft.press('Enter');
   const toolbar = page.getByRole('toolbar', { name: 'Kanban board toolbar' });
   const undo = toolbar.getByRole('button', { name: 'Undo', exact: true });
-  await page
-    .getByRole('button', { name: 'Add card', exact: true })
-    .first()
-    .click();
+  const cardEditor = await addCard(page);
   await expect(undo).toBeEnabled();
   await page.keyboard.press('Escape');
+  await expect(cardEditor).toBeHidden();
 
   await page.keyboard.press('Control+F');
   const search = page.getByPlaceholder('Search Kanban cards');
@@ -95,10 +104,7 @@ test('drags a card by its linked note, which a click opens', async ({
   const draft = page.getByRole('textbox', { name: 'New note' });
   await draft.fill(`Board ${Date.now()}`);
   await draft.press('Enter');
-  await page
-    .getByRole('button', { name: 'Add card', exact: true })
-    .first()
-    .click();
+  await addCard(page);
   await page.getByPlaceholder('Search notes').fill('Welcome');
   await page.getByRole('option', { name: /Welcome/ }).click();
   await page.keyboard.press('Escape');
@@ -123,11 +129,9 @@ test('asks before deleting a list with a card added just before', async ({
   const draft = page.getByRole('textbox', { name: 'New note' });
   await draft.fill(`Board ${Date.now()}`);
   await draft.press('Enter');
-  await page
-    .getByRole('button', { name: 'Add card', exact: true })
-    .first()
-    .click();
+  const cardEditor = await addCard(page);
   await page.keyboard.press('Escape');
+  await expect(cardEditor).toBeHidden();
 
   const deleteFirstList = async () => {
     await page.getByRole('button', { name: 'List options' }).first().click();
