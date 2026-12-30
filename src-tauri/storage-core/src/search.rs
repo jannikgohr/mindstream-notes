@@ -14,12 +14,14 @@
 //! first, or adds the notes marked there to what it finds.
 //!
 //! FTS5 ranks the hits from its trigram index with bm25, title weighted ten
-//! times the body, so no note body is read to rank them. Bodies are read one
-//! hit at a time, in rank order, to check the terms and cut the snippet, and
-//! hits go to the caller in batches as they are built. A trigram index can't
-//! look up a term shorter than three characters, so a query made only of
-//! those reads the notes' titles instead: those with the most terms in the
-//! title first, then the most recently modified.
+//! times the body, so no note body is read to rank them. Before that order
+//! come the note with the query as its title and the titles that start with
+//! it: bm25 marks a long note down, and the index leaves short terms out.
+//! Bodies are read one hit at a time, in rank order, to check the terms and
+//! cut the snippet, and hits go to the caller in batches as they are built.
+//! A trigram index can't look up a term shorter than three characters, so a
+//! query made only of those reads the notes' titles instead: those with the
+//! most terms in the title first, then the most recently modified.
 //!
 //! The hit returned to the frontend carries a short body snippet around the
 //! first body match (or the leading body chars for title-only hits), cut
@@ -30,6 +32,7 @@
 //! even past an emoji.
 
 use std::borrow::Cow;
+use std::cmp::Reverse;
 use std::sync::OnceLock;
 
 use regex::{Captures, Regex};
@@ -331,6 +334,7 @@ fn ranked_rowids(
 ) -> AppResult<Vec<i64>> {
     let kinds = (!filters.kinds.is_empty()).then(|| json_list(&filters.kinds));
     let tags = (!filters.tags.is_empty()).then(|| json_list(&filters.tags));
+    let wanted = terms.join(" ");
     let indexed_terms: Vec<String> = query
         .split_whitespace()
         .filter(|term| term.chars().count() >= 3)
@@ -346,9 +350,11 @@ fn ranked_rowids(
                 ":favourites_only": filters.favourites_only,
                 ":terms": indexed_terms.join(" AND "),
             },
-            |row| row.get(0),
+            |row| Ok((title_rank(row.get_ref(1)?.as_str()?, &wanted), row.get(0)?)),
         )?;
-        return Ok(rows.collect::<rusqlite::Result<_>>()?);
+        let mut rows = rows.collect::<rusqlite::Result<Vec<(TitleRank, i64)>>>()?;
+        rows.sort_by_key(|&(rank, _)| rank);
+        return Ok(rows.into_iter().map(|(_, rowid)| rowid).collect());
     }
 
     let mut stmt = conn.prepare_cached(concat!(
@@ -365,14 +371,50 @@ fn ranked_rowids(
                 ":favourites_only": filters.favourites_only,
             },
             |row| {
-                let title = fold_case(&nfc(&row.get::<_, String>(1)?));
+                let title = row.get_ref(1)?.as_str()?;
+                let rank = title_rank(title, &wanted);
+                let title = fold_case(&nfc(title));
                 let on_title = terms.iter().filter(|t| title.contains(t.as_str())).count();
-                Ok((on_title, row.get::<_, i64>(0)?))
+                Ok(((rank, Reverse(on_title)), row.get::<_, i64>(0)?))
             },
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    rows.sort_by_key(|&(on_title, _)| std::cmp::Reverse(on_title));
+    rows.sort_by_key(|&(order, _)| order);
     Ok(rows.into_iter().map(|(_, rowid)| rowid).collect())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum TitleRank {
+    Exact,
+    StartsWithQuery,
+    Other,
+}
+
+/// `query` is folded, with one space between its terms.
+fn title_rank(title: &str, query: &str) -> TitleRank {
+    // Most titles start with another letter. A letter before a non-ASCII
+    // character can still change with a combining mark.
+    if let [first, second, ..] = title.trim_start().as_bytes() {
+        if first.is_ascii()
+            && second.is_ascii()
+            && query.as_bytes().first() != Some(&first.to_ascii_lowercase())
+        {
+            return TitleRank::Other;
+        }
+    }
+    let title = nfc(title);
+    let mut folded = title
+        .split_whitespace()
+        .enumerate()
+        .flat_map(|(i, word)| (i > 0).then_some(' ').into_iter().chain(word.chars()))
+        .flat_map(char::to_lowercase);
+    if !query.chars().all(|c| folded.next() == Some(c)) {
+        TitleRank::Other
+    } else if folded.next().is_some() {
+        TitleRank::StartsWithQuery
+    } else {
+        TitleRank::Exact
+    }
 }
 
 fn json_list(values: &[String]) -> String {
@@ -382,7 +424,7 @@ fn json_list(values: &[String]) -> String {
 // CROSS JOIN keeps the index scan outside: given the choice, SQLite 3.51
 // walks the notes and runs the MATCH once for each.
 const RANKED_BY_INDEX: &str = concat!(
-    "SELECT n.rowid FROM note_search s CROSS JOIN notes n ON n.rowid = s.rowid
+    "SELECT n.rowid, n.title FROM note_search s CROSS JOIN notes n ON n.rowid = s.rowid
      WHERE note_search MATCH :terms AND n.trashed_at IS NULL",
     filtered!(),
     " ORDER BY bm25(note_search, 10.0, 1.0, 1.0), n.modified DESC"
@@ -912,6 +954,45 @@ mod tests {
             .map(|hit| hit.note.id)
             .collect();
         assert_eq!(ids, ["title", "body"]);
+    }
+
+    #[test]
+    fn an_exact_title_comes_first_then_titles_that_start_with_the_query() {
+        let conn = vault();
+        let old = "2026-01-01T00:00:00Z";
+        // The index ranks a match in a long note below one in a short note.
+        let long = "words ".repeat(400);
+        for i in 0..500 {
+            let at = format!("2026-02-01T00:{:02}:{:02}Z", i / 60, i % 60);
+            let body = if i % 7 == 0 { &long } else { "" };
+            note(&conn, &format!("n{i}"), &format!("Note {i}"), body, &at);
+        }
+        note(&conn, "go", "Go", "", old);
+        note(&conn, "go on", "go on", "", old);
+        let often = "projet été ".repeat(20);
+        note(&conn, "mentions", "Le projet été, projet été", &often, old);
+        note(&conn, "starts", "Projet été 2026", &long, old);
+        // Saved with a combining accent, as macOS file names have it.
+        note(&conn, "exact", "Projet e\u{301}te\u{301}", &long, old);
+        note(&conn, "spaced", "Two  spaces", &long, old);
+        note(&conn, "mentions two", "The two spaces", "", old);
+        note(&conn, "unaccented", "Projet ete", &often, old);
+        for i in 0..5 {
+            let at = "2026-03-01T00:00:00Z";
+            note(&conn, &format!("ago{i}"), "Long ago", "go go on", at);
+        }
+
+        let top = |query: &str, n: usize| -> Vec<String> {
+            let hits = search(&conn, query, &SearchFilters::default()).unwrap();
+            ids(hits).into_iter().take(n).collect()
+        };
+        assert_eq!(top("note 0", 1), ["n0"]);
+        assert_eq!(top(" NOTE  7 ", 1), ["n7"]);
+        assert_eq!(top("two  spaces", 1), ["spaced"]);
+        assert_eq!(top("note 49", 4), ["n49", "n499", "n498", "n496"]);
+        assert_eq!(top("projet ÉTÉ", 3), ["exact", "starts", "mentions"]);
+        // Too short for the index.
+        assert_eq!(top("go", 2), ["go", "go on"]);
     }
 
     /// 210 notes rank above "Old", which has the word once in a long body.

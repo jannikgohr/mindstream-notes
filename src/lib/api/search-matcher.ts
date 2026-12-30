@@ -13,8 +13,10 @@
  * whitespace-split terms, case-insensitive match, 200-char snippet of the
  * reading text around the first body match. Ranking differs: Rust ranks
  * with the FTS5 index's bm25, which this port has no index for, so it
- * scores +10 per title hit and +1 per body hit. Rust also matches accents
- * however they are encoded; this port compares the text as it is.
+ * scores +10 per title hit and +1 per body hit. Both put the note with the
+ * query as its title first, then the titles that start with it. Rust also
+ * matches accents however they are encoded; this port compares the text as
+ * it is.
  */
 
 import type { MatchRange, SearchHit } from './search';
@@ -229,7 +231,14 @@ export function scoreNotes<T extends MatchableNote>(
     });
   }
 
+  const wanted = terms.join(' ');
+  const titleRank = (title: string) => {
+    const lower = title.trim().replace(/\s+/g, ' ').toLowerCase();
+    return lower === wanted ? 0 : lower.startsWith(wanted) ? 1 : 2;
+  };
   out.sort((a, b) => {
+    const byTitle = titleRank(a.note.title) - titleRank(b.note.title);
+    if (byTitle !== 0) return byTitle;
     if (b.score !== a.score) return b.score - a.score;
     const am = (a.note as unknown as { modified?: string }).modified ?? '';
     const bm = (b.note as unknown as { modified?: string }).modified ?? '';
