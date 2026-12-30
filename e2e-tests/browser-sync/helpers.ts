@@ -137,7 +137,11 @@ export async function observeStorage(page: Page) {
  *  why only commands that read may be asked. */
 async function askVault<T>(
   page: Page,
-  command: 'list_notes' | 'load_note',
+  command:
+    | 'list_notes'
+    | 'load_note'
+    | 'list_note_versions'
+    | 'load_note_version',
   args: unknown
 ): Promise<T> {
   return page.evaluate(
@@ -176,17 +180,39 @@ export async function noteTitles(page: Page): Promise<string[]> {
   return notes.map((note) => note.title);
 }
 
-/** The saved body of the note titled `title`, as the vault holds it. */
-export async function savedBody(page: Page, title: string): Promise<string> {
+async function noteId(page: Page, title: string) {
   const notes = await askVault<{ id: string; title: string }[]>(
     page,
     'list_notes',
     {}
   );
-  const note = notes.find((candidate) => candidate.title === title);
-  if (!note) return '';
-  return (await askVault<{ body: string }>(page, 'load_note', { id: note.id }))
-    .body;
+  return notes.find((candidate) => candidate.title === title)?.id;
+}
+
+/** The saved body of the note titled `title`, as the vault holds it. */
+export async function savedBody(page: Page, title: string): Promise<string> {
+  const id = await noteId(page, title);
+  if (!id) return '';
+  return (await askVault<{ body: string }>(page, 'load_note', { id })).body;
+}
+
+/** The history of the note titled `title`, newest version first. */
+export async function versionsOf(page: Page, title: string) {
+  const versions = await askVault<{ id: string; origin: string }[]>(
+    page,
+    'list_note_versions',
+    { noteId: await noteId(page, title) }
+  );
+  const bodies = [];
+  for (const { id, origin } of versions) {
+    const { body } = await askVault<{ body: string }>(
+      page,
+      'load_note_version',
+      { versionId: id }
+    );
+    bodies.push({ origin, body: body.trim() });
+  }
+  return bodies;
 }
 
 /** The titles of the notes in the trash, as the vault holds them. */

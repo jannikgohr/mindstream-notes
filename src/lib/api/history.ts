@@ -65,10 +65,16 @@ export interface Version extends VersionSummary {
   body: string;
 }
 
+/** The last snapshot of each note that is on its way. */
+const capturing = new Map<string, Promise<unknown>>();
+
 /**
  * Capture a snapshot payload for a note. Returns the new version, or
  * `null` when it was a no-op (unchanged since the last version). The backend
  * promotes a note's first version to `action: 'created'`.
+ *
+ * Snapshots of a note are stored in the order they were asked for: the app
+ * compares each with the latest version, off the main thread.
  */
 export function captureNoteVersion(
   noteId: string,
@@ -82,20 +88,29 @@ export function captureNoteVersion(
   assertNoteKind(noteKind, 'captureNoteVersion.noteKind');
   assertVersionAction(action, 'captureNoteVersion.action');
   assertString(snapshot, 'captureNoteVersion.snapshot');
-  return invokeOrFallback<VersionSummary | null>(
-    TauriCommandName.CaptureNoteVersion,
-    { noteId, noteKind, action, origin, refVersionId, markdown: snapshot },
-    () =>
-      mockApi.captureNoteVersion(
-        noteId,
-        noteKind,
-        action,
-        snapshot,
-        refVersionId,
-        origin
-      ),
-    parseOptionalVersionSummary
-  );
+  const send = () =>
+    invokeOrFallback<VersionSummary | null>(
+      TauriCommandName.CaptureNoteVersion,
+      { noteId, noteKind, action, origin, refVersionId, markdown: snapshot },
+      () =>
+        mockApi.captureNoteVersion(
+          noteId,
+          noteKind,
+          action,
+          snapshot,
+          refVersionId,
+          origin
+        ),
+      parseOptionalVersionSummary
+    );
+  const earlier = capturing.get(noteId);
+  const capture = earlier ? earlier.then(send, send) : send();
+  capturing.set(noteId, capture);
+  const settled = () => {
+    if (capturing.get(noteId) === capture) capturing.delete(noteId);
+  };
+  capture.then(settled, settled);
+  return capture;
 }
 
 /**

@@ -13,8 +13,10 @@ import {
   savedBody,
   showTreeSource,
   signIn,
-  syncNow
+  syncNow,
+  versionsOf
 } from './helpers';
+import { openDetailsPanel } from '../browser/details-panel';
 
 test('a folder the native app shares reaches the browser, and the browser edits it', async ({
   page,
@@ -170,6 +172,7 @@ test('two browsers edit one note live, through its room', async ({
   const pages = [];
   for (const _ of [1, 2]) {
     const page = await (await browser.newContext()).newPage();
+    await observeStorage(page);
     await openApp(page);
     const settings = await signIn(page, native.username);
     // The second also pulls the notes the first started with.
@@ -190,4 +193,18 @@ test('two browsers edit one note live, through its room', async ({
     'Typed in the first browser.',
     { timeout: 30_000 }
   );
+
+  // The second goes back to the version from before that. The first, which
+  // has made no version since, keeps what it typed in its own history.
+  await openDetailsPanel(second);
+  await second.getByRole('button', { name: /Note created/ }).click();
+  await second.getByRole('button', { name: 'Restore this version' }).click();
+  await second.getByRole('button', { name: 'Restore', exact: true }).click();
+  await expect(editor).toHaveText('Start.');
+  await expect
+    .poll(() => versionsOf(first, 'Edited live'))
+    .toContainEqual({
+      origin: 'local',
+      body: 'Start. Typed in the first browser.'
+    });
 });

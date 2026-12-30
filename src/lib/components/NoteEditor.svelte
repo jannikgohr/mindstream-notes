@@ -3,6 +3,7 @@
   import { checkpointBrowserDocument } from '$lib/browser/document-recovery';
   import { registerNoteOutline } from '$lib/stores/note-outline.svelte';
   import { takesNewNoteCursor } from '$lib/editor/new-note-focus';
+  import { watchRemovedText } from '$lib/history/removed-text';
   import { createSaveScheduler } from '$lib/editor/save-scheduler';
   import { createCollabSession } from '$lib/editor/collab-session';
   import { onDestroy, onMount, tick } from 'svelte';
@@ -351,6 +352,7 @@
   let historyTimer: ReturnType<typeof setTimeout> | null = null;
   /** Edits have landed since the last capture (so teardown should flush one). */
   let historyDirty = false;
+  let removedText: ReturnType<typeof watchRemovedText> | null = null;
   /** One of those edits was made here, not brought by a peer or a sync. */
   let historyLocalEdit = false;
   /** `visibleCharCount` of the last captured snapshot (threshold base). */
@@ -776,6 +778,19 @@
           );
       };
       localYDoc.on('update', yDocUpdateHandler);
+      const serialize = crepe.editor.action((ctx) => ctx.get(serializerCtx));
+      removedText = watchRemovedText(localYDoc, {
+        isPeer: (origin) => provider !== null && origin === provider,
+        document: () => currentDocument?.() ?? null,
+        // Stored before the removal itself can become a version.
+        onRemoved: (before) => {
+          if (!isReadOnly)
+            void captureHistoryMarkdown(
+              'edited',
+              savedMarkdown(serialize(before))
+            );
+        }
+      });
       saveReady = true;
       mounted = true;
       if (takesNewNoteCursor(noteId)) focusEditorEnd();
@@ -1251,6 +1266,8 @@
       yDoc.off('update', yDocUpdateHandler);
     }
     yDocUpdateHandler = null;
+    removedText?.stop();
+    removedText = null;
     getMarkdown = null;
     currentDocument = null;
 
@@ -1407,6 +1424,7 @@
     }
     historyDirty = false;
     historyLocalEdit = false;
+    removedText?.kept();
     lastSnapshotChars = currentCharCount();
     lastCharCheck = Date.now();
   }
@@ -1483,6 +1501,7 @@
         : 'local';
     historyDirty = false;
     historyLocalEdit = false;
+    removedText?.kept();
     // Reset the threshold baseline to the snapshot we're taking (even on a
     // no-op dedup the content is now the baseline, so we don't re-fire).
     lastSnapshotChars = currentCharCount();
@@ -1493,7 +1512,10 @@
       markdown,
       null,
       origin
-    );
+    ).catch((error: unknown) => {
+      removedText?.notKept();
+      throw error;
+    });
     // Only nudge the sidebar when a version was actually written (a no-op
     // dedup returns null and shouldn't trigger a re-list).
     if (created) bumpNoteHistory(noteId);
