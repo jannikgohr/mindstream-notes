@@ -20,8 +20,8 @@
    * `board` props and re-inits when they change (see its internal `$effect`).
    * We keep the Y.Doc as the single source of truth:
    *   - widget actions (add/update/move/delete/duplicate card, update column)
-   *     fire the `on*` handlers, which reconcile the widget's authoritative
-   *     state into the Y.Doc (tagged `KANBAN_LOCAL_ORIGIN`);
+   *     fire the `on*` handlers, which write what the action changed, and
+   *     nothing else, into the Y.Doc (tagged `KANBAN_LOCAL_ORIGIN`);
    *   - a `Y.Doc` observer rebuilds the `board` props on *remote* changes only
    *     (local writes are skipped via the origin tag), so peer edits flow in
    *     without clobbering in-flight local UI.
@@ -130,12 +130,16 @@
     KANBAN_RESTORE_ORIGIN,
     createKanbanUndoManager,
     isLocalOnly,
+    moveColumnInYDoc,
     observeBoard,
+    placeCardInYDoc,
     readBoardFromYDoc,
     removeCardFromYDoc,
     removeColumnFromYDoc,
     removeLabelFromYDoc,
     seedDefaultBoard,
+    updateCardInYDoc,
+    updateColumnInYDoc,
     upsertBoardIntoYDoc,
     writeBoardToYDoc,
     type KanbanBoard,
@@ -418,12 +422,8 @@
     redoDepth = undoManager?.redoStack.length ?? 0;
   }
 
-  // ---- Widget -> Y.Doc reconciliation ----
-  function mapCard(
-    c: Record<string, unknown>,
-    column: string,
-    order: number
-  ): KanbanCardData {
+  // ---- Widget -> Y.Doc ----
+  function mapCard(c: Record<string, unknown>): Omit<KanbanCardData, 'order'> {
     const rawDeadline = c.deadline;
     const deadline =
       rawDeadline instanceof Date
@@ -436,7 +436,7 @@
     return {
       id: String(c.id),
       label: typeof c.label === 'string' ? c.label : '',
-      column,
+      column: String(c.column ?? ''),
       description,
       descriptionHtml:
         typeof c.descriptionHtml === 'string' ? c.descriptionHtml : undefined,
@@ -447,77 +447,60 @@
       tags: Array.isArray(c.tags) ? c.tags.map(String) : undefined,
       users: Array.isArray(c.users) ? c.users.map(String) : undefined,
       linkedNoteId:
-        typeof c.linkedNoteId === 'string' ? c.linkedNoteId : undefined,
-      order
+        typeof c.linkedNoteId === 'string' ? c.linkedNoteId : undefined
     };
   }
 
-  /** Read the widget's authoritative state into a plain board. Order + column
-   *  come from the rendered view; any card missing from the view (e.g. behind
-   *  a future filter) is still included so reconcile never drops it. */
-  function boardFromApi(): KanbanBoard {
-    if (!api) return { columns: [], cards: [] };
-    const state = api.getState();
-    const columns = state.columns.map((c, i) => ({
-      id: String(c.id),
-      label: c.label,
-      collapsed: c.collapsed || undefined,
-      order: i
-    }));
-    const cards: KanbanCardData[] = [];
-    const seen = new Set<string>();
-    let order = 0;
-    for (const col of state.viewData.columns) {
-      for (const c of col.cards) {
-        const id = String(c.id);
-        if (seen.has(id)) continue;
-        seen.add(id);
-        cards.push(mapCard(c, String(col.id), order++));
-      }
-    }
-    for (const c of api.getCards()) {
-      const id = String(c.id);
-      if (seen.has(id)) continue;
-      seen.add(id);
-      cards.push(mapCard(c, String(c.column ?? ''), order++));
-    }
-    return { columns, cards };
-  }
-
-  // Push the widget's current cards/columns into the doc *additively* — this
-  // never deletes, so a transient or stale widget snapshot can't drop a card.
-  // Runs synchronously inside the action handler (the store has already applied
-  // the action by the time our `on` handler fires), so the local edit is in the
-  // doc before any remote merge can rebuild the widget from it — closing the
-  // race that would otherwise wipe an in-flight edit.
-  function syncFromWidget(): void {
-    if (!yDoc || !api || isTrashed) return;
-    upsertBoardIntoYDoc(yDoc, boardFromApi(), KANBAN_LOCAL_ORIGIN);
+  /** Write a change the user made. For one made in the widget this runs within
+   *  the action, so the doc has it before a remote change can rebuild the
+   *  widget from the doc. */
+  function write(change: (doc: Y.Doc) => void): void {
+    if (!yDoc || isTrashed) return;
+    change(yDoc);
     updateUndoState();
   }
 
-  /** Additive edits keep every card; only an explicit delete removes one. */
-  const UPSERT_ACTIONS = [
-    'add-card',
-    'update-card',
-    'move-card',
-    'duplicate-card',
-    'update-column'
-  ] as const;
+  /** Store the card at `index` of the widget's cards where it is there. */
+  function placeFromWidget(index: number): void {
+    const cards = api?.getCards() ?? [];
+    const card = cards[index];
+    if (!card) return;
+    const next = cards
+      .slice(index + 1)
+      .find((other) => other.column === card.column);
+    write((doc) =>
+      placeCardInYDoc(doc, mapCard(card), next ? String(next.id) : null)
+    );
+  }
 
   function handleInit(kanbanApi: KanbanInstanceApi): void {
     api = kanbanApi;
-    for (const action of UPSERT_ACTIONS) {
-      kanbanApi.on(action, () => syncFromWidget());
-    }
-    // Deletion is the one path that removes a card from the doc. Use the action
-    // payload's id (not a state diff) so it's exact regardless of timing.
-    kanbanApi.on('delete-card', (ev: unknown) => {
-      if (!yDoc || isTrashed) return;
-      const id = (ev as { id?: string | number | null } | undefined)?.id;
-      if (id != null) removeCardFromYDoc(yDoc, String(id), KANBAN_LOCAL_ORIGIN);
-      syncFromWidget();
+    const indexOf = (id: unknown) =>
+      kanbanApi.getCards().findIndex((card) => card.id === id);
+    kanbanApi.on('add-card', ({ id }) => placeFromWidget(indexOf(id)));
+    kanbanApi.on('move-card', ({ id }) => placeFromWidget(indexOf(id)));
+    // The widget puts the copy right behind its original.
+    kanbanApi.on('duplicate-card', ({ id }) => {
+      const at = indexOf(id);
+      if (at >= 0) placeFromWidget(at + 1);
     });
+    kanbanApi.on('update-card', ({ id, card }) => {
+      const now = mapCard({ ...card, id });
+      const changed = Object.entries(now).filter(([key]) => key in card);
+      write((doc) =>
+        updateCardInYDoc(doc, now.id, Object.fromEntries(changed))
+      );
+    });
+    kanbanApi.on('update-column', ({ id, column }) =>
+      write((doc) =>
+        updateColumnInYDoc(doc, String(id), {
+          collapsed: column.collapsed || undefined
+        })
+      )
+    );
+    kanbanApi.on('delete-card', ({ id }) =>
+      write((doc) => removeCardFromYDoc(doc, String(id)))
+    );
   }
 
   $effect(() => {
@@ -925,7 +908,9 @@
       order: labels.reduce((max, item) => Math.max(max, item.order), -1) + 1
     };
     upsertBoardIntoYDoc(yDoc, { columns: [], cards: [], labels: [next] });
-    board = readBoardFromYDoc(yDoc);
+    // Only the labels: the card gets this one next, and the widget would start
+    // over from cards that do not have it.
+    board.labels = readBoardFromYDoc(yDoc).labels;
     updateUndoState();
     return { id: next.id, label: next.label, color: next.color };
   }
@@ -979,10 +964,7 @@
     if (!existing) return;
     const next = label.trim() || existing.label;
     if (next === existing.label) return;
-    upsertBoardIntoYDoc(yDoc, {
-      columns: [{ ...existing, label: next }],
-      cards: []
-    });
+    updateColumnInYDoc(yDoc, id, { label: next });
     board = readBoardFromYDoc(yDoc);
     updateUndoState();
   }
@@ -996,9 +978,12 @@
     if (!columnElement || !sourceScope) return;
     const rect = columnElement.getBoundingClientRect();
     const sourceIndex = board.columns.findIndex((col) => col.id === id);
-    if (sourceIndex < 0) return;
+    if (sourceIndex < 0 || !yDoc) return;
 
     event.preventDefault();
+    // The drag has the widget start over from `board`, which misses what was
+    // done in the widget since it was read.
+    board = readBoardFromYDoc(yDoc);
     const ghost = columnElement.cloneNode(true) as HTMLElement;
     ghost.removeAttribute('data-column-id');
     ghost.removeAttribute('data-reorder-id');
@@ -1083,12 +1068,10 @@
   function finishListPointerDrag(event: PointerEvent): void {
     if (!listDrag || event.pointerId !== listDrag.pointerId) return;
     event.preventDefault();
-    const drag = listDrag;
-    const dropIndex = listDropIndex ?? drag.sourceIndex;
+    const { id, sourceIndex } = listDrag;
+    const dropIndex = listDropIndex ?? sourceIndex;
     cleanupListPointerDrag();
-
-    if (dropIndex === drag.sourceIndex) return;
-    commitColumnOrder(moveItemToIndex(board.columns, drag.id, dropIndex));
+    moveColumnToIndex(id, dropIndex);
   }
 
   function cancelListPointerDrag(event: PointerEvent): void {
@@ -1109,26 +1092,16 @@
     listDragMoved = false;
   }
 
-  function commitColumnOrder(columns: KanbanColumnData[]): void {
-    if (!yDoc || isTrashed) return;
-    upsertBoardIntoYDoc(yDoc, {
-      columns: columns.map((col, order) => ({ ...col, order })),
-      cards: []
+  function moveColumn(id: string, before: string | null): void {
+    write((doc) => {
+      moveColumnInYDoc(doc, id, before);
+      board = readBoardFromYDoc(doc);
     });
-    board = readBoardFromYDoc(yDoc);
-    updateUndoState();
   }
 
-  function commitMobileColumnOrder(ids: string[]): void {
-    const byId = new Map(board.columns.map((column) => [column.id, column]));
-    const reordered = ids
-      .map((id) => byId.get(id))
-      .filter((column): column is KanbanColumnData => column !== undefined);
-    const included = new Set(reordered.map((column) => column.id));
-    commitColumnOrder([
-      ...reordered,
-      ...board.columns.filter((column) => !included.has(column.id))
-    ]);
+  function moveColumnToIndex(id: string, index: number): void {
+    const others = board.columns.filter((column) => column.id !== id);
+    moveColumn(id, others[index]?.id ?? null);
   }
 
   function moveMobileColumn(id: string, offset: -1 | 1): void {
@@ -1137,7 +1110,7 @@
     if (currentIndex < 0 || nextIndex < 0 || nextIndex >= board.columns.length)
       return;
     listMenu = null;
-    commitColumnOrder(moveItemToIndex(board.columns, id, nextIndex));
+    moveColumnToIndex(id, nextIndex);
   }
 
   async function removeColumn(id: string): Promise<void> {
@@ -1758,7 +1731,7 @@
       <KanbanMobileListManager
         columns={board.columns}
         activeId={mobileActiveColumn?.id ?? null}
-        onReorder={commitMobileColumnOrder}
+        onMove={moveColumn}
         onRename={renameColumn}
         onClose={closeMobileListManager}
       />

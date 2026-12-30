@@ -118,7 +118,10 @@ export type KanbanInstanceApi = KanbanApi & {
   getStores: () => { data: KanbanStore };
   setNext: (handler: any) => any;
   intercept: KanbanEventBus['intercept'];
-  on: KanbanEventBus['on'];
+  on: <A extends keyof StoreActions>(
+    action: A,
+    handler: (ev: StoreActions[A]) => void
+  ) => void;
   detach: KanbanEventBus['detach'];
   getCards: KanbanStore['getCards'];
 };

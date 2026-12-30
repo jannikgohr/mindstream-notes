@@ -10,9 +10,11 @@
  *
  * Ordering is carried in an `order` field on each card/column rather than in the
  * `Y.Array` position. Reordering a shared `Y.Array` across a merge is fiddly and
- * churns the CRDT; an integer `order` (last-writer-wins on conflict, id as a
+ * churns the CRDT; a number in `order` (last-writer-wins on conflict, id as a
  * stable tiebreak) keeps writes to a single field and never reshuffles the
- * array. New items append; display order is decided at read time.
+ * array. New items append; display order is decided at read time. A move gives
+ * the moved item a number between its neighbours' and leaves theirs alone, so
+ * two moves made apart both stand.
  *
  * Echo guard: every local write is tagged with {@link KANBAN_LOCAL_ORIGIN}. The
  * editor's `observeDeep` handler ignores transactions carrying that origin, so
@@ -201,7 +203,11 @@ function readLabel(map: Y.Map<unknown>, index: number): KanbanLabelData | null {
   };
 }
 
-function byOrder<T extends { order: number; id: string }>(a: T, b: T): number {
+/** The order the board shows its lists, cards and labels in. */
+export function byOrder<T extends { order: number; id: string }>(
+  a: T,
+  b: T
+): number {
   if (a.order !== b.order) return a.order - b.order;
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
@@ -248,13 +254,10 @@ function indexById(arr: Y.Array<Y.Map<unknown>>): Map<string, Y.Map<unknown>> {
  * — a full replace, used for the default-board seed, a history-snapshot
  * restore, and tests.
  *
- * The live editor must NOT prune. Pruning deletes any card the passed board
- * omits, and the widget snapshot can be transiently incomplete (e.g. right
- * after the widget re-inits from a remote merge, before an in-flight local
- * action is folded in). A prune in that window would delete real cards from the
- * doc and autosave the loss. The live path uses {@link upsertBoardIntoYDoc}
- * (additive) plus {@link removeCardFromYDoc} for explicit deletes instead, so a
- * card only ever leaves the doc on a genuine user delete.
+ * The live editor must NOT prune: that deletes any card the passed board
+ * omits, such as one that a sync has just brought. It writes what the user did
+ * and nothing else, so a card only ever leaves the doc on a genuine user
+ * delete ({@link removeCardFromYDoc}).
  */
 export function writeBoardToYDoc(
   doc: Y.Doc,
@@ -269,11 +272,9 @@ export function writeBoardToYDoc(
   }, origin);
 }
 
-/**
- * Additive board write for the live editor: upsert every column/card the widget
- * currently has, never delete. Safe to call with a partial/stale snapshot — the
- * worst case is a field update lands one action late, never data loss.
- */
+/** Additive board write: upsert the given columns, cards and labels, never
+ *  delete. For adding single items; a whole board would undo what others did
+ *  since it was read. */
 export function upsertBoardIntoYDoc(
   doc: Y.Doc,
   board: KanbanBoard,
@@ -296,6 +297,112 @@ export function createKanbanUndoManager(doc: Y.Doc): Y.UndoManager {
       captureTimeout: 0
     }
   );
+}
+
+/** Closer than this, two numbers count as having no room between them. */
+const MIN_ORDER_GAP = 1e-6;
+
+/**
+ * The numbers to write so that `id` comes before `before`, or last when that
+ * is null. `items` are the list it goes into, sorted. Only `id` gets one,
+ * unless its new neighbours have no room between them: then as many of the
+ * items after it as it takes get one too.
+ */
+function ordersToPlace(
+  items: { id: string; order: number }[],
+  id: string,
+  before: string | null
+): Map<string, number> {
+  const at = items.findIndex((item) => item.id === id);
+  if (at >= 0 && (items[at + 1]?.id ?? null) === before) return new Map();
+  const others = items.filter((item) => item.id !== id);
+  const found = others.findIndex((item) => item.id === before);
+  const index = found < 0 ? others.length : found;
+  const low = others[index - 1]?.order;
+  const placed = [id];
+  for (let end = index; ; end++) {
+    const high = others[end]?.order;
+    const step =
+      low === undefined || high === undefined
+        ? 1
+        : (high - low) / (placed.length + 1);
+    if (step >= MIN_ORDER_GAP) {
+      const start = low ?? (high ?? placed.length) - placed.length - 1;
+      return new Map(placed.map((item, i) => [item, start + step * (i + 1)]));
+    }
+    placed.push(others[end].id);
+  }
+}
+
+function writeOrders(
+  arr: Y.Array<Y.Map<unknown>>,
+  orders: Map<string, number>
+): void {
+  const stored = indexById(arr);
+  for (const [id, order] of orders) stored.get(id)?.set('order', order);
+}
+
+/** Put a card before the card `before` of its list, or last when that is null.
+ *  A card the board does not have yet is added. */
+export function placeCardInYDoc(
+  doc: Y.Doc,
+  card: Omit<KanbanCardData, 'order'>,
+  before: string | null,
+  origin: unknown = KANBAN_LOCAL_ORIGIN
+): void {
+  const arr = cardsArray(doc);
+  const list = readBoardFromYDoc(doc).cards.filter(
+    (other) => other.column === card.column
+  );
+  const orders = ordersToPlace(list, card.id, before);
+  doc.transact(() => {
+    const stored = indexById(arr).get(card.id);
+    if (stored) setIfChanged(stored, 'column', card.column);
+    else arr.push([newCard({ ...card, order: 0 })]);
+    writeOrders(arr, orders);
+  }, origin);
+}
+
+/** Put a list before the list `before`, or last when that is null. */
+export function moveColumnInYDoc(
+  doc: Y.Doc,
+  id: string,
+  before: string | null,
+  origin: unknown = KANBAN_LOCAL_ORIGIN
+): void {
+  const orders = ordersToPlace(readBoardFromYDoc(doc).columns, id, before);
+  if (orders.size === 0) return;
+  doc.transact(() => writeOrders(columnsArray(doc), orders), origin);
+}
+
+/** Change the given fields of a card the board still has. */
+export function updateCardInYDoc(
+  doc: Y.Doc,
+  id: string,
+  fields: Partial<KanbanCardData>,
+  origin: unknown = KANBAN_LOCAL_ORIGIN
+): void {
+  doc.transact(() => {
+    const stored = indexById(cardsArray(doc)).get(id);
+    if (!stored) return;
+    for (const key of CARD_FIELDS)
+      if (key in fields) setIfChanged(stored, key, fields[key]);
+  }, origin);
+}
+
+/** Change the given fields of a list the board still has. */
+export function updateColumnInYDoc(
+  doc: Y.Doc,
+  id: string,
+  fields: Partial<Pick<KanbanColumnData, 'label' | 'collapsed'>>,
+  origin: unknown = KANBAN_LOCAL_ORIGIN
+): void {
+  doc.transact(() => {
+    const stored = indexById(columnsArray(doc)).get(id);
+    if (!stored) return;
+    for (const key of ['label', 'collapsed'] as const)
+      if (key in fields) setIfChanged(stored, key, fields[key]);
+  }, origin);
 }
 
 /** Remove a single card by id — the only way the live editor deletes a card. */
@@ -395,6 +502,17 @@ function reconcileColumns(
   }
 }
 
+function newCard(card: KanbanCardData): Y.Map<unknown> {
+  const created = new Y.Map<unknown>();
+  created.set('id', card.id);
+  created.set('order', card.order);
+  for (const key of CARD_FIELDS) {
+    const stored = toStored(key, card[key]);
+    if (stored !== undefined) created.set(key, stored);
+  }
+  return created;
+}
+
 function reconcileCards(
   doc: Y.Doc,
   cards: KanbanCardData[],
@@ -405,20 +523,12 @@ function reconcileCards(
   const desiredIds = new Set(cards.map((c) => c.id));
 
   for (const card of cards) {
-    const fields = card as unknown as Record<string, unknown>;
     const map = existing.get(card.id);
     if (map) {
-      for (const key of CARD_FIELDS) setIfChanged(map, key, fields[key]);
+      for (const key of CARD_FIELDS) setIfChanged(map, key, card[key]);
       if (map.get('order') !== card.order) map.set('order', card.order);
     } else {
-      const created = new Y.Map<unknown>();
-      created.set('id', card.id);
-      created.set('order', card.order);
-      for (const key of CARD_FIELDS) {
-        const stored = toStored(key, fields[key]);
-        if (stored !== undefined) created.set(key, stored);
-      }
-      arr.push([created]);
+      arr.push([newCard(card)]);
     }
   }
 

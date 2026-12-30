@@ -7,12 +7,16 @@ import {
   defaultColumns,
   isBoardEmpty,
   isLocalOnly,
+  moveColumnInYDoc,
   observeBoard,
+  placeCardInYDoc,
   readBoardFromYDoc,
   removeCardFromYDoc,
   removeColumnFromYDoc,
   removeLabelFromYDoc,
   seedDefaultBoard,
+  updateCardInYDoc,
+  updateColumnInYDoc,
   upsertBoardIntoYDoc,
   writeBoardToYDoc,
   type KanbanBoard
@@ -194,6 +198,119 @@ describe('kanban-yjs additive live-editing (data-loss guard)', () => {
     expect(read.columns).toEqual([]);
     // c1 was in todo (removed); c2 was in done (already column-less) — untouched.
     expect(read.cards.map((c) => c.id)).toEqual(['c2']);
+  });
+});
+
+/** Two devices with the same list of cards, and a sync between them. */
+function twoDevices(ids: string[]) {
+  const one = new Y.Doc();
+  upsertBoardIntoYDoc(one, {
+    columns: defaultColumns(),
+    cards: ids.map((id, order) => ({ id, label: id, column: 'todo', order }))
+  });
+  const two = new Y.Doc();
+  Y.applyUpdate(two, Y.encodeStateAsUpdate(one));
+  return {
+    one,
+    two,
+    sync: () => {
+      Y.applyUpdate(two, Y.encodeStateAsUpdate(one));
+      Y.applyUpdate(one, Y.encodeStateAsUpdate(two));
+    }
+  };
+}
+
+const cardIds = (doc: Y.Doc) =>
+  readBoardFromYDoc(doc)
+    .cards.map((card) => card.id)
+    .join(' ');
+
+const place = (doc: Y.Doc, id: string, before: string | null) =>
+  placeCardInYDoc(doc, { id, label: id, column: 'todo' }, before);
+
+/** How many numbers `change` writes. */
+function ordersWritten(doc: Y.Doc, change: () => void): number {
+  let written = 0;
+  const count = (events: Y.YEvent<Y.AbstractType<unknown>>[]) => {
+    for (const event of events)
+      if (event.changes.keys.has('order')) written += 1;
+  };
+  const stop = observeBoard(doc, count);
+  change();
+  stop();
+  return written;
+}
+
+describe('kanban-yjs moves', () => {
+  it('keeps two moves made apart', () => {
+    const { one, two, sync } = twoDevices(['a', 'b', 'c', 'd']);
+    place(one, 'd', 'a');
+    place(two, 'a', null);
+    moveColumnInYDoc(one, 'done', 'todo');
+    moveColumnInYDoc(two, 'todo', null);
+    sync();
+    for (const doc of [one, two]) {
+      expect(cardIds(doc)).toBe('d b c a');
+      expect(readBoardFromYDoc(doc).columns.map((c) => c.id)).toEqual([
+        'done',
+        'doing',
+        'todo'
+      ]);
+    }
+  });
+
+  it('writes nothing for a card that stays where it is', () => {
+    const { one } = twoDevices(['a', 'b', 'c']);
+    const update = vi.fn();
+    one.on('update', update);
+    place(one, 'b', 'c');
+    place(one, 'c', null);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('puts cards with the same number in one order everywhere', () => {
+    const { one, two, sync } = twoDevices(['a', 'b', 'x', 'y']);
+    place(one, 'y', 'b');
+    place(two, 'x', 'b');
+    sync();
+    expect(cardIds(one)).toBe('a x y b');
+    expect(cardIds(two)).toBe('a x y b');
+
+    // No number fits between the two, so one of them gets a new one as well.
+    expect(ordersWritten(one, () => place(one, 'b', 'y'))).toBe(2);
+    sync();
+    expect(cardIds(one)).toBe('a x b y');
+    expect(cardIds(two)).toBe('a x b y');
+  });
+
+  it('keeps the order through many moves to the same place', () => {
+    const { one } = twoDevices(['a', 'b', 'c', 'd', 'e']);
+    let written = 0;
+    for (let i = 0; i < 1000; i++) {
+      const [moved, rest] = i % 2 ? ['b', 'c d e'] : ['c', 'b d e'];
+      written += ordersWritten(one, () => place(one, moved, rest[0]));
+      expect(cardIds(one)).toBe(`a ${moved} ${rest}`);
+    }
+    expect(written).toBeLessThan(1200);
+  });
+});
+
+describe('kanban-yjs single edits', () => {
+  it('changes only the fields it is given, on what is still there', () => {
+    const doc = new Y.Doc();
+    writeBoardToYDoc(doc, sampleBoard());
+    updateCardInYDoc(doc, 'c1', { label: 'Edited', description: '' });
+    updateColumnInYDoc(doc, 'done', { collapsed: true });
+    updateCardInYDoc(doc, 'gone', { label: 'Edited' });
+    updateColumnInYDoc(doc, 'gone', { label: 'Edited' });
+
+    const [c1, c2] = sampleBoard().cards;
+    const [todo, done] = sampleBoard().columns;
+    expect(readBoardFromYDoc(doc)).toEqual({
+      ...sampleBoard(),
+      columns: [todo, { ...done, collapsed: true }],
+      cards: [{ ...c1, label: 'Edited', description: undefined }, c2]
+    });
   });
 });
 

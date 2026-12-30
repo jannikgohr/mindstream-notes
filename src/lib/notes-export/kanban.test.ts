@@ -36,6 +36,42 @@ const board: KanbanBoard = {
 };
 
 describe('Kanban export', () => {
+  it('keeps the order of the board where numbers are equal', () => {
+    const card = (id: string, column: string, order: number) => ({
+      id,
+      label: id,
+      column,
+      order
+    });
+    const equal: KanbanBoard = {
+      columns: ['b', 'a', 'B'].map((id) => ({ id, label: id, order: 0 })),
+      cards: [
+        card('1', 'a', 0),
+        card('2', 'B', 1),
+        card('b', 'a', 2),
+        card('C', 'a', 2),
+        card('3', 'b', 1)
+      ]
+    };
+    expect(boardRows(equal).map((row) => row[11])).toEqual([
+      '2',
+      '1',
+      'C',
+      'b',
+      '3'
+    ]);
+    expect(boardMarkdown(equal).match(/## .|\] ./g)).toEqual([
+      '## B',
+      '] 2',
+      '## a',
+      '] 1',
+      '] C',
+      '] b',
+      '## b',
+      '] 3'
+    ]);
+  });
+
   it('orders equal-position cards by ID and keeps unknown metadata readable', () => {
     const minimal: KanbanBoard = {
       columns: [{ id: 'todo', label: '# To do\nnext', order: 0 }],

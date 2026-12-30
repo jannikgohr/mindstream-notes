@@ -8,6 +8,7 @@ import {
 import { afterEach, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
 import * as Y from 'yjs';
+import { KanbanStore } from '@svar-ui/kanban-store';
 import { Awareness } from 'y-protocols/awareness';
 import type { Note } from '$lib/api';
 import { emit, TauriEventName, type TauriEvents } from '$lib/api/events';
@@ -86,6 +87,7 @@ async function openCard(milk: Partial<KanbanCardData> = {}) {
     return input!;
   });
   return {
+    container,
     title,
     description: () =>
       container.querySelector('.kanban-card-editor .cm-content')?.textContent,
@@ -132,6 +134,15 @@ it('keeps what others change on the open card while its title is typed', async (
     description: 'three litres',
     priority: 3
   });
+
+  await remote((milk) => {
+    milk.delete('description');
+    milk.set('label', 'Buy cake');
+  });
+  await waitFor(() => expect(description()).not.toContain('litres'));
+  await remote((milk) => milk.set('description', 'four litres'));
+  await waitFor(() => expect(description()).toBe('four litres'));
+  expect(title.value).toBe('Buy soy milk');
 });
 
 it('shows a title others changed, but not while it is being typed', async () => {
@@ -159,6 +170,85 @@ it('shows the text an undo brings back in the open card', async () => {
   await fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
   expect(card().label).toBe('Buy milk');
   await waitFor(() => expect(title.value).toBe('Buy milk'));
+});
+
+it('keeps a new label on the open card, and an undo takes it off', async () => {
+  const { title, card } = await openCard();
+  const labels = screen.getByPlaceholderText('Add labels');
+  await fireEvent.input(labels, { target: { value: 'Groceries' } });
+  await fireEvent.keyDown(labels, { key: 'Enter' });
+  await fireEvent.focusOut(labels);
+  const remove = () =>
+    screen.queryByRole('button', { name: 'Remove Groceries' });
+  await waitFor(() => expect(remove()).toBeTruthy());
+  expect(card().tags).toHaveLength(1);
+  await fireEvent.input(title, { target: { value: 'Buy milk!' } });
+  title.blur();
+  await tick();
+  expect(remove()).toBeTruthy();
+
+  (document.activeElement as HTMLElement).blur();
+  await fireEvent.click(remove()!);
+  expect(remove()).toBeNull();
+  await fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+  await waitFor(() => expect(remove()).toBeTruthy());
+});
+
+it('shows the board as it is while a list is dragged', async () => {
+  const { container } = await openCard();
+  const collapsed = () =>
+    container.querySelectorAll('.wx-column.wx-collapsed').length;
+  await fireEvent.click(
+    screen.getAllByRole('button', { name: 'Collapse list' })[0]
+  );
+  await waitFor(() => expect(collapsed()).toBe(1));
+  const handle = screen.getAllByRole('button', { name: 'Reorder list' })[0];
+  await fireEvent.pointerDown(handle, { button: 0, pointerId: 1 });
+  await fireEvent.pointerMove(window, { pointerId: 1, clientX: 5 });
+  expect(collapsed()).toBe(1);
+  await fireEvent.pointerCancel(window, { pointerId: 1 });
+  expect(collapsed()).toBe(1);
+});
+
+it('writes a place only for the card that is moved or added', async () => {
+  const stores = vi.spyOn(KanbanStore.prototype, 'init').mock.contexts;
+  // The changes made here win where both wrote the same number.
+  const doc = new Y.Doc();
+  doc.clientID = 1;
+  const store = () => {
+    stored.state = Array.from(Y.encodeStateAsUpdate(doc));
+  };
+  upsertBoardIntoYDoc(doc, {
+    columns: defaultColumns(),
+    cards: ['a', 'b', 'c', 'd'].map((id, order) => ({
+      id,
+      label: `Card ${id}`,
+      column: 'todo',
+      order
+    }))
+  });
+  store();
+  const { container } = render(KanbanNoteEditor, { noteId: 'board' });
+  await screen.findByText('Card a');
+  const titles = () =>
+    [...container.querySelectorAll('.wx-card')].map((card) =>
+      card.textContent?.trim()
+    );
+
+  const widget = stores[0] as KanbanStore;
+  await widget.in.exec('move-card', { id: 'd', column: 'todo', before: 'a' });
+  await widget.in.exec('add-card', {
+    card: { id: 'e', label: 'Card e', column: 'todo' }
+  });
+  doc.getArray<Y.Map<unknown>>('kanban:cards').get(0).set('order', 9);
+  store();
+  await emit(TauriEventName.SyncCompleted, {
+    assets_pulled_ids: [],
+    notes_pulled_ids: ['board']
+  } as unknown as TauriEvents['sync-completed']);
+  await waitFor(() =>
+    expect(titles()).toEqual(['Card d', 'Card b', 'Card c', 'Card e', 'Card a'])
+  );
 });
 
 it('closes the editor of a card deleted elsewhere and says so', async () => {

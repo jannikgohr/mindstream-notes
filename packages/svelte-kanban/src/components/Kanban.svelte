@@ -117,7 +117,7 @@
     getCards,
     setNext,
     exec,
-    on,
+    on: on as KanbanInstanceApi['on'],
     detach,
     intercept
   };

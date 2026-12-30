@@ -20,7 +20,8 @@
   interface Props {
     columns: ListItem[];
     activeId: string | null;
-    onReorder: (ids: string[]) => void;
+    /** Puts a list before another one, or last. */
+    onMove: (id: string, before: string | null) => void;
     onRename: (id: string, value: string) => void;
     onClose: () => void;
   }
@@ -32,7 +33,7 @@
     grabY: number;
   }
 
-  let { columns, activeId, onReorder, onRename, onClose }: Props = $props();
+  let { columns, activeId, onMove, onRename, onClose }: Props = $props();
 
   const initialColumns = untrack(() =>
     columns.map((column) => ({ ...column }))
@@ -144,12 +145,13 @@
 
   function finishDrag(event: PointerEvent): void {
     if (!draggedId || event.pointerId !== dragPointerId) return;
+    const moved = draggedId;
     cleanupDrag();
     const nextOrder = ordered.map((column) => column.id);
     const nextKey = nextOrder.join('\u0000');
     if (nextKey === persistedOrder) return;
     persistedOrder = nextKey;
-    onReorder(nextOrder);
+    onMove(moved, nextOrder[nextOrder.indexOf(moved) + 1] ?? null);
   }
 
   function cancelDrag(event: PointerEvent): void {
