@@ -94,6 +94,28 @@ describe('retained undo', () => {
     expect(items.has('mindstream:undo-history')).toBe(false);
   });
 
+  it('leaves out the longest histories when they do not all fit', async () => {
+    let written!: () => void;
+    const wrote = new Promise<void>((resolve) => (written = resolve));
+    const items = browserTab((_key, value) => {
+      if (value.length > 100) throw new DOMException('', 'QuotaExceededError');
+      written();
+    });
+    const tab = await import('./retained-undo');
+    const stop = tab.retainUndoWhileHidden();
+    tab.retainUndoOnUnload('markdown:long', () => ({ done: 'x'.repeat(200) }));
+    tab.retainUndoOnUnload('markdown:a', () => ({ done: 1 }));
+    tab.retainUndoOnUnload('markdown:half', () => ({ done: 'x'.repeat(70) }));
+    tab.retainUndoOnUnload('markdown:b', () => ({ done: 2 }));
+    hideTab();
+    await wrote;
+    stop();
+    expect(JSON.parse(items.get('mindstream:undo-history')!)).toEqual({
+      'markdown:a': { done: 1 },
+      'markdown:b': { done: 2 }
+    });
+  });
+
   it('stashes and restores undo history in memory across tab hibernation', async () => {
     const release = retainUndoOnUnload('markdown:hibernated', () => ({
       done: 3

@@ -30,6 +30,8 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
+const GATE = 80;
+
 const IGNORE_REGEX = [
   'sync[/\\\\](mod|repair|scheduler|scopes|collab_room|collections|local_rows|payloads|pull|push)\\.rs$',
   'sync[/\\\\]apply[/\\\\]',
@@ -65,7 +67,7 @@ const args = [
   'llvm-cov',
   '--locked',
   '--fail-under-lines',
-  '80',
+  String(GATE),
   '--ignore-filename-regex',
   IGNORE_REGEX,
   ...reportArgs
@@ -91,7 +93,9 @@ if (result.error) {
 
 // `--lcov` prints no summary, so a threshold failure exits 1 with nothing in
 // the log saying what the percentage was. Parse the report we just wrote and
-// print the total — no test re-run, same in-scope set by construction.
+// print the total — no test re-run, same in-scope set by construction. The gate
+// adds up LLVM's own per-file totals (LF, LH). They count a line once for each
+// function on it, so counting the DA lines gives another number.
 if (result.status === 0 || result.status === 1) {
   const lcovIndex = reportArgs.indexOf('--lcov');
   if (
@@ -106,16 +110,15 @@ if (result.status === 0 || result.status === 1) {
       );
       let found = 0;
       let hit = 0;
-      for (const line of lcov.split('\n')) {
-        const match = /^DA:\d+,(\d+)/.exec(line.trim());
-        if (match) {
-          found += 1;
-          if (Number(match[1]) > 0) hit += 1;
-        }
+      for (const [, kind, count] of lcov.matchAll(/^(LF|LH):(\d+)/gm)) {
+        if (kind === 'LF') found += Number(count);
+        else hit += Number(count);
       }
       const pct = found === 0 ? 0 : (100 * hit) / found;
+      const spare = hit - Math.ceil((found * GATE) / 100);
       console.log(
-        `Rust line coverage: ${pct.toFixed(2)}% (${hit}/${found}, gate: 80%)`
+        `Rust line coverage: ${pct.toFixed(3)}% (${hit}/${found}), ` +
+          `${Math.abs(spare)} lines ${spare < 0 ? 'under' : 'over'} the gate of ${GATE}%`
       );
     } catch {
       // Reporting is best-effort; the gate exit status is what matters.
