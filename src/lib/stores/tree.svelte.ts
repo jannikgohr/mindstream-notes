@@ -279,10 +279,9 @@ export async function createNoteIn(
   // (re-)inits its CollabProvider once tree.notesById[id].pushed is set by
   // the post-push loadTree.
   //
-  // Best-effort: silent on offline / not-signed-in failures. If runner
-  // coalesced our call with a periodic sync that started just before the
-  // create, that earlier sync wouldn't have seen the new dirty row — so
-  // we re-run once if the note still hasn't been pushed.
+  // Best-effort: silent on offline / not-signed-in failures. A
+  // note can miss that sync, when another device changes its folder just
+  // then, so we re-run once if it still hasn't been pushed.
   void (async () => {
     try {
       await runSync();

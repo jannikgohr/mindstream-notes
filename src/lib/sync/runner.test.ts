@@ -27,34 +27,74 @@ describe('runSync', () => {
     expect(result).toBe(report);
   });
 
-  it('coalesces concurrent callers onto a single round-trip', async () => {
-    let resolveSync!: (r: typeof report) => void;
-    syncNow.mockImplementationOnce(
+  /** Syncs that end when `ends` says so. */
+  function heldSyncs() {
+    const ends: ((outcome?: Error) => void)[] = [];
+    syncNow.mockImplementation(
       () =>
-        new Promise((res) => {
-          resolveSync = res;
+        new Promise((resolve, reject) => {
+          ends.push((err) => (err ? reject(err) : resolve(report)));
         })
     );
+    return ends;
+  }
 
-    const a = runSync();
-    const b = runSync();
-    resolveSync(report);
-    await Promise.all([a, b]);
+  it('runs one more sync for all who ask while one runs', async () => {
+    const ends = heldSyncs();
+    const first = runSync();
+    await vi.waitFor(() => expect(ends).toHaveLength(1));
+    let arrived = 0;
+    const later = [runSync(), runSync()].map((sync) =>
+      sync.then(() => arrived++)
+    );
+    ends[0]();
+    await first;
+    await vi.waitFor(() => expect(syncNow).toHaveBeenCalledTimes(2));
+    expect(arrived).toBe(0);
 
-    expect(syncNow).toHaveBeenCalledOnce();
-    expect(loadTree).toHaveBeenCalledOnce();
+    ends[1]();
+    await Promise.all(later);
+    expect(syncNow).toHaveBeenCalledTimes(2);
+    expect(loadTree).toHaveBeenCalledTimes(2);
   });
 
-  it('clears the inflight guard so a later call runs again', async () => {
+  it('syncs for who asked while a sync ran that failed', async () => {
+    const ends = heldSyncs();
+    const first = expect(runSync()).rejects.toThrow('offline');
+    await vi.waitFor(() => expect(ends).toHaveLength(1));
+    const second = runSync();
+    ends[0](new Error('offline'));
+    await first;
+    await vi.waitFor(() => expect(ends).toHaveLength(2));
+    ends[1]();
+    expect(await second).toBe(report);
+  });
+
+  it('runs another for who asks once the next one has started', async () => {
+    const ends = heldSyncs();
+    void runSync();
+    await vi.waitFor(() => expect(ends).toHaveLength(1));
+    const second = runSync();
+    ends[0]();
+    await vi.waitFor(() => expect(ends).toHaveLength(2));
+    const third = runSync();
+    ends[1]();
+    await second;
+    await vi.waitFor(() => expect(ends).toHaveLength(3));
+    ends[2]();
+    await third;
+    expect(syncNow).toHaveBeenCalledTimes(3);
+  });
+
+  it('runs again for a later call', async () => {
     await runSync();
     await runSync();
     expect(syncNow).toHaveBeenCalledTimes(2);
   });
 
-  it('clears the guard even when the sync rejects', async () => {
+  it('runs again after a sync that failed', async () => {
     syncNow.mockRejectedValueOnce(new Error('offline'));
     await expect(runSync()).rejects.toThrow('offline');
-    // Guard released → the next call starts a fresh sync.
     await runSync();
     expect(syncNow).toHaveBeenCalledTimes(2);
   });
