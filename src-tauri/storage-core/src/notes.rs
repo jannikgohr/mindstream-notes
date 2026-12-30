@@ -1194,9 +1194,12 @@ fn ensure_layout(conn: &Connection, id: &str, state: &[u8]) -> AppResult<()> {
     let Some((kind, schema)) = found else {
         return Ok(());
     };
-    if kind != NoteKind::Markdown.as_str()
-        || (yrs_doc::folio::is_layout(state) == crate::note_schema::is_folio(&kind, schema)
-            && !yrs_doc::folio::is_mixed(state))
+    if kind != NoteKind::Markdown.as_str() {
+        return Ok(());
+    }
+    use yrs_doc::folio::Kind;
+    let found = yrs_doc::folio::kind(state);
+    if found != Kind::Mixed && (found == Kind::Folio) == crate::note_schema::is_folio(&kind, schema)
     {
         return Ok(());
     }

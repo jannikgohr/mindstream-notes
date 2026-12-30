@@ -24,31 +24,65 @@ fn load(state: &[u8]) -> Option<Doc> {
     Some(doc)
 }
 
-/// The names of the roots `state` has, `None` when it does not decode.
-fn roots(state: &[u8]) -> Option<Vec<String>> {
+/// Which editors' documents a state holds, by the names of its roots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Layouts {
+    /// Folio's block tree: a map named `blocks`, their order in `root`.
+    folio: bool,
+    /// The classic editor's `prosemirror` fragment.
+    classic: bool,
+}
+
+/// What a note's state holds, as a save tells it apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Folio's block tree and nothing of the classic editor.
+    Folio,
+    /// Folio's block tree and the classic editor's document both.
+    Mixed,
+    /// No Folio tree, or bytes that are no state.
+    Other,
+}
+
+/// The kind of `state`. Every save asks, so a long classic note must stay
+/// cheap: an item names its root as the bytes 1, the name's length and the
+/// name (lib0 writes no longer varuints), and a state without such bytes for
+/// `blocks` or `root` has no Folio tree. Only a state that has them is built.
+pub fn kind(state: &[u8]) -> Kind {
+    let named = |name: &[u8]| memchr::memmem::find(state, name).is_some();
+    if !named(b"\x01\x06blocks") && !named(b"\x01\x04root") {
+        return Kind::Other;
+    }
+    match layouts(state) {
+        Some(Layouts {
+            folio: true,
+            classic: true,
+        }) => Kind::Mixed,
+        Some(Layouts { folio: true, .. }) => Kind::Folio,
+        _ => Kind::Other,
+    }
+}
+
+/// The layouts of the document `state` builds, `None` when it does not.
+fn layouts(state: &[u8]) -> Option<Layouts> {
     use yrs::updates::decoder::Decode;
     use yrs::{ReadTxn, Transact};
-    let update = yrs::Update::decode_v1(state).ok()?;
     let doc = yrs::Doc::new();
-    doc.transact_mut().apply_update(update).ok()?;
+    doc.transact_mut()
+        .apply_update(yrs::Update::decode_v1(state).ok()?)
+        .ok()?;
     let txn = doc.transact();
-    Some(txn.root_refs().map(|(name, _)| name.to_string()).collect())
+    let names: Vec<String> = txn.root_refs().map(|(name, _)| name.to_string()).collect();
+    Some(Layouts {
+        folio: names.iter().any(|n| n == "blocks" || n == "root"),
+        classic: names.iter().any(|n| n == "prosemirror"),
+    })
 }
 
 /// Whether `state` holds Folio's block tree rather than another editor's
-/// document. Folio keeps its blocks in a map named `blocks` and their order
-/// in an array named `root`. No other note layout has either.
+/// document. No other note layout has a root named `blocks` or `root`.
 pub fn is_layout(state: &[u8]) -> bool {
-    roots(state).is_some_and(|names| names.iter().any(|n| n == "blocks" || n == "root"))
-}
-
-/// Whether `state` holds Folio's block tree and the classic editor's
-/// document both: what an editor of one saves after taking in the other's.
-pub fn is_mixed(state: &[u8]) -> bool {
-    roots(state).is_some_and(|names| {
-        names.iter().any(|n| n == "blocks" || n == "root")
-            && names.iter().any(|n| n == "prosemirror")
-    })
+    kind(state) != Kind::Other
 }
 
 /// The first state of a Folio note with `markdown`, the same bytes on every
@@ -113,9 +147,125 @@ mod tests {
             &crate::yrs_doc::editor_state_for_tests("text"),
             &seed("text\n"),
         );
-        assert!(is_mixed(&mixed));
-        assert!(!is_mixed(&seed("text\n")));
-        assert!(!is_mixed(&crate::yrs_doc::editor_state_for_tests("text")));
+        assert_eq!(kind(&mixed), Kind::Mixed);
+        assert_eq!(kind(&seed("text\n")), Kind::Folio);
+        assert_eq!(
+            kind(&crate::yrs_doc::editor_state_for_tests("text")),
+            Kind::Other
+        );
+    }
+
+    fn built_kind(state: &[u8]) -> Kind {
+        match layouts(state) {
+            Some(Layouts {
+                folio: true,
+                classic: true,
+            }) => Kind::Mixed,
+            Some(Layouts { folio: true, .. }) => Kind::Folio,
+            _ => Kind::Other,
+        }
+    }
+
+    #[test]
+    fn a_kind_read_from_the_bytes_is_the_built_documents() {
+        use yrs::types::text::Text;
+        use yrs::types::xml::{XmlFragment, XmlTextPrelim};
+        use yrs::updates::decoder::Decode;
+        use yrs::{Array, Doc, Map, ReadTxn, StateVector, Transact, XmlElementPrelim};
+        let mut seed = 7u64;
+        let mut next = move |n: u32| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((seed >> 33) % u64::from(n)) as u32
+        };
+        for round in 0..200 {
+            let docs = [Doc::with_client_id(1), Doc::with_client_id(2)];
+            let roots = next(8);
+            for step in 0..next(40) {
+                let doc = &docs[(step % 2) as usize];
+                let (blocks, order) = (
+                    doc.get_or_insert_map("blocks"),
+                    doc.get_or_insert_array("root"),
+                );
+                let fragment = doc.get_or_insert_xml_fragment("prosemirror");
+                let other = doc.get_or_insert_text("other");
+                let mut txn = doc.transact_mut();
+                match next(4) {
+                    0 if roots & 1 != 0 => {
+                        let key = format!("b{}", next(5));
+                        if next(3) == 0 {
+                            blocks.remove(&mut txn, &key);
+                        } else {
+                            blocks.insert(&mut txn, key, format!("v{step}"));
+                        }
+                    }
+                    1 if roots & 2 != 0 => {
+                        let len = order.len(&txn);
+                        if len > 0 && next(3) == 0 {
+                            order.remove(&mut txn, next(len));
+                        } else {
+                            order.insert(&mut txn, next(len + 1), format!("b{step}"));
+                        }
+                    }
+                    2 if roots & 4 != 0 => {
+                        let len = fragment.len(&txn);
+                        if len > 0 && next(3) == 0 {
+                            fragment.remove_range(&mut txn, next(len), 1);
+                        } else {
+                            let at = next(len + 1);
+                            let paragraph =
+                                fragment.insert(&mut txn, at, XmlElementPrelim::empty("paragraph"));
+                            let text = paragraph.insert(&mut txn, 0, XmlTextPrelim::new("words"));
+                            text.insert(&mut txn, next(5), "more");
+                        }
+                    }
+                    _ => {
+                        other.push(&mut txn, "x");
+                    }
+                }
+                drop(txn);
+                if next(3) == 0 {
+                    let [a, b] = &docs;
+                    let to_b = a
+                        .transact()
+                        .encode_state_as_update_v1(&b.transact().state_vector());
+                    let to_a = b
+                        .transact()
+                        .encode_state_as_update_v1(&a.transact().state_vector());
+                    b.transact_mut()
+                        .apply_update(yrs::Update::decode_v1(&to_b).unwrap())
+                        .unwrap();
+                    a.transact_mut()
+                        .apply_update(yrs::Update::decode_v1(&to_a).unwrap())
+                        .unwrap();
+                }
+            }
+            for doc in &docs {
+                let state = doc
+                    .transact()
+                    .encode_state_as_update_v1(&StateVector::default());
+                assert_eq!(kind(&state), built_kind(&state), "round {round}");
+            }
+        }
+        // Items a built document leaves out: waiting on an earlier clock,
+        // empty, and under a parent that is no type.
+        let waiting = [
+            1, 1, 1, 1, 0x28, 1, 6, b'b', b'l', b'o', b'c', b'k', b's', 2, b'b', b'1', 1, 119, 1,
+            b'v', 0,
+        ];
+        let empty = [
+            1, 1, 1, 0, 4, 1, 6, b'b', b'l', b'o', b'c', b'k', b's', 0, 0,
+        ];
+        let no_type = [
+            1, 2, 1, 0, 4, 1, 6, b'b', b'l', b'o', b'c', b'k', b's', 1, b'a', 4, 0, 1, 0, 1, b'b',
+            0,
+        ];
+        let classic = crate::yrs_doc::editor_state_for_tests("text");
+        for state in [&waiting[..], &empty, &no_type, &classic, &[1, 2, 3]] {
+            assert_eq!(kind(state), built_kind(state));
+        }
+        assert_eq!(kind(&waiting), Kind::Other);
     }
 
     #[test]
