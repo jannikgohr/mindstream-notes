@@ -1329,18 +1329,21 @@ pub(super) fn finish_waiting(conn: &mut Connection, pulled_all: bool) -> AppResu
     Ok(())
 }
 
-/// What a pull saw go is kept only while an item is held back for it.
-pub(super) fn forget_moves_seen(conn: &Connection) -> AppResult<()> {
+/// What a pull saw go is kept only while an item is held back for it. That
+/// this device stopped sharing a folder is kept until every space has been
+/// pulled (`pulled_all`), see [`crate::sharing::ends_here`].
+pub(super) fn forget_moves_seen(conn: &Connection, pulled_all: bool) -> AppResult<()> {
     // Kept: a move out of the item its row is still at home in here. Its
     // own delete has not been met, and may not read when it is
     // (`quarantine`).
     conn.execute(
         "DELETE FROM moves_seen
-          WHERE NOT EXISTS(SELECT 1 FROM sync_items t JOIN spaces s ON s.id = t.space_id
+          WHERE (?1 OR uid != space_id)
+            AND NOT EXISTS(SELECT 1 FROM sync_items t JOIN spaces s ON s.id = t.space_id
                             WHERE t.state = 'live' AND t.row_id = moves_seen.row_id
                               AND t.uid = moves_seen.from_uid
                               AND COALESCE(s.collection_uid, s.id) = moves_seen.from_space)",
-        [],
+        params![pulled_all],
     )?;
     Ok(())
 }

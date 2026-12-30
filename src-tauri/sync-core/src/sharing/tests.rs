@@ -1050,6 +1050,45 @@ fn a_folder_another_device_stopped_sharing_goes_back_to_the_vault() {
     .unwrap();
 }
 
+/// This device stopped sharing the folder and never heard the answer. What is
+/// in it goes up from here, except a note that waits for the space it moved to.
+#[test]
+fn what_waits_for_another_space_does_not_go_up_with_a_share_that_ended() {
+    let db = crate::db::open_memory_for_tests();
+    let unsent: Vec<String> = db
+        .with_conn(|conn| {
+            mindstream_storage_core::spaces::share_for_tests(
+                conn,
+                "scope_1",
+                Some("admin"),
+                Some("alice"),
+                true,
+            )?;
+            conn.execute_batch(
+                "INSERT INTO collections (id, name, created, modified, space_id, anchor, pushed_rev)
+                 VALUES ('root', 'Shared', 1, 1, 'scope_1', 1, 1);
+                 INSERT INTO notes (id, parent_collection_id, created, modified, space_id,
+                                    pushed_rev, claim, awaits_space, awaits_uid)
+                 VALUES ('here', 'root', 1, 1, 'scope_1', 1, 'home', NULL, NULL),
+                        ('moved', 'root', 1, 1, 'scope_1', 1, 'awaiting', 'scope_2', 'u')",
+            )?;
+            ends_here(conn, "scope_1")
+        })
+        .and_then(|()| purge_lost_shares(&db, &["scope_1".to_string()]))
+        .and_then(|()| {
+            db.with_conn(|conn| {
+                let mut stmt = conn.prepare(
+                    "SELECT id FROM collections WHERE rev > pushed_rev
+                     UNION ALL SELECT id FROM notes WHERE rev > pushed_rev ORDER BY 1",
+                )?;
+                let rows = stmt.query_map([], |r| r.get(0))?;
+                Ok(rows.collect::<rusqlite::Result<_>>()?)
+            })
+        })
+        .unwrap();
+    assert_eq!(unsent, ["here", "root"]);
+}
+
 #[test]
 fn a_folder_taken_away_leaves_the_notes_with_unpushed_changes() {
     let db = crate::db::open_memory_for_tests();

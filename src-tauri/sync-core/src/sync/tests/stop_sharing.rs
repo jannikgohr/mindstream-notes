@@ -185,6 +185,75 @@ fn a_downgrade_to_can_view_keeps_the_member_s_unsent_edit() {
     assert_eq!(kept, [("N (unsynced, from top)".into(), "member".into())]);
 }
 
+/// The delete of the collection never reaches the server. The folder stays
+/// shared, and what another device does to its notes counts here.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_share_that_did_not_end_takes_what_other_devices_do() {
+    use super::restored_folder::Device;
+    let owner = signup("stop-unsent");
+    let here = Device::new(&owner);
+    let scope = shared_space(&here.db, &owner.0, &owner.1, "Team");
+    here.add_note("N", "Team");
+    here.add_note("M", "Team");
+    here.change(&format!("UPDATE notes SET space_id = '{scope}'"));
+    here.sync();
+    let there = Device::new(&owner);
+    there.sync();
+
+    here.db
+        .with_conn(|c| crate::sharing::ends_here(c, &scope))
+        .unwrap();
+    there.change("UPDATE notes SET title = 'renamed' WHERE id = 'N'");
+    there.purge("M");
+    there.sync();
+    let report = here.sync().report;
+    assert_eq!((report.notes_pushed, report.folders_pushed), (0, 0));
+    assert_eq!(here.holds(), ["Team", "Team/N"]);
+    let (title, noted): (String, i64) = here
+        .db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT title, (SELECT COUNT(*) FROM moves_seen) FROM notes",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!((title.as_str(), noted), ("renamed", 0));
+}
+
+/// The answer to the delete of the collection is lost, or the app ends before
+/// it comes. The folder still goes to the owner's other devices.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_share_whose_end_was_not_heard_of_goes_back_to_every_device() {
+    use super::restored_folder::Device;
+    let owner = signup("stop-unheard");
+    let here = Device::new(&owner);
+    let scope = shared_space(&here.db, &owner.0, &owner.1, "Team");
+    here.add_note("N", "Team");
+    here.change(&format!("UPDATE notes SET space_id = '{scope}'"));
+    here.add_image("N");
+    here.sync();
+    let there = Device::new(&owner);
+    there.sync();
+
+    let cm = owner.0.collection_manager().unwrap();
+    crate::sharing::delete_space(&here.db, &cm, &scope).unwrap();
+    for _ in 0..2 {
+        here.sync();
+        there.sync();
+    }
+    let fresh = Device::new(&owner);
+    fresh.sync();
+    for device in [&here, &there, &fresh] {
+        assert_eq!(device.holds(), ["Team", "Team/N"]);
+        assert_eq!(device.image(), b"image");
+        assert_eq!(device.unsent(), 0);
+    }
+}
+
 /// Leaving a shared folder keeps what this member wrote in it and never
 /// sent, as losing the folder does: an image added to a note, a new note, and a note that
 /// was on its way in from the vault, whose old item the next sync deletes.
