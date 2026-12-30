@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
+import { EditorView } from '@codemirror/view';
 import initFolio from 'folio-codemirror/wasm';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { setMobileToolbarRoom } from '../mobile-toolbar-room';
 import { dropParked, parkCore, takeParkedCore } from './parked-cores';
 import {
   attachFolioSession,
@@ -58,6 +60,19 @@ beforeAll(async () => {
 afterEach(() => {
   for (const session of open.splice(0)) session.destroy();
   dropParked('note');
+});
+
+it('scrolls the caret clear of the floating toolbar while there is one', async () => {
+  const { view } = await device(new Uint8Array());
+  const below = () =>
+    view.state
+      .facet(EditorView.scrollMargins)
+      .map((margins) => margins(view)?.bottom ?? 0)
+      .reduce((a, b) => Math.max(a, b), 0);
+  setMobileToolbarRoom(66);
+  expect(below()).toBe(66);
+  setMobileToolbarRoom(0);
+  expect(below()).toBe(0);
 });
 
 describe('a Folio note whose tab hibernates', () => {

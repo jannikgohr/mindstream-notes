@@ -17,9 +17,8 @@
    * EditorToolbar's `max-width: 100%` percentage to the centering strip's
    * content area (viewport − horizontal padding).
    *
-   * Sets `--mobile-toolbar-height` on documentElement so the editor's
-   * bottom padding can reserve room — otherwise the caret could end up
-   * tucked behind the floating pill on the last line of a note.
+   * Says how much it covers through `setMobileToolbarRoom`, so that a note
+   * ends above the pill and the line being typed stays above it.
    */
 
   import { onDestroy, onMount } from 'svelte';
@@ -27,6 +26,7 @@
   import type { CommandsState } from 'folio-codemirror';
   import { keyboardInset } from '$lib/layout/app-height';
   import EditorToolbar from './EditorToolbar.svelte';
+  import { setMobileToolbarRoom } from '$lib/editor/mobile-toolbar-room';
 
   interface Props {
     crepe?: Crepe | null;
@@ -48,12 +48,7 @@
   function publishHeight() {
     if (!host) return;
     toolbarHeight = host.offsetHeight;
-    // Include the gap so editor padding accounts for the floating offset,
-    // not just the pill itself.
-    document.documentElement.style.setProperty(
-      '--mobile-toolbar-height',
-      `${host.offsetHeight + FLOAT_GAP_PX}px`
-    );
+    setMobileToolbarRoom(host.offsetHeight + FLOAT_GAP_PX);
   }
 
   onMount(() => {
@@ -75,9 +70,7 @@
     };
   });
 
-  onDestroy(() => {
-    document.documentElement.style.removeProperty('--mobile-toolbar-height');
-  });
+  onDestroy(() => setMobileToolbarRoom(0));
 </script>
 
 <!--

@@ -1843,7 +1843,7 @@
         data-note-scroll
         data-note-scroll-ready={loading ? undefined : ''}
         data-file-drop-accept={isReadOnly ? undefined : IMAGE_ACCEPT}
-        class="themed-scrollbar h-full w-full overflow-y-auto"
+        class="themed-scrollbar h-full w-full scroll-pb-[var(--mobile-toolbar-height)] overflow-y-auto"
       >
         {#if showInlineTitle}
           <div class="mx-auto max-w-3xl" class:mobile-inline-title={mobile}>
