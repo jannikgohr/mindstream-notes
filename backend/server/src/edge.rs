@@ -40,6 +40,15 @@ use tower::ServiceExt;
 use crate::error::{ApiError, ApiResult};
 use crate::AppState;
 
+/// Whether `ip` is in a trusted network. A listener on `[::]` sees an IPv4
+/// peer as `::ffff:a.b.c.d`, which the IPv4 networks stand for as well.
+fn is_trusted(ip: IpAddr, trusted: &[IpNet]) -> bool {
+    let plain = ip.to_canonical();
+    trusted
+        .iter()
+        .any(|net| net.contains(&ip) || net.contains(&plain))
+}
+
 /// The address a request came from, looking through proxies we trust.
 ///
 /// A proxy appends the address it received a request from to
@@ -55,8 +64,7 @@ pub fn client_address<'a>(
     forwarded_for: impl DoubleEndedIterator<Item = &'a [u8]>,
     trusted: &[IpNet],
 ) -> IpAddr {
-    let is_trusted = |ip: &IpAddr| trusted.iter().any(|net| net.contains(ip));
-    if !is_trusted(&peer) {
+    if !is_trusted(peer, trusted) {
         return peer;
     }
     let mut client = peer;
@@ -68,7 +76,7 @@ pub fn client_address<'a>(
             break;
         };
         client = ip;
-        if !is_trusted(&ip) {
+        if !is_trusted(ip, trusted) {
             break;
         }
     }
@@ -612,7 +620,7 @@ impl CappedListener {
                 }
             };
             let ip = address.ip();
-            let permit = if self.trusted.iter().any(|net| net.contains(&ip)) {
+            let permit = if is_trusted(ip, &self.trusted) {
                 self.gate.enter_shared()
             } else {
                 self.gate.enter(ip)
@@ -1865,6 +1873,19 @@ mod tests {
         assert_eq!(seen(b"203.0.113.9:4711"), ip("203.0.113.9"));
         assert_eq!(seen(b"[2001:db8::9]:4711"), ip("2001:db8::9"));
         assert_eq!(seen(b"\xff, 203.0.113.9"), ip("203.0.113.9"));
+    }
+
+    #[test]
+    fn a_listener_on_both_ip_versions_knows_its_ipv4_proxy() {
+        let proxy = ip("::ffff:10.0.0.3");
+        for trusted in [nets(&["10.0.0.0/8"]), nets(&["::ffff:10.0.0.0/104"])] {
+            assert_eq!(
+                seen_as(proxy, &["203.0.113.9"], &trusted),
+                ip("203.0.113.9")
+            );
+        }
+        let other = nets(&["127.0.0.0/8"]);
+        assert_eq!(seen_as(proxy, &["203.0.113.9"], &other), proxy);
     }
 
     #[test]
