@@ -170,21 +170,27 @@ turn, so visibility is only read after the current synchronous work.
 
 Visited tabs don't all stay mounted: `panel-lifecycle.ts` keeps the visible
 ones and the two most recently hidden, and unmounts older hidden tabs unless
-they are in a live room or still saving. Each editor hands its undo history
-to `retained-undo` first and takes it back on remount. Folio's history can't
-be saved, because yrs links text an undo brought back to its original in
-memory only, so a Folio tab parks its whole core instead
-(`$lib/editor/folio/parked-cores.ts`, at most eight). It reuses a parked core
-only while the stored note holds all of it; a note replaced meanwhile (a
-conversion, a Can-view downgrade) opens with no undo. Dockview takes a
-hidden tab's content out of the page, which resets its scroll, so
-`desktop/note-scroll.ts` scrolls a tab back whenever it is shown or
-remounted. The PDF viewer does this itself (`pdf/viewer-zoom.ts`), because its
-pages change size with the width of the pane. What a tab needs after an
-unmount is in its `layout/tab-memory.ts` entry, which lasts as long as the tab
-and isn't stored. A remounted Folio note scrolls itself back to the block that
-was at the top (`editor/folio/scroll-anchor.ts`), because a new CodeMirror
-view only estimates the heights of lines it hasn't drawn.
+they are in a live room or still saving. Each editor hands its undo history to
+`retained-undo` first and takes it back on remount. The header of
+`$lib/editor/retained-undo.ts` has the rules, which `undo-rules.test.ts` runs
+for every kind: a history comes back while the stored note holds all the
+editor had, so a sync that added to the note leaves it, and a note replaced
+meanwhile (a conversion, a Can-view downgrade) opens with none. A text editor
+drops the steps on whole lines or top-level blocks that changed elsewhere or
+read like one that did, and the older ones (`undo-overlap.ts`). The kept
+histories are at most 16 million characters together, and the oldest go first.
+Folio's history can't be saved, because yrs links text an undo brought back to
+its original in memory only, so a Folio tab parks its whole core instead
+(`$lib/editor/folio/parked-cores.ts`, at most eight). Excalidraw gives no
+access to its history, so a drawing loses it. Dockview takes a hidden tab's
+content out of the page, which resets its scroll, so `desktop/note-scroll.ts`
+scrolls a tab back whenever it is shown or remounted. The PDF viewer does this
+itself (`pdf/viewer-zoom.ts`), because its pages change size with the width of
+the pane. What a tab needs after an unmount is in its `layout/tab-memory.ts`
+entry, which lasts as long as the tab and isn't stored. A remounted Folio note
+scrolls itself back to the block that was at the top
+(`editor/folio/scroll-anchor.ts`), because a new CodeMirror view only
+estimates the heights of lines it hasn't drawn.
 
 ### Keeping a hidden window idle
 
@@ -244,10 +250,8 @@ Traps:
   destroy each editor hands its history to Rust (in memory only), and a tab
   takes it back when it mounts. Yjs undo needs the deleted content the stored
   note has collected, so `yjs-undo-snapshot` carries the editor's document too.
-  Excalidraw's history cannot be exported, so a freeform tab loses its undo,
-  and so does the source editor of a plugin note such as Typst. Folio's parked
-  cores go with the page, so a Folio note loses its undo here and on a
-  browser reload.
+  Folio's parked cores go with the page, so a Folio note loses its undo here
+  and on a browser reload.
 
 ### A browser tab
 
