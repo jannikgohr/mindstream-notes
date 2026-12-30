@@ -58,7 +58,7 @@ it('says that a sync has ended when it failed, too', async () => {
   ]);
 });
 
-it('says once that syncs run which overlap', async () => {
+it('says the start of each sync that overlaps, and one end for all', async () => {
   emit.mockClear();
   const ends: (() => void)[] = [];
   invokeRemote
@@ -71,7 +71,7 @@ it('says once that syncs run which overlap', async () => {
   for (const end of ends) end();
   await Promise.all(syncs);
   const running = emit.mock.calls.filter(([name]) => name === 'sync-running');
-  expect(running.map(([, on]) => on)).toEqual([true, false]);
+  expect(running.map(([, on]) => on)).toEqual([true, true, false]);
 });
 
 describe('the browser sync schedule', () => {

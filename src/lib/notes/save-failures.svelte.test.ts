@@ -44,6 +44,7 @@ function editor(noteId = 'note_1') {
 beforeEach(() => {
   persist.mockReset().mockResolvedValue(undefined);
   deleted.clear();
+  pullProgress.running(false);
   pullProgress.running(true);
   tree.ready = true;
   tree.notesById = {
@@ -230,6 +231,18 @@ it('gives up a note that a sync took away without a copy', async () => {
   await tick();
   expect(notificationState.items).toHaveLength(1);
   pullProgress.running(false);
+  await vi.waitFor(() => expect(notificationState.items).toEqual([]));
+});
+
+it('can be discarded in a window that hears of no sync', async () => {
+  pullProgress.running(false);
+  await reportClosedUnsaved('note_2', FULL, () => persist());
+  tree.notesById = {};
+  await tick();
+  await deletedNotesAnswered();
+  await tick();
+  dismissNotification(notificationState.items[0].id);
+  answer(true);
   await vi.waitFor(() => expect(notificationState.items).toEqual([]));
 });
 

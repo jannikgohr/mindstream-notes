@@ -59,6 +59,6 @@ async function ask(): Promise<void> {
 }
 
 /** The answer to the ids asked about so far. */
-export function deletedNotesAnswered(): Promise<void> {
-  return pending ?? Promise.resolve();
+export async function deletedNotesAnswered(): Promise<void> {
+  while (pending) await pending;
 }
