@@ -25,3 +25,5 @@ with the application.
   blocks.
 - Take the title of a new card from the `New card` locale word, which
   `KanbanLocale` fills from its `newCardLabel` prop.
+- Have the card editor save only the fields that changed, and follow the card
+  while it is open except for the field being typed in.

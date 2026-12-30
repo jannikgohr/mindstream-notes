@@ -507,20 +507,6 @@
 
   function handleInit(kanbanApi: KanbanInstanceApi): void {
     api = kanbanApi;
-    // SVAR's card editor saves via `update-card` with the FULL card snapshot it
-    // captured when the editor opened (`card: { ...ev.values }`). If the card
-    // was dragged to another column/position while the editor stayed open, that
-    // snapshot carries the stale `column`/`order`, and the patch would move the
-    // card back. Position only ever changes through `move-card`, so strip those
-    // fields from every `update-card` patch.
-    kanbanApi.intercept('update-card', (ev: unknown) => {
-      const card = (ev as { card?: Record<string, unknown> } | undefined)?.card;
-      if (card) {
-        delete card.column;
-        delete card.order;
-      }
-      return true;
-    });
     for (const action of UPSERT_ACTIONS) {
       kanbanApi.on(action, () => syncFromWidget());
     }

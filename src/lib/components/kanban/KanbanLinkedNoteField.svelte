@@ -30,7 +30,7 @@
     disabled?: boolean;
     error?: boolean;
     placeholder?: string;
-    onchange?: (ev: { value: string; input?: boolean }) => void;
+    onchange?: (ev: { value: string }) => void;
   }
 
   let {
@@ -93,7 +93,7 @@
   });
 
   function select(option: KanbanNoteOption): void {
-    onchange?.({ value: option.id, input: true });
+    onchange?.({ value: option.id });
     query = '';
     open = false;
   }
@@ -101,7 +101,7 @@
   function clear(event: MouseEvent): void {
     event.preventDefault();
     event.stopPropagation();
-    onchange?.({ value: '', input: true });
+    onchange?.({ value: '' });
     query = '';
     open = false;
     inputEl?.focus();

@@ -19,7 +19,7 @@
     placeholder?: string;
     oncreate?: (label: string) => KanbanLabelOption | null | undefined;
     ondelete?: (id: string) => void;
-    onchange?: (ev: { value: string[]; input?: boolean }) => void;
+    onchange?: (ev: { value: string[] }) => void;
   }
 
   let {
@@ -87,7 +87,7 @@
   });
 
   function emit(next: string[]): void {
-    onchange?.({ value: next, input: true });
+    onchange?.({ value: next });
   }
 
   function add(option: KanbanLabelOption): void {

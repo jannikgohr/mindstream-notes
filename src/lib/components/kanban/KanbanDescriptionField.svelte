@@ -23,7 +23,12 @@
 -->
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { EditorState, StateEffect, type Extension } from '@codemirror/state';
+  import {
+    EditorState,
+    StateEffect,
+    Transaction,
+    type Extension
+  } from '@codemirror/state';
   import { EditorView, keymap, placeholder } from '@codemirror/view';
   import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
   import { sourceDiagnostics } from '$lib/editor/plugins';
@@ -68,6 +73,8 @@
 
   let host = $state<HTMLDivElement | null>(null);
   let view: EditorView | null = null;
+  /** Set while the field takes over a text it is given, which is no typing. */
+  let applying = false;
 
   /**
    * The last text this component emitted.
@@ -188,7 +195,7 @@
         onDismissMenu: closeDiagnosticPopover
       }),
       EditorView.updateListener.of((update) => {
-        if (!update.docChanged) return;
+        if (!update.docChanged || applying) return;
         emitted = update.state.doc.toString();
         onchange?.({ value: emitted, input: true });
       }),
@@ -231,9 +238,12 @@
     if (!view || next === emitted) return;
     emitted = next;
     committed = next;
+    applying = true;
     view.dispatch({
-      changes: { from: 0, to: view.state.doc.length, insert: next }
+      changes: { from: 0, to: view.state.doc.length, insert: next },
+      annotations: Transaction.addToHistory.of(false)
     });
+    applying = false;
   });
 
   /**

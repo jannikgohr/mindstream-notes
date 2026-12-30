@@ -13,6 +13,7 @@
   import { locale, type ILocale } from '@svar-ui/lib-dom';
   import { en } from '@svar-ui/kanban-locales';
   import { en as coreEn } from '@svar-ui/core-locales';
+  import { isSame } from '@svar-ui/lib-state';
   import { getEditorItems } from '../defaults.js';
   import './editor.css';
 
@@ -53,7 +54,7 @@
     onOpenChange,
     ...editorProps
   }: EditorProps = $props();
-  const { editorData } = untrack(() => api.getReactiveState());
+  const { editorData, cards } = untrack(() => api.getReactiveState());
 
   let l = getContext<ILocale | undefined>('wx-i18n');
   if (!l) {
@@ -123,14 +124,43 @@
     onOpenChange?.(Boolean($editorData));
   });
 
+  let values = $state.raw<Record<string, any> | null>(null);
+  /** The field being typed in, and its text. It follows the card again once
+   *  the text is committed or the field loses the focus. */
+  let typing = $state.raw<{ key: string; value: any } | null>(null);
+
+  // `editorData` is the card as it was when the editor opened. Take over what
+  // has changed on the card since, as a new object only when something has:
+  // the form starts over from every one it gets.
+  $effect.pre(() => {
+    const opened = $editorData;
+    const live = opened && $cards.getById(opened.id);
+    const editors = cItems;
+    const typed = typing;
+    untrack(() => {
+      if (!opened) values = null;
+      if (values?.id !== opened?.id) typing = null;
+      if (!live) return;
+      const kept = values?.id === live.id ? typed : null;
+      const behind = editors.some(
+        ({ key }) => key !== kept?.key && !isSame(live[key], values?.[key])
+      );
+      if (values?.id === live.id && !behind) return;
+      values = kept ? { ...live, [kept.key]: kept.value } : { ...live };
+    });
+  });
+
   function handleSave(ev: EditorSaveEvent) {
     onsave?.(ev);
     const data = $editorData;
     if (!data) return;
-    api.exec('update-card', { id: data.id, card: { ...ev.values } });
+    const changed: Record<string, any> = {};
+    for (const key of Object.values(ev.changes)) changed[key] = ev.values[key];
+    api.exec('update-card', { id: data.id, card: changed });
   }
 
   function handleChange(ev: EditorChangeEvent) {
+    typing = ev.input ? { key: ev.key, value: ev.value } : null;
     onchange?.(ev);
   }
 
@@ -156,7 +186,9 @@
   }
 </script>
 
-{#if $editorData}
+<svelte:document onfocusout={() => (typing = null)} />
+
+{#if values}
   <EditorBase
     {...editorProps}
     {focus}
@@ -168,7 +200,7 @@
     onsave={handleSave}
     {placement}
     {layout}
-    values={$editorData}
+    {values}
     css={editorCss}
   />
 {/if}
