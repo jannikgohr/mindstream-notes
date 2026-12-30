@@ -63,7 +63,7 @@ export function checkpointBrowserDocument(
   try {
     writeDraft(id, (stored) => {
       let journal = journals.get(id);
-      if (!journal || journal.log.id !== stored) {
+      if (!journal || journal.log.id !== stored || !sameKind(journal, doc)) {
         journals.delete(id);
         journal = started = start([doc]);
         journals.set(id, journal);
@@ -94,6 +94,14 @@ export function checkpointBrowserDocument(
     }
     throw error;
   }
+}
+
+/** Whether `doc` is of the editor `journal` records. After a conversion the
+ * other editor's document starts a log of its own: replayed together, the
+ * two would make a document neither editor shows all of. */
+function sameKind(journal: Journal, doc: RecordedDoc): boolean {
+  const classic = doc instanceof Y.Doc;
+  return [...journal.docs].every((other) => other instanceof Y.Doc === classic);
 }
 
 function start(docs: RecordedDoc[]): Journal {

@@ -1,6 +1,14 @@
 import { readFileSync } from 'node:fs';
 import initFolio from 'folio-codemirror/wasm';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi
+} from 'vitest';
 import * as Y from 'yjs';
 import { createFolioSession } from '$lib/editor/folio/session';
 import type { BrowserStorageClient } from './client';
@@ -356,19 +364,36 @@ describe('drafts of an open document', () => {
   });
 });
 
+const folio = (state: Uint8Array) =>
+  createFolioSession({
+    parent: document.body.appendChild(document.createElement('div')),
+    state,
+    markdown: 'Saved.\n'
+  });
+
 describe('drafts of an open Folio note', () => {
-  it('has every edit in storage, replayed as Folio reads it', async () => {
+  beforeAll(async () => {
     await initFolio({
       module_or_path: readFileSync(
         'node_modules/folio-codemirror/wasm/folio_web_bg.wasm'
       )
     });
-    const folio = (state: Uint8Array) =>
-      createFolioSession({
-        parent: document.body.appendChild(document.createElement('div')),
-        state,
-        markdown: 'Saved.\n'
-      });
+  });
+
+  it('starts a log of its own after a classic editor of the note', async () => {
+    const classic = open(stored);
+    classic.type(' classic');
+    const editor = await folio(new Uint8Array());
+    editor.view.dispatch({
+      changes: { from: 0, insert: 'Folio. ' },
+      userEvent: 'input'
+    });
+    checkpointBrowserDocument('note', editor, 'markdown');
+    expect([...journals.get('note')!.docs]).toEqual([editor]);
+    editor.destroy();
+  });
+
+  it('has every edit in storage, replayed as Folio reads it', async () => {
     const editor = await folio(new Uint8Array());
     const note = {
       id: 'note',

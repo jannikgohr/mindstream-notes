@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createCollabSession, roomConnection } from './collab-session';
+import { folioRoomKey } from './folio/room-key';
 const mocks = vi.hoisted(() => ({ room: vi.fn(), ticket: vi.fn() }));
 vi.mock('$lib/api', () => ({
   noteRoomInfo: mocks.room,
@@ -102,6 +103,29 @@ describe('collab session', () => {
     session.destroy();
   });
 });
+describe("a Folio note's room", () => {
+  it('has a key of its own, the same on every device', async () => {
+    const keys = await Promise.all(
+      [0, 1].map(async () => {
+        const create = vi.fn(() => ({ destroy: vi.fn() }));
+        const session = createCollabSession({
+          getContext: () => ({ noteId: 'note', url: 'ws://relay', value: {} }),
+          create,
+          roomKey: folioRoomKey
+        });
+        await session.setup();
+        return (create.mock.calls[0] as unknown[])[1] as {
+          keyBytes: Uint8Array;
+        };
+      })
+    );
+    const noteKey = roomConnection(room).keyBytes;
+    expect(keys[0].keyBytes).toHaveLength(32);
+    expect(keys[0].keyBytes).not.toEqual(noteKey);
+    expect(keys[1].keyBytes).toEqual(keys[0].keyBytes);
+  });
+});
+
 describe('room connection', () => {
   it('uses the ticket that came with the room once, then asks for more', async () => {
     const connection = roomConnection(room);

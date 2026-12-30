@@ -42,6 +42,7 @@
     type FolioSession
   } from '$lib/editor/folio/session';
   import { FOLIO_COMMANDS } from '$lib/editor/folio/commands';
+  import { folioRoomKey } from '$lib/editor/folio/room-key';
   import {
     parkCore,
     parkScroll,
@@ -237,6 +238,7 @@
     },
     create: (doc, connection) =>
       new CollabProvider({ ...connection, doc, awareness }),
+    roomKey: folioRoomKey,
     onProvider: (next) => {
       provider = next;
     },
@@ -594,7 +596,7 @@
     try {
       mobile = isMobile();
       const note = await loadNote(noteId);
-      if (!host) return;
+      if (closed || !host) return;
       storedRevision = { id: note.id, revision: note.revision };
       readLeadingHeading(note.body);
       try {
@@ -607,6 +609,7 @@
       } catch {
         // No session: no name for the peers.
       }
+      if (closed) return;
       assetBridge = createAssetBridge(noteId);
       const stored = new Uint8Array(note.yrs_state);
       const options = {
@@ -630,14 +633,19 @@
           parked.free();
         }
       }
-      session =
+      const active =
         attached ??
         (await createFolioSession({
           ...options,
           state: stored,
           markdown: note.body
         }));
-      const active = session;
+      // Closed while Folio loaded: nothing else holds this session.
+      if (closed) {
+        active.destroy();
+        return;
+      }
+      session = active;
       active.on('update', takeRoomUpdate);
       anchor = takeParkedScroll(noteId);
       if (anchor) scrollToAnchor(active.view, anchor);
@@ -665,7 +673,7 @@
         }
       };
       registerEditor(editorListener);
-      if (!mobile) outline = registerFolioOutline(noteId, session);
+      if (!mobile) outline = registerFolioOutline(noteId, active);
 
       unregisterHistory = registerNoteHistory(noteId, {
         restoreSnapshot: (markdown) => {
@@ -781,6 +789,8 @@
   // A hidden tab that unmounts keeps its core, and with it the undo
   // history, which Folio can't save (see parked-cores.ts).
   let hibernating = false;
+  /** Destroyed, perhaps while the mount still awaited. */
+  let closed = false;
   let stopHibernateHook: (() => void) | null = null;
 
   // Where a hibernated tab was scrolled to, kept as a line rather than
@@ -798,6 +808,7 @@
   }
 
   onDestroy(() => {
+    closed = true;
     cancelAnimationFrame(outlineFrame);
     outline?.unregister();
     void saveScheduler.destroy();

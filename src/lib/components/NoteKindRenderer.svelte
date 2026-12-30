@@ -13,9 +13,16 @@
     noteKind: string | null | undefined;
     /** What a caller that loaded the note itself read of its version. */
     newerVersion?: boolean;
+    /** The same of whether it is a Folio note. */
+    folio?: boolean;
   }
 
-  let { noteId, noteKind, newerVersion: loadedNewer = false }: Props = $props();
+  let {
+    noteId,
+    noteKind,
+    newerVersion: loadedNewer = false,
+    folio: loadedFolio = false
+  }: Props = $props();
 
   let LoadedComponent = $state<any | null>(null);
   let loadError = $state<string | null>(null);
@@ -45,7 +52,11 @@
       : loadedNewer
   );
   // Converting a note to Folio or back remounts it in the other editor.
-  const folio = $derived(tree.notesById[noteId]?.folio ?? false);
+  const folio = $derived(
+    tree.notesById[noteId]
+      ? (tree.notesById[noteId].folio ?? false)
+      : loadedFolio
+  );
   // The same applies to the plugin registry. Every device-settings change
   // re-registers each plugin with a fresh object, and resolving any kind —
   // markdown included — scans all of them. Reduce that to the plugin owning

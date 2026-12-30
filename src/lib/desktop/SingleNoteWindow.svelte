@@ -60,6 +60,7 @@
   // is immutable for the panel's lifetime).
   let noteKind = $state<NoteKind | string | null>(null);
   let newerVersion = $state(false);
+  let folio = $state(false);
   const metadataToggleBinding = $derived(
     getBinding('global.toggleNoteMetadata')
   );
@@ -97,6 +98,7 @@
         loadedTitle = note.title;
         noteKind = note.note_kind;
         newerVersion = note.newer_version ?? false;
+        folio = note.folio ?? false;
         exists = true;
       } catch (err) {
         if (cancelled) return;
@@ -254,7 +256,7 @@
             <code class="mx-1 rounded bg-muted px-1.5 py-0.5">{noteId}</code>
           </div>
         {:else}
-          <NoteKindRenderer {noteId} {noteKind} {newerVersion} />
+          <NoteKindRenderer {noteId} {noteKind} {newerVersion} {folio} />
         {/if}
       </section>
 

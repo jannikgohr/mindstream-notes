@@ -1073,6 +1073,10 @@
           showNewerVersion(fresh.body);
           return;
         }
+        // Converted to a Folio note elsewhere. Its state is not this editor's
+        // document; the tree's next load opens it in Folio, and an edit not
+        // yet saved here is kept as a copy.
+        if (fresh.folio) return;
         if (fresh.id === storedRevision.id) {
           storedRevision = { id: fresh.id, revision: fresh.revision };
         }
