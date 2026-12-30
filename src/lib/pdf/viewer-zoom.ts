@@ -46,6 +46,12 @@ type Hold = {
   y: number;
 };
 
+/** A hold and the size of the pane it was made in. */
+type Kept = Hold & { width: number; height: number };
+
+/** Where a reader is in a PDF, for a viewer that is built anew. */
+export type PdfPlace = Kept & { zoom: number; zoomMode: ZoomMode };
+
 /** How long after a scroll event the reader still counts as scrolling. */
 const SCROLL_REST_MS = 200;
 
@@ -71,6 +77,10 @@ export function createViewerZoom(ctx: ViewerZoomContext) {
   // something else scrolls: a hold that was clamped at an end of the document
   // still has its point to reach when the pages change size again.
   let held: (Hold & { top: number; left: number }) | null = null;
+  // Where the reader was last. Taking a hidden tab's pane out of the page
+  // resets its scroll without an event, so the place is known by then.
+  let kept: Kept | null = null;
+  let hidden = false;
   let scrolling = false;
   let scrollRestTimer: ReturnType<typeof setTimeout> | undefined;
   let scrollRestFrame = 0;
@@ -202,18 +212,23 @@ export function createViewerZoom(ctx: ViewerZoomContext) {
 
   /** The page under a height of the window, or the nearest one. */
   function pageHostAtClientY(clientY: number): HTMLElement | null {
-    let nearest: HTMLElement | null = null;
-    let nearestGap = Infinity;
-    for (const host of ctx.container?.querySelectorAll<HTMLElement>(
-      'figure[data-page-number] .pdf-page-host'
-    ) ?? []) {
-      const rect = host.getBoundingClientRect();
-      const gap = Math.max(rect.top - clientY, clientY - rect.bottom, 0);
-      if (gap >= nearestGap) break;
-      nearest = host;
-      nearestGap = gap;
+    const hosts =
+      ctx.container?.querySelectorAll<HTMLElement>(
+        'figure[data-page-number] .pdf-page-host'
+      ) ?? [];
+    if (!hosts.length) return null;
+    // This runs on every scroll, and a PDF can have thousands of pages.
+    let first = 0;
+    let last = hosts.length - 1;
+    while (first < last) {
+      const mid = (first + last) >> 1;
+      if (hosts[mid].getBoundingClientRect().bottom < clientY) first = mid + 1;
+      else last = mid;
     }
-    return nearest;
+    if (first === 0) return hosts[0];
+    const above = clientY - hosts[first - 1].getBoundingClientRect().bottom;
+    const below = hosts[first].getBoundingClientRect().top - clientY;
+    return above <= below ? hosts[first - 1] : hosts[first];
   }
 
   function zoomAnchorAtClientPoint(
@@ -263,7 +278,7 @@ export function createViewerZoom(ctx: ViewerZoomContext) {
   function place(hold: Hold) {
     const figure = figureForPage(hold.anchor.pageNumber);
     const pageHost = figure ? pageHostForFigure(figure) : null;
-    if (!ctx.container || !pageHost) return;
+    if (!ctx.container?.clientWidth || !pageHost) return;
     const { scrollLeft, scrollTop } = ctx.container;
     const pageOffset = offsetInsideScroller(pageHost);
     const { anchor, x, y } = hold;
@@ -286,6 +301,50 @@ export function createViewerZoom(ctx: ViewerZoomContext) {
       top: ctx.container.scrollTop,
       left: ctx.container.scrollLeft
     };
+    hidden = false;
+    keep();
+  }
+
+  function keep() {
+    if (hidden || !ctx.container?.clientWidth) return;
+    const { clientWidth: width, clientHeight: height } = ctx.container;
+    const hold = currentHold();
+    const atPageTop = hold?.at === 'page-top' && hold.x !== null;
+    const place = atPageTop ? hold : holdAtMiddle();
+    if (place) kept = { ...place, width, height };
+  }
+
+  /** The kept place, with the middle still in the middle of a pane that has
+   *  another size by now. */
+  function keptHold(): Hold | null {
+    if (!kept || kept.at === 'page-top' || !ctx.container) return kept;
+    const { x, y, width, height } = kept;
+    return {
+      ...kept,
+      x: x && x + (ctx.container.clientWidth - width) / 2,
+      y: y + (ctx.container.clientHeight - height) / 2
+    };
+  }
+
+  /** The pane went out of the page. The next `holdWhile` that finds it back
+   *  returns to where the reader was. */
+  function hide() {
+    hidden = true;
+  }
+
+  /** Where the reader is, for a viewer that takes over from this one. */
+  function savedPlace(): PdfPlace | null {
+    if (!kept) return null;
+    return { ...kept, zoom: ctx.zoom, zoomMode: ctx.zoomMode };
+  }
+
+  /** Go to a saved place as soon as the pane has its size. */
+  function openAt({ zoom, zoomMode, ...place }: PdfPlace) {
+    ctx.zoom = zoom;
+    ctx.zoomMode = zoomMode;
+    kept = place;
+    hidden = true;
+    initialHorizontalCenterDone = true;
   }
 
   /** Go to the top of a page at once and stay there while sizes arrive. */
@@ -321,17 +380,20 @@ export function createViewerZoom(ctx: ViewerZoomContext) {
 
   /** Make a change that moves pages, and keep the view where it was. */
   async function holdWhile(change: () => void) {
-    let hold = currentHold();
+    if (!ctx.container?.clientWidth) return change();
+    let hold = hidden ? keptHold() : currentHold();
     if (!hold) {
       const middle = holdAtMiddle();
       hold = middle && { ...middle, x: null };
     }
+    hidden = false;
     change();
     await tick();
     if (hold) place(hold);
   }
 
   function noteScroll() {
+    keep();
     if (currentHold()) return;
     scrolling = true;
     clearTimeout(scrollRestTimer);
@@ -589,6 +651,9 @@ export function createViewerZoom(ctx: ViewerZoomContext) {
     letGo,
     holdHere,
     holdWhile,
+    hide,
+    savedPlace,
+    openAt,
     noteScroll,
     applyPageSize,
     targetScrollLeftForPage,

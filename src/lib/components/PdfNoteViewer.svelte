@@ -61,6 +61,7 @@
     PAGE_SCROLLER_SCROLLBAR_CLASS,
     PAGE_SURFACE_CLASS
   } from '$lib/layout/page-layout';
+  import { tabMemory } from '$lib/layout/tab-memory';
   import PageOverlayScrollbar from '$lib/layout/page-overlay-scrollbar.svelte';
   import { getSettingValue } from '$lib/settings/store.svelte';
   import { prefersReducedMotion } from '$lib/reduce-motion.svelte';
@@ -168,6 +169,7 @@
     onFileArrived?: () => void;
   }
   let { noteId, onHandwriting, onFileArrived }: Props = $props();
+  const memory = tabMemory();
 
   const historyCapture = createHistoryCapture({
     noteId: () => noteId,
@@ -1576,12 +1578,21 @@
     touchPinchZoom,
     ctrlWheelZoom
   } = viewerZoom;
+  if (memory)
+    memory.shown = () => {
+      viewerZoom.hide();
+      void viewerZoom.holdWhile(() => {});
+    };
   $effect(() => {
     if (!container) return;
     const node = container;
     containerWidth = node.clientWidth;
     resizeObserver?.disconnect();
     resizeObserver = new ResizeObserver(() => {
+      if (node.clientWidth === 0) {
+        viewerZoom.hide();
+        return;
+      }
       bumpRenderVersion();
       // Drives fit-width placeholder sizing reactively. Without this,
       // placeholder dimensions go stale on window resize even though the
@@ -1823,6 +1834,11 @@
         !pageFitsViewport(firstPageWidth, hostEl.clientWidth)
       )
         zoomMode = 'fit-width';
+      const place = memory?.pdfPlace;
+      if (place && place.anchor.pageNumber <= pdfDoc.numPages) {
+        viewerZoom.openAt(place);
+        activePageNumber = place.anchor.pageNumber;
+      }
       pageNumbers = Array.from({ length: pdfDoc.numPages }, (_, i) => i + 1);
       // Seed the first page's size; the rest are fetched lazily as they near
       // the viewport (ensurePageSize, driven by the render observer) so we
@@ -1967,6 +1983,11 @@
     unsubSession?.();
     unsubSession = null;
     viewerZoom.cancelPending();
+    const place = viewerZoom.savedPlace();
+    if (memory) {
+      memory.shown = undefined;
+      if (place) memory.pdfPlace = place;
+    }
     destroyed = true;
     resizeObserver?.disconnect();
     pageWindow.destroy();

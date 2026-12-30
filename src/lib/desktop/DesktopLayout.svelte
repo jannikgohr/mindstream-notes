@@ -31,6 +31,7 @@
   import { mountWhenFirstVisible } from './mount-when-visible';
   import { createPanelLifecyclePool } from './panel-lifecycle';
   import { keepNoteScroll } from './note-scroll';
+  import { tabMemoryContext, type TabMemory } from '$lib/layout/tab-memory';
   import {
     dropStashedUndoForNote,
     stashRetainedUndoForNote
@@ -200,6 +201,7 @@
     private stopShowing: (() => void) | null = null;
     private scroll: ReturnType<typeof keepNoteScroll> | null = null;
     private noteId: string | null = null;
+    private memory: TabMemory = {};
     // Widening ComponentType to accept `any` props completely satisfies both the
     // Svelte 5 mount wrapper and the legacy class/functional definitions from
     // the WebStorm ambient module shim.
@@ -225,8 +227,10 @@
       this.el.addEventListener('keydown', this.touch, true);
       const scroll = (this.scroll = keepNoteScroll(this.el));
       const showing = parameters.api.onDidVisibilityChange(({ isVisible }) => {
-        if (isVisible) scroll.restore();
-        else scroll.stop();
+        if (isVisible) {
+          scroll.restore();
+          this.memory.shown?.();
+        } else scroll.stop();
       });
       this.stopShowing = () => showing.dispose();
 
@@ -241,7 +245,8 @@
           // while safely passing the verified noteId down to the target layout.
           this.instance = mount(this.Component as Component<any>, {
             target: this.el,
-            props: { noteId, noteKind }
+            props: { noteId, noteKind },
+            context: tabMemoryContext(this.memory)
           });
           scroll.restore(true);
         },

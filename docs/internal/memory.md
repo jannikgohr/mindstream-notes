@@ -179,9 +179,12 @@ only while the stored note holds all of it; a note replaced meanwhile (a
 conversion, a Can-view downgrade) opens with no undo. Dockview takes a
 hidden tab's content out of the page, which resets its scroll, so
 `desktop/note-scroll.ts` scrolls a tab back whenever it is shown or
-remounted. A remounted Folio note scrolls itself back to the block that was
-at the top (`editor/folio/scroll-anchor.ts`), because a new CodeMirror view
-only estimates the heights of lines it hasn't drawn.
+remounted. The PDF viewer does this itself (`pdf/viewer-zoom.ts`), because its
+pages change size with the width of the pane. What a tab needs after an
+unmount is in its `layout/tab-memory.ts` entry, which lasts as long as the tab
+and isn't stored. A remounted Folio note scrolls itself back to the block that
+was at the top (`editor/folio/scroll-anchor.ts`), because a new CodeMirror
+view only estimates the heights of lines it hasn't drawn.
 
 ### Keeping a hidden window idle
 

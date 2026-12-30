@@ -894,6 +894,38 @@ describe('holding the view while pages change size', () => {
     expect(middle()).toEqual(before);
   });
 
+  it('comes back to its place when a hidden pane is shown again', async () => {
+    const heights = Array(50).fill(792);
+    const { container, zoom, middle } = pageColumn(heights);
+    container.scrollTop = 21_500;
+    zoom.noteScroll();
+    const before = middle();
+
+    zoom.hide();
+    container.scrollTop = 0;
+    zoom.noteScroll();
+    await zoom.holdWhile(() => heights.fill(500));
+
+    expect(middle().page).toBe(before.page);
+    expect(middle().ratio).toBeCloseTo(before.ratio);
+  });
+
+  it('opens at the place and zoom a viewer before it saved', async () => {
+    const first = pageColumn(Array(50).fill(842));
+    first.container.scrollTop = 21_500;
+    first.zoom.zoomBy(1.2);
+    await flush();
+    const before = first.middle();
+
+    const { zoom, middle } = pageColumn(Array(50).fill(842), 500);
+    zoom.openAt(first.zoom.savedPlace()!);
+    await zoom.holdWhile(() => {});
+
+    expect(zoom.savedPlace()?.zoom).toBe(1.2);
+    expect(middle().page).toBe(before.page);
+    expect(middle().ratio).toBeCloseTo(before.ratio);
+  });
+
   it('goes to the page of a jump that follows a zoom at once', async () => {
     const frames: FrameRequestCallback[] = [];
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) =>
