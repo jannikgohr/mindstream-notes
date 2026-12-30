@@ -866,9 +866,11 @@
       // the session dirty — it's the loaded state, not a user edit. The
       // stored body is taken when there is one: the editor's own rendering of
       // it can differ in whitespace, which would read as an edit made here.
-      if (note.body && !unknownContent)
+      if (note.body && !unknownContent) {
         void captureHistoryMarkdown('edited', note.body);
-      else void captureHistoryVersion('edited');
+        // It lacks what was typed while the room was being connected.
+        removedText?.notKept();
+      } else void captureHistoryVersion('edited');
     } catch (err) {
       loadError = toErrorMessage(err);
       loading = false;
