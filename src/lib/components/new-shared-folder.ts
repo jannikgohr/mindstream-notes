@@ -13,13 +13,16 @@ import { collectionIsSharedByMe } from '$lib/stores/note-source.svelte';
 import { tree } from '$lib/stores/tree.svelte';
 import { openCollectionShareDialog } from './share-dialog.svelte';
 import { pushToast } from './toast.svelte';
+import { shortName } from '$lib/utils';
 
 export function shareNewFolder(id: string, name: string): void {
   openCollectionShareDialog(id, 'invite', {
     onClose: () => {
       const folder = tree.collectionsById[id];
       if (folder && !collectionIsSharedByMe(folder)) {
-        pushToast(tUiFormat('sharing.newFolder.keptInHome', { name }));
+        pushToast(
+          tUiFormat('sharing.newFolder.keptInHome', { name: shortName(name) })
+        );
       }
     }
   });

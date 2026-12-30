@@ -49,7 +49,7 @@ import {
   moveDestinations
 } from '$lib/stores/move-destinations';
 import { authSession } from '$lib/api/auth.svelte';
-import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
+import { tUi, tUiFormat, tUiCount } from '$lib/settings/i18n.svelte';
 import {
   collectionIsSharedByMe,
   collectionUserCanManageSharing,
@@ -83,6 +83,7 @@ import {
   Unlink,
   UserRoundCog
 } from '@lucide/svelte';
+import { shortName } from '$lib/utils';
 
 /**
  * The explorer state and commands the menu builder reads.
@@ -389,7 +390,7 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
             if (
               await confirm({
                 title: tUi('fileTree.confirm.purge.title'),
-                message: tUiFormat('fileTree.confirm.purge.batch', count),
+                message: tUiCount('fileTree.confirm.purge.batch', items.length),
                 confirmLabel: tUi('fileTree.menu.delete'),
                 destructive: true
               })
@@ -569,7 +570,9 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
                 await confirm({
                   title: tUi('fileTree.confirm.purge.title'),
                   message: tUiFormat('fileTree.confirm.purge.note', {
-                    name: note?.title ?? tUi('fileTree.fallback.note')
+                    name: shortName(
+                      note?.title ?? tUi('fileTree.fallback.note')
+                    )
                   }),
                   confirmLabel: tUi('fileTree.menu.delete'),
                   destructive: true
@@ -704,7 +707,9 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
                 await confirm({
                   title: tUi('fileTree.confirm.purge.folderTitle'),
                   message: tUiFormat('fileTree.confirm.purge.folder', {
-                    name: folder?.name ?? tUi('fileTree.fallback.folder')
+                    name: shortName(
+                      folder?.name ?? tUi('fileTree.fallback.folder')
+                    )
                   }),
                   confirmLabel: tUi('fileTree.menu.delete'),
                   destructive: true

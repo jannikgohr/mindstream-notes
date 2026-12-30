@@ -338,7 +338,7 @@
                 <button
                   type="button"
                   onclick={selectPluginOverview}
-                  class="flex flex-1 items-center gap-2 px-3 py-2 text-left text-sm transition-colors duration-75 {showingPluginOverview
+                  class="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left text-sm transition-colors duration-75 {showingPluginOverview
                     ? 'bg-accent text-accent-foreground'
                     : 'text-foreground hover:bg-accent/60'}"
                 >

@@ -14,7 +14,7 @@
    */
   import { onMount } from 'svelte';
   import { Trash2 } from '@lucide/svelte';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import { tooltip } from '$lib/actions/tooltip';
   import { confirm, alert } from '$lib/components/confirm-dialog.svelte';
   import {
@@ -32,6 +32,7 @@
   import { loadPlugins } from './load';
   import { SOURCE_BUILTIN, SOURCE_INSTALLED } from './source';
   import PluginActions from './PluginActions.svelte';
+  import { shortName } from '$lib/utils';
 
   interface Props {
     /** Jump to a plugin's own settings pane. Omit to hide the settings icon. */
@@ -52,7 +53,7 @@
     let vaultNames: string;
     try {
       vaultNames = (await listProfiles()).profiles
-        .map((vault) => vault.name)
+        .map((vault) => shortName(vault.name))
         .join(', ');
     } catch (err) {
       await showError(err);
@@ -60,9 +61,10 @@
     }
     const ok = await confirm({
       title: tUi('plugins.delete.confirm.title'),
-      message: tUi('plugins.delete.confirm.message')
-        .replace('{name}', entry.name)
-        .replace('{vaults}', vaultNames),
+      message: tUiFormat('plugins.delete.confirm.message', {
+        name: shortName(entry.name),
+        vaults: vaultNames
+      }),
       confirmLabel: tUi('plugins.delete.confirm.confirm'),
       destructive: true
     });

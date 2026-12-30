@@ -44,7 +44,7 @@ import {
   showRestoreReadyResult
 } from '$lib/components/export-result-dialog.svelte';
 import { openImportDialog } from '$lib/components/import-notes-dialog.svelte';
-import { tUi } from '../i18n.svelte';
+import { tUi, tUiCount, tUiFormat } from '../i18n.svelte';
 import { toErrorMessage } from '$lib/api/errors';
 
 export const DATA_ACTIONS: Record<string, () => void | Promise<void>> = {
@@ -90,9 +90,10 @@ export const DATA_ACTIONS: Record<string, () => void | Promise<void>> = {
     }
     const ok = await confirm({
       title: tUi('data.emptyTrash.confirm.title'),
-      message: tUi('data.emptyTrash.confirm.message')
-        .replace('{notes}', String(counts.notes))
-        .replace('{folders}', String(counts.folders)),
+      message: tUiFormat('data.emptyTrash.confirm.message', {
+        notes: tUiCount('data.emptyTrash.confirm.notes', counts.notes),
+        folders: tUiCount('data.emptyTrash.confirm.folders', counts.folders)
+      }),
       confirmLabel: tUi('data.emptyTrash.confirm.button'),
       destructive: true
     });

@@ -651,7 +651,7 @@
     if (
       !(await confirm({
         title: tUi('fileTree.confirm.purge.title'),
-        message: tUiFormat('mobile.confirm.purgeBatch', { count }),
+        message: tUiCount('fileTree.confirm.purge.batch', count),
         confirmLabel: tUi('fileTree.menu.delete'),
         destructive: true
       }))

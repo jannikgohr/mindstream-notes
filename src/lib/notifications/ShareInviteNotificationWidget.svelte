@@ -13,6 +13,7 @@
     scanForShareInviteNotifications
   } from './store.svelte';
   import type { AppNotification, ShareInviteNotificationData } from './types';
+  import { shortName } from '$lib/utils';
 
   interface Props {
     notification: AppNotification<ShareInviteNotificationData>;
@@ -40,13 +41,11 @@
   // leaves it out, and then the invitation is shown without one.
   const title = $derived(
     notification.data.name === null
-      ? tUi('notifications.shareInvite.untitled').replace(
-          '{sender}',
-          senderLabel
-        )
-      : tUi('notifications.shareInvite.title')
-          .replace('{sender}', senderLabel)
-          .replace('{name}', notification.data.name)
+      ? tUiFormat('notifications.shareInvite.untitled', { sender: senderLabel })
+      : tUiFormat('notifications.shareInvite.title', {
+          sender: senderLabel,
+          name: shortName(notification.data.name)
+        })
   );
 
   // The invitation comes from a key that is not the one this device
@@ -108,7 +107,7 @@
 <div class="rounded-md px-3 py-2 hover:bg-accent/60">
   <div class="flex items-start gap-2">
     <Share2 class="mt-0.5 size-4 shrink-0 text-primary" />
-    <div class="min-w-0 flex-1">
+    <div class="min-w-0 flex-1 [overflow-wrap:anywhere]">
       <p class="text-sm font-medium">{title}</p>
       <p class="mt-0.5 text-xs text-muted-foreground">{accessLabel}</p>
       {#if changedKey}

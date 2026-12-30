@@ -11,8 +11,14 @@
   import { Button } from '$lib/components/ui/button';
   import { importChoiceQueue } from './import-choice-dialog.svelte';
   import type { ImportChoice } from './import-choice-dialog.svelte';
-  import { tUi } from '$lib/settings/i18n.svelte';
-  import { formatBytes } from '$lib/utils';
+  import {
+    tUi,
+    tUiCount,
+    tUiFormat,
+    formatNumber
+  } from '$lib/settings/i18n.svelte';
+  import { formatNoteDateTime } from '$lib/date-time';
+  import { formatBytes } from '$lib/byte-size';
 
   const current = $derived(importChoiceQueue.items[0] ?? null);
 
@@ -56,9 +62,10 @@
           {tUi('data.import.title')}
         </AlertDialog.Title>
         <AlertDialog.Description class="mt-1 text-xs text-muted-foreground">
-          {tUi('data.import.description')
-            .replace('{version}', current.preview.backup_app_version)
-            .replace('{createdAt}', current.preview.backup_created_at)}
+          {tUiFormat('data.import.description', {
+            version: current.preview.backup_app_version,
+            createdAt: formatNoteDateTime(current.preview.backup_created_at)
+          })}
         </AlertDialog.Description>
 
         <div class="mt-4 grid grid-cols-3 gap-2 text-sm">
@@ -69,14 +76,14 @@
           <div class="text-muted-foreground">
             {tUi('data.import.row.notes')}
           </div>
-          <div>{current.preview.backup_counts.notes}</div>
-          <div>{current.preview.current_counts.notes}</div>
+          <div>{formatNumber(current.preview.backup_counts.notes)}</div>
+          <div>{formatNumber(current.preview.current_counts.notes)}</div>
 
           <div class="text-muted-foreground">
             {tUi('data.import.row.folders')}
           </div>
-          <div>{current.preview.backup_counts.folders}</div>
-          <div>{current.preview.current_counts.folders}</div>
+          <div>{formatNumber(current.preview.backup_counts.folders)}</div>
+          <div>{formatNumber(current.preview.current_counts.folders)}</div>
 
           <div class="text-muted-foreground">
             {tUi('data.import.row.assets')}
@@ -119,9 +126,9 @@
               class="mt-0.5 accent-primary"
             />
             <span
-              >{tUi('data.import.portable.device').replace(
-                '{packages}',
-                String(current.preview.plugin_packages)
+              >{tUiCount(
+                'data.import.portable.device',
+                current.preview.plugin_packages
               )}</span
             >
           </label>

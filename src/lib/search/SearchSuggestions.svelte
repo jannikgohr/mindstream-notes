@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Hash } from '@lucide/svelte';
   import NoteKindIcon from '$lib/components/NoteKindIcon.svelte';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { tUi, formatNumber } from '$lib/settings/i18n.svelte';
   import type { FilterOption } from './filters';
   import type { FilterKey } from './query-tokens';
 
@@ -76,7 +76,7 @@
             >
           {/if}
           <span class="shrink-0 text-xs tabular-nums text-muted-foreground"
-            >{option.count}</span
+            >{formatNumber(option.count)}</span
           >
         </button>
       </li>

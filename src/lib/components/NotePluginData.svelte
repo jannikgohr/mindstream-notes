@@ -17,7 +17,7 @@
   import { pluginById } from '$lib/plugins/registry.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
   import { tooltip } from '$lib/actions/tooltip';
-  import { formatBytes } from '$lib/utils';
+  import { formatBytes } from '$lib/byte-size';
 
   let {
     noteId,

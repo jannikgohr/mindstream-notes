@@ -24,9 +24,9 @@
   } from '$lib/api';
   import { toErrorMessage } from '$lib/api/errors';
   import { listen, TauriEventName } from '$lib/api/events';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { tUi, tUiCount } from '$lib/settings/i18n.svelte';
   import { tree } from '$lib/stores/tree.svelte';
-  import { formatBytes } from '$lib/utils';
+  import { formatBytes } from '$lib/byte-size';
   import { importNotesQueue } from './import-notes-dialog.svelte';
   import { importActivity } from '$lib/storage/import-activity.svelte';
   import {
@@ -376,9 +376,9 @@
       {:else if stage === 'running'}
         <AlertDialog.Description class="mt-1 text-xs text-muted-foreground">
           {#if progress && progress.total > 0}
-            {tUi('data.importNotes.running.counted')
-              .replace('{done}', String(progress.done))
-              .replace('{total}', String(progress.total))}
+            {tUiCount('data.importNotes.running.counted', progress.total, {
+              done: progress.done
+            })}
           {:else}
             {tUi('data.importNotes.running.scanning')}
           {/if}

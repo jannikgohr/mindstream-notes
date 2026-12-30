@@ -15,7 +15,7 @@
     inkSetActiveRecognizer
   } from '$lib/api/plugin-jobs';
   import { allPlugins } from '$lib/plugins/registry.svelte';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { tUi, tUiCount } from '$lib/settings/i18n.svelte';
   import SettingSelect from '../SettingSelect.svelte';
 
   const NONE = '';
@@ -54,9 +54,9 @@
       }
       const ok = await confirm({
         title: tUi('data.recognizedText.remove.confirm.title'),
-        message: tUi('data.recognizedText.remove.confirm.message').replace(
-          '{notes}',
-          String(counted.notes)
+        message: tUiCount(
+          'data.recognizedText.remove.confirm.message',
+          counted.notes
         ),
         confirmLabel: tUi('data.recognizedText.remove.confirm.button'),
         destructive: true
@@ -67,9 +67,9 @@
       if (removed.readOnly > 0)
         await alert({
           title: tUi('data.recognizedText.remove.readOnly.title'),
-          message: tUi('data.recognizedText.remove.readOnly.message').replace(
-            '{notes}',
-            String(removed.readOnly)
+          message: tUiCount(
+            'data.recognizedText.remove.readOnly.message',
+            removed.readOnly
           )
         });
     } catch (err) {

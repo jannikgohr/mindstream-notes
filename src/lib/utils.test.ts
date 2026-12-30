@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cn, formatBytes } from './utils';
+import { cn, shortName } from './utils';
 
 describe('cn', () => {
   it('merges and dedupes tailwind classes', () => {
@@ -10,24 +10,13 @@ describe('cn', () => {
   });
 });
 
-describe('formatBytes', () => {
-  it('formats bytes below 1 KiB as B', () => {
-    expect(formatBytes(0)).toBe('0 B');
-    expect(formatBytes(512)).toBe('512 B');
+describe('shortName', () => {
+  it('keeps a name that fits', () => {
+    expect(shortName('a'.repeat(50))).toBe('a'.repeat(50));
   });
 
-  it('formats KiB with one decimal', () => {
-    expect(formatBytes(1024)).toBe('1.0 KB');
-    expect(formatBytes(1536)).toBe('1.5 KB');
-  });
-
-  it('formats MiB with one decimal', () => {
-    expect(formatBytes(1024 * 1024)).toBe('1.0 MB');
-    expect(formatBytes(5 * 1024 * 1024)).toBe('5.0 MB');
-  });
-
-  it('formats GiB with two decimals', () => {
-    expect(formatBytes(1024 * 1024 * 1024)).toBe('1.00 GB');
-    expect(formatBytes(3 * 1024 * 1024 * 1024)).toBe('3.00 GB');
+  it('cuts a long one without splitting a character', () => {
+    expect(shortName('😀'.repeat(51))).toBe(`${'😀'.repeat(50)}…`);
+    expect(shortName(`${'a'.repeat(49)} rest`)).toBe(`${'a'.repeat(49)}…`);
   });
 });

@@ -86,7 +86,7 @@
   } from '$lib/edge-auto-scroll';
   import { markNoteSaved, tree } from '$lib/stores/tree.svelte';
   import { getSettingValue } from '$lib/settings/store.svelte';
-  import { i18n, tUi } from '$lib/settings/i18n.svelte';
+  import { i18n, tUi, tUiCount } from '$lib/settings/i18n.svelte';
   import { confirm } from '$lib/components/confirm-dialog.svelte';
   import AppContextMenu from '$lib/components/ContextMenu.svelte';
   import type { MenuItem } from '$lib/components/context-menu-types';
@@ -166,6 +166,7 @@
     loadRetainedYjsUndo,
     type YjsUndoJSON
   } from '$lib/sync/yjs-undo-snapshot';
+  import { shortName } from '$lib/utils';
 
   registerEditorItem('mindstream-linked-note', KanbanLinkedNoteField);
   registerEditorItem('mindstream-labels', KanbanLabelsField);
@@ -221,7 +222,8 @@
   let releaseUndo: (() => void) | null = null;
   let api = $state<KanbanInstanceApi | null>(null);
   let searchPanel = $state<{ focus: () => void } | null>(null);
-  /** Board props handed to the widget. Reassigned only on remote changes. */
+  /** Board props handed to the widget. Local card edits are not in it, so ask
+   *  the doc what a list or label holds before deleting it. */
   let board = $state<KanbanBoard>({ columns: [], cards: [] });
   // svar reads its words once at mount, so a language change remounts the
   // widget, which then starts from `board`. That lags local edits, so read it
@@ -924,9 +926,9 @@
 
   function deleteUnusedLabel(id: string): void {
     if (!yDoc || isTrashed) return;
-    const inUse = board.cards.some((card) => card.tags?.includes(id));
-    if (inUse) return;
-    removeLabelFromYDoc(yDoc, id);
+    const { cards } = readBoardFromYDoc(yDoc);
+    const inUse = cards.some((card) => card.tags?.includes(id));
+    if (!inUse) removeLabelFromYDoc(yDoc, id);
     board = readBoardFromYDoc(yDoc);
     updateUndoState();
   }
@@ -1137,13 +1139,14 @@
     const column = board.columns.find((c) => c.id === id);
     if (!column) return;
     if (board.columns.length <= 1) return; // keep at least one list
-    const cardCount = board.cards.filter((c) => c.column === id).length;
+    const { cards } = readBoardFromYDoc(yDoc);
+    const cardCount = cards.filter((c) => c.column === id).length;
     if (cardCount > 0) {
       const ok = await confirm({
         title: tUi('editor.kanban.deleteListTitle'),
-        message: tUi('editor.kanban.deleteListBody')
-          .replace('{list}', column.label)
-          .replace('{count}', String(cardCount)),
+        message: tUiCount('editor.kanban.deleteListBody', cardCount, {
+          list: shortName(column.label)
+        }),
         confirmLabel: tUi('editor.kanban.deleteListConfirm'),
         cancelLabel: tUi('editor.kanban.deleteListCancel'),
         destructive: true

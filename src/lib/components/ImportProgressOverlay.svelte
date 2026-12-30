@@ -9,7 +9,7 @@
   import { tick } from 'svelte';
   import { Button } from '$lib/components/ui/button';
   import { cancelImport } from '$lib/api/notes-import';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { tUi, tUiCount } from '$lib/settings/i18n.svelte';
   import { importActivity } from '$lib/storage/import-activity.svelte';
 
   const shown = $derived(
@@ -73,9 +73,9 @@
       </h2>
       <p id="import-progress-status" class="mt-1 text-xs text-muted-foreground">
         {#if importActivity.total > 0}
-          {tUi('data.importNotes.running.counted')
-            .replace('{done}', String(importActivity.done))
-            .replace('{total}', String(importActivity.total))}
+          {tUiCount('data.importNotes.running.counted', importActivity.total, {
+            done: importActivity.done
+          })}
         {:else}
           {tUi('data.importNotes.running.scanning')}
         {/if}

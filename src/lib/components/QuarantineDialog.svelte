@@ -24,6 +24,7 @@
     quarantineDialog,
     refreshQuarantine
   } from '$lib/sync/quarantine.svelte';
+  import { shortName } from '$lib/utils';
 
   type Recovery =
     | { state: 'finding' }
@@ -84,10 +85,13 @@
       ? formatNoteDateTime(revision.written_at)
       : null;
     if (revision.label && date)
-      return tUiFormat('quarantine.found', { label: revision.label, date });
+      return tUiFormat('quarantine.found', {
+        label: shortName(revision.label),
+        date
+      });
     if (date) return tUiFormat('quarantine.foundUnnamed', { date });
     return tUiFormat('quarantine.foundUndated', {
-      label: revision.label ?? ''
+      label: shortName(revision.label ?? '')
     });
   }
 
@@ -168,14 +172,20 @@
               class="rounded-md border border-border bg-card p-3"
               data-quarantined-item={item.uid}
             >
-              <p class="font-medium">{what(item)}</p>
-              <p class="text-xs text-muted-foreground">{where(item)}</p>
+              <p class="line-clamp-2 font-medium [overflow-wrap:anywhere]">
+                {what(item)}
+              </p>
+              <p
+                class="line-clamp-2 text-xs text-muted-foreground [overflow-wrap:anywhere]"
+              >
+                {where(item)}
+              </p>
               {#if item.deleted}
                 <p class="mt-1 text-xs text-muted-foreground">
                   {tUi('quarantine.what.deleted')}
                 </p>
               {/if}
-              <div class="mt-2">
+              <div class="mt-2 [overflow-wrap:anywhere]">
                 {#if !item.writable}
                   <p class="text-muted-foreground">
                     {tUi('quarantine.readOnly')}

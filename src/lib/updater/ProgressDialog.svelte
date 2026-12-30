@@ -11,7 +11,7 @@
    */
 
   import { Dialog } from 'bits-ui';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { tUi, formatNumber } from '$lib/settings/i18n.svelte';
   import { updaterProgress } from './progress.svelte';
 
   // Round to 1 decimal at MB+ scale, integer at KB scale. Matches the
@@ -27,8 +27,8 @@
       i++;
     }
     return i >= 2
-      ? `${v.toFixed(1)} ${units[i]}`
-      : `${Math.round(v)} ${units[i]}`;
+      ? `${formatNumber(v, 1)} ${units[i]}`
+      : `${formatNumber(v, 0)} ${units[i]}`;
   }
 
   /**

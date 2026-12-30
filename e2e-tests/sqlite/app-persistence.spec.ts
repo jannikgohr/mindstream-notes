@@ -1621,7 +1621,7 @@ test('stopping an import keeps nothing of it and the vault stays usable', async 
     await dialog.getByRole('button', { name: 'Import', exact: true }).click();
 
     // The first progress ping comes after the first 500 notes are written.
-    await expect(dialog).toContainText(/Imported \d+ of 1000/, {
+    await expect(dialog).toContainText(/Imported [\d,]+ of 1,000/, {
       timeout: 30_000
     });
     const stoppedWorker = await page.evaluateHandle(

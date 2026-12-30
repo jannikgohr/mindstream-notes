@@ -13,7 +13,7 @@ import type {
   RestoreStaged
 } from '$lib/api';
 import type { ExportReport } from '$lib/notes-export';
-import { formatBytes } from '$lib/utils';
+import { formatBytes } from '$lib/byte-size';
 import type { PluralKey, UiKey } from '$lib/settings/i18n.svelte';
 
 /**

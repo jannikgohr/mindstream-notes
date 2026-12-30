@@ -6,11 +6,15 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-export function formatBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+const SHORT_NAME_LENGTH = 50;
+
+/** A name for the middle of a sentence, where a long one would bury the rest:
+ *  cut to about two lines of a dialog or a toast. */
+export function shortName(name: string): string {
+  const characters = Array.from(name);
+  return characters.length > SHORT_NAME_LENGTH
+    ? `${characters.slice(0, SHORT_NAME_LENGTH).join('').trimEnd()}…`
+    : name;
 }
 
 // Same order as `a.localeCompare(b, undefined, { sensitivity: 'base' })`,
