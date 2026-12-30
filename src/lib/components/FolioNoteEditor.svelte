@@ -535,27 +535,31 @@
   async function captureHistory(action: VersionAction, markdown?: string) {
     const body = markdown ?? session?.markdown();
     if (body === undefined) return null;
+    try {
+      return await storeHistory(action, body);
+    } catch (err) {
+      console.debug('[FolioNoteEditor] history capture failed', err);
+      return null;
+    }
+  }
+
+  async function storeHistory(action: VersionAction, body: string) {
     const origin: VersionOrigin =
       action === 'edited' && historyDirty && !historyLocalEdit
         ? 'remote'
         : 'local';
     historyDirty = false;
     historyLocalEdit = false;
-    try {
-      const created = await captureNoteVersion(
-        noteId,
-        'markdown',
-        action,
-        body,
-        null,
-        origin
-      );
-      if (created) bumpNoteHistory(noteId);
-      return created;
-    } catch (err) {
-      console.debug('[FolioNoteEditor] history capture failed', err);
-      return null;
-    }
+    const created = await captureNoteVersion(
+      noteId,
+      'markdown',
+      action,
+      body,
+      null,
+      origin
+    );
+    if (created) bumpNoteHistory(noteId);
+    return created;
   }
 
   function clearPendingHistory() {
@@ -685,7 +689,9 @@
       unregisterHistory = registerNoteHistory(noteId, {
         restoreSnapshot: (markdown) => {
           // Folio replaces while read-only too, as an update from a peer.
-          if (isReadOnly) throw new Error(tUi('history.restoreReadOnly'));
+          if (closed || isReadOnly) {
+            throw new Error(tUi('history.restoreReadOnly'));
+          }
           suppressHistory = true;
           try {
             active.replaceMarkdown(markdown);
@@ -697,9 +703,15 @@
         currentSnapshot: () => active.markdown(),
         captureRestoreCheckpoint: async () => {
           const body = active.markdown();
-          const checkpoint = await captureHistory('edited', body);
+          // Started first: it reads whether a peer made the pending edits.
+          const capture = storeHistory('edited', body);
           clearPendingHistory();
-          return { body, checkpointId: checkpoint?.id ?? null };
+          try {
+            return { body, checkpointId: (await capture)?.id ?? null };
+          } catch (err) {
+            scheduleHistoryCapture('local');
+            throw err;
+          }
         },
         snapshotNow: async () => {
           clearPendingHistory();

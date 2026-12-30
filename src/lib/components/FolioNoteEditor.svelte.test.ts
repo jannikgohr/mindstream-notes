@@ -7,7 +7,11 @@ import { notificationState } from '$lib/notifications/store.svelte';
 import { getNoteHistory } from '$lib/stores/note-history-bridge.svelte';
 import { tree } from '$lib/stores/tree.svelte';
 
-const h = vi.hoisted(() => ({ saveNote: vi.fn(), createNote: vi.fn() }));
+const h = vi.hoisted(() => ({
+  saveNote: vi.fn(),
+  createNote: vi.fn(),
+  captureNoteVersion: vi.fn(async () => null)
+}));
 
 vi.mock('$lib/api', async (original) => ({
   ...(await original<typeof import('$lib/api')>()),
@@ -24,7 +28,7 @@ vi.mock('$lib/api', async (original) => ({
   saveNote: h.saveNote,
   createNote: h.createNote,
   etebaseSession: async () => null,
-  captureNoteVersion: async () => null
+  captureNoteVersion: h.captureNoteVersion
 }));
 
 import FolioNoteEditor from './FolioNoteEditor.svelte';
@@ -122,4 +126,31 @@ it('refuses a restore into a Folio note in the trash, so History does not say it
   } finally {
     tree.ready = false;
   }
+});
+
+it('refuses a restore whose checkpoint was not kept, so the edits are not lost', async () => {
+  tree.notesById = {
+    n4: { id: 'n4', title: 'Trip', note_kind: 'markdown', folio: true }
+  } as unknown as typeof tree.notesById;
+  h.captureNoteVersion.mockClear();
+  render(FolioNoteEditor, { noteId: 'n4' });
+  // The version kept on opening, so the refusal meets the checkpoint.
+  await waitFor(() => expect(h.captureNoteVersion).toHaveBeenCalledOnce());
+  h.captureNoteVersion.mockRejectedValueOnce(FULL);
+  await expect(
+    getNoteHistory('n4')!.captureRestoreCheckpoint!()
+  ).rejects.toEqual(FULL);
+});
+
+it('refuses a restore that reaches a closed Folio note', async () => {
+  tree.notesById = {
+    n5: { id: 'n5', title: 'Trip', note_kind: 'markdown', folio: true }
+  } as unknown as typeof tree.notesById;
+  const view = render(FolioNoteEditor, { noteId: 'n5' });
+  await waitFor(() => expect(getNoteHistory('n5')).toBeTruthy());
+  const bridge = getNoteHistory('n5')!;
+  view.unmount();
+  expect(() => bridge.restoreSnapshot('Older.\n')).toThrow(
+    'this note is read-only'
+  );
 });
