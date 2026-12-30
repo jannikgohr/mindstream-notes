@@ -24,6 +24,9 @@ const h = vi.hoisted(() => ({
   runTemplateEntry: vi.fn(),
   renderTemplateEntryBody: vi.fn(),
   bringAssets: vi.fn(),
+  save: vi.fn(),
+  steps: [] as string[],
+  canInsert: true,
   pushToast: vi.fn()
 }));
 
@@ -36,6 +39,7 @@ vi.mock('$lib/hotkeys', () => ({
   emitCommand: h.emitCommand,
   activeEditor: () => h.active,
   insertMarkdownIntoActiveNote: h.insertMarkdown,
+  canInsertMarkdownInto: () => h.canInsert,
   commandLabel: (c: (typeof h.commands)[number]) =>
     'label' in c ? c.label() : c.labelKey
 }));
@@ -45,6 +49,8 @@ vi.mock('$lib/plugins/menu', () => ({
   runTemplateEntry: h.runTemplateEntry,
   renderTemplateEntryBody: h.renderTemplateEntryBody
 }));
+
+vi.mock('$lib/editor/suspend-flush', () => ({ flushEditorSavesOnce: h.save }));
 
 vi.mock('$lib/api/assets', () => ({ bringInsertedAssets: h.bringAssets }));
 
@@ -71,6 +77,8 @@ beforeEach(() => {
   h.runTemplateEntry.mockReset();
   h.renderTemplateEntryBody.mockReset();
   h.bringAssets.mockReset();
+  h.steps = [];
+  h.canInsert = true;
 });
 afterEach(() => vi.clearAllMocks());
 
@@ -222,19 +230,51 @@ describe('template commands', () => {
     );
   });
 
-  it('"insert" run() brings the pictures of a user template before its text', async () => {
-    h.active = { kind: 'markdown', noteId: 'open' };
-    h.renderTemplateEntryBody.mockResolvedValue('BODY');
-    h.bringAssets.mockImplementation(async () => {
-      expect(h.insertMarkdown).not.toHaveBeenCalled();
+  describe('"insert" run() of a user template', () => {
+    const insert = async () => {
+      const insert = paletteCommands().find(
+        (c) => c.id === 'template.insert.user:n1'
+      );
+      await insert?.run();
+    };
+    beforeEach(() => {
+      h.active = { kind: 'markdown', noteId: 'open' };
+      h.renderTemplateEntryBody.mockResolvedValue('BODY');
+      h.insertMarkdown.mockImplementation(() => {
+        h.steps.push('insert');
+        return true;
+      });
+      h.save.mockImplementation(async () => void h.steps.push('save'));
+      h.bringAssets.mockImplementation(async (...args) => {
+        h.steps.push(`bring ${args}`);
+        return false;
+      });
     });
-    const insert = (id: string) =>
-      paletteCommands()
-        .find((c) => c.id === `template.insert.${id}`)
-        ?.run();
-    await insert('user:n1');
-    expect(h.bringAssets).toHaveBeenCalledWith('open', 'n1', 'BODY');
-    expect(h.insertMarkdown).toHaveBeenCalledWith('BODY', 'open');
+
+    it('brings its pictures before the text', async () => {
+      await insert();
+      expect(h.steps).toEqual(['bring open,n1,BODY', 'insert']);
+    });
+
+    it('asks again for one that may arrive before the note is saved', async () => {
+      h.bringAssets.mockImplementationOnce(async () => {
+        h.steps.push('waits');
+        return true;
+      });
+      await insert();
+      expect(h.steps).toEqual([
+        'waits',
+        'insert',
+        'save',
+        'bring open,n1,BODY'
+      ]);
+    });
+
+    it('brings nothing into a note that takes no text', async () => {
+      h.canInsert = false;
+      await insert();
+      expect(h.steps).toEqual([]);
+    });
   });
 
   it('"insert" run() shows a template that fails to render', async () => {

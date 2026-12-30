@@ -97,6 +97,8 @@ export interface EditorListener {
    * (or aren't markdown) simply omit it. Returns `true` when it inserted.
    */
   insertMarkdown?: (markdown: string) => boolean | void;
+  /** Whether `insertMarkdown` would insert now: the note may be read-only. */
+  canInsertMarkdown?: () => boolean;
 }
 
 /** App-level editor command ids that route to whichever editor is active. */
@@ -260,6 +262,11 @@ export function insertMarkdownIntoActiveNote(
     console.error('[hotkeys] insertMarkdownIntoActiveNote threw', err);
     return false;
   }
+}
+
+/** Whether `noteId` is open in an editor that would insert Markdown now. */
+export function canInsertMarkdownInto(noteId: string): boolean {
+  return editorForNote(noteId)?.canInsertMarkdown?.() ?? false;
 }
 
 /**

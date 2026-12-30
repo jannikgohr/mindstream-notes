@@ -686,6 +686,7 @@
           // Handled, so the key goes no further, even when nothing changed.
           return true;
         },
+        canInsertMarkdown: () => !active.readOnly(),
         insertMarkdown: (markdown) => {
           if (active.readOnly()) return false;
           active.insertMarkdown(markdown);

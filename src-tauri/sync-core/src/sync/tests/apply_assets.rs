@@ -195,7 +195,13 @@ fn insert_from_template(db: &Db, id: &str, folder: Option<&str>, text: &str) {
              VALUES (?1, ?1, '', 1, 1, ?2, ?3)",
             rusqlite::params![id, folder, space],
         )?;
-        mindstream_storage_core::sharing::bring_inserted_assets(c, id, "template", text)?;
+        let waits =
+            mindstream_storage_core::sharing::bring_inserted_assets(c, id, "template", text)?;
+        assert_eq!(
+            waits,
+            c.query_row("SELECT EXISTS(SELECT 1 FROM awaited_assets)", [], |r| r
+                .get::<_, bool>(0))?
+        );
         c.execute("UPDATE notes SET body = ?2 WHERE id = ?1", [id, text])?;
         Ok(())
     })
@@ -225,6 +231,28 @@ fn text_inserted_from_a_template_brings_the_picture_it_shows() {
             assert_eq!(shown.bytes, [1, 2, 3]);
         }
     }
+}
+
+/// It arrives after the insert and before the note is saved: nothing there
+/// shows it yet. The palette asks once more when the note is saved.
+#[test]
+fn a_picture_that_arrives_before_the_inserted_text_is_saved_comes_when_asked_again() {
+    use mindstream_storage_core::sharing::bring_inserted_assets;
+    let text = "![](asset:mindstream/pic)";
+    let db = template_without_its_picture();
+    insert_from_template(&db, "open", None, text);
+    db.with_conn(|c| Ok(c.execute("UPDATE notes SET body = '' WHERE id = 'open'", [])?))
+        .unwrap();
+    picture_arrives(&db, "template", Some("from"));
+    assert_eq!(pictures(&db), (vec!["from".into()], 0));
+
+    db.with_conn(|c| {
+        c.execute("UPDATE notes SET body = ?1 WHERE id = 'open'", [text])?;
+        assert!(!bring_inserted_assets(c, "open", "template", text)?);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(pictures(&db), (vec!["from".into(), "vault".into()], 0));
 }
 
 /// The text can name more than the template shows, when a placeholder put it

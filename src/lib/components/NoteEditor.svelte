@@ -662,6 +662,7 @@
               return false;
             }
           },
+          canInsertMarkdown: () => !isReadOnly,
           // Drop a markdown snippet (e.g. a template body) at the caret.
           insertMarkdown: (markdown: string) => {
             if (isReadOnly) return false;

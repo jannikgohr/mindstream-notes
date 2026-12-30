@@ -93,7 +93,7 @@ export interface BrowserCommands {
   >;
   bring_inserted_assets: Operation<
     { noteId: string; sourceNoteId: string; text: string },
-    void
+    boolean
   >;
   fetch_drawing_asset: Operation<
     { noteId: string; id: string },

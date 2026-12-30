@@ -16,7 +16,6 @@ import {
   assertNumberArray,
   assertRecord,
   assertString,
-  assertVoid,
   TauriCommandName,
   invokeFile,
   invokeOrFallback,
@@ -96,18 +95,19 @@ export async function uploadDrawingAsset(
 
 /**
  * Copy the attachments `text` shows from the space of the note it was taken
- * from to the space of the note it is about to go into.
+ * from to the space of the note it is about to go into. Resolves to whether
+ * one of them has yet to arrive on this device.
  */
 export function bringInsertedAssets(
   noteId: string,
   sourceNoteId: string,
   text: string
-): Promise<void> {
-  return invokeOrFallback<void>(
+): Promise<boolean> {
+  return invokeOrFallback<boolean>(
     TauriCommandName.BringInsertedAssets,
     { noteId, sourceNoteId, text },
     () => mockApi.bringInsertedAssets(),
-    (value) => assertVoid(value, 'bring_inserted_assets response')
+    (value) => assertBoolean(value, 'bring_inserted_assets response')
   );
 }
 

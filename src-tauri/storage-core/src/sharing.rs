@@ -367,13 +367,14 @@ pub fn bring_shown_asset(conn: &Connection, note_id: &str, from: &str, id: &str)
 /// Text of the note `source_id` goes into the note `note_id`. Copy into its
 /// space the attachments `text` shows, but only those the source shows too:
 /// what else a text names says nothing about where it came from. One that has
-/// yet to arrive is written down, as for a note made from another.
+/// yet to arrive is written down, as for a note made from another. Returns
+/// whether the note waits for one.
 pub fn bring_inserted_assets(
     conn: &Connection,
     note_id: &str,
     source_id: &str,
     text: &str,
-) -> AppResult<()> {
+) -> AppResult<bool> {
     let tx = conn.unchecked_transaction()?;
     let spaces = (
         crate::assets::note_space(&tx, source_id)?,
@@ -386,11 +387,17 @@ pub fn bring_inserted_assets(
             let shown = crate::assets::shown_by(&tx, source_id)?;
             ids.retain(|id| shown.contains(id));
             bring_assets(&tx, note_id, &from, ids.clone())?;
+            take_back_left_assets(&tx)?;
             await_assets(&tx, note_id, source_id, &from, ids)?;
         }
     }
+    let waits = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM awaited_assets WHERE note_id = ?1)",
+        params![note_id],
+        |r| r.get(0),
+    )?;
     tx.commit()?;
-    Ok(())
+    Ok(waits)
 }
 
 /// The note `note_id` got the attachments `ids` from the note `source_id` of

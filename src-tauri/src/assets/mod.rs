@@ -126,7 +126,7 @@ pub async fn bring_inserted_assets<R: tauri::Runtime>(
     note_id: String,
     source_note_id: String,
     text: String,
-) -> CommandResult<()> {
+) -> CommandResult<bool> {
     crate::db::save_in_turn(app, move |db| {
         db.with_conn(|c| {
             mindstream_storage_core::sharing::bring_inserted_assets(
