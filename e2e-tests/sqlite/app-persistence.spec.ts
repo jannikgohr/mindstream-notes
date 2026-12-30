@@ -1667,7 +1667,7 @@ test('an imported PDF is stored and handed to the page byte for byte', async ({
   expect(fetched.summary).not.toHaveProperty('bytes');
 });
 
-async function importNotes(
+async function startImport(
   page: Page,
   choice: string,
   files: string | { name: string; mimeType: string; buffer: Buffer }
@@ -1681,8 +1681,16 @@ async function importNotes(
     page.waitForEvent('filechooser'),
     dialog.getByRole('button', { name: new RegExp(choice) }).click()
   ]);
-  await chooser.setFiles(files);
-  await dialog.getByRole('button', { name: 'Import', exact: true }).click();
+  const start = dialog.getByRole('button', { name: 'Import', exact: true });
+  // For a folder, setFiles waits for an input event that Firefox can send
+  // before Playwright listens for it. The call then never returns.
+  await Promise.race([chooser.setFiles(files), start.waitFor()]);
+  await start.click();
+  return dialog;
+}
+
+async function importNotes(...args: Parameters<typeof startImport>) {
+  const dialog = await startImport(...args);
   await expect(dialog).toContainText('Import finished', { timeout: 20_000 });
 }
 
@@ -1780,17 +1788,7 @@ test('stopping an import keeps nothing of it and the vault stays usable', async 
         writeFile(join(vault, `Note ${index}.md`), `Body ${index}`)
       )
     );
-    const settings = await openDataSettings(page);
-    await settings
-      .getByRole('button', { name: 'Import notes', exact: true })
-      .click();
-    const dialog = page.getByRole('alertdialog');
-    const [chooser] = await Promise.all([
-      page.waitForEvent('filechooser'),
-      dialog.getByRole('button', { name: /Choose a folder/ }).click()
-    ]);
-    await chooser.setFiles(vault);
-    await dialog.getByRole('button', { name: 'Import', exact: true }).click();
+    const dialog = await startImport(page, 'Choose a folder', vault);
 
     // The first progress ping comes after the first 500 notes are written.
     await expect(dialog).toContainText(/Imported [\d,]+ of 1,000/, {
