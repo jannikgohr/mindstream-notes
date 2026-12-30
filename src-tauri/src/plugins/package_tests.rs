@@ -213,8 +213,12 @@ fn recovery_cannot_undo_removal_and_orphan_publication_is_reaped() {
         .is_empty());
     drop(pinned);
     let orphan = fixture.0.join("plugin-packages/.staging-interrupted");
+    // Written under the lock, like any publication. The lease dropped above
+    // cleans up in the background and would take it half written.
+    let publishing = crate::storage_locks::RootLock::acquire(&fixture.0).unwrap();
     fs::create_dir_all(&orphan).unwrap();
     fs::write(orphan.join("manifest.json"), b"partial").unwrap();
+    drop(publishing);
     prepare(&fixture.0, &fixture.source()).unwrap();
     assert!(!orphan.exists());
 }

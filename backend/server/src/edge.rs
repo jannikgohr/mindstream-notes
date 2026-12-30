@@ -1546,6 +1546,18 @@ mod serve_tests {
         tokio::sync::oneshot::Sender<()>,
         tokio::task::JoinHandle<()>,
     ) {
+        server_with(SOON, IDLE, STOP).await
+    }
+
+    async fn server_with(
+        deadlines: Deadlines,
+        idle: Duration,
+        stop_limit: Duration,
+    ) -> (
+        SocketAddr,
+        tokio::sync::oneshot::Sender<()>,
+        tokio::task::JoinHandle<()>,
+    ) {
         let router = Router::new()
             .route("/", get(|| async { "ok" }))
             .route(
@@ -1566,12 +1578,14 @@ mod serve_tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let mut listener = CappedListener::new(listener, Gate::new(0, 0), Vec::new());
-        listener.idle = IDLE;
+        listener.idle = idle;
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let shutdown = async {
             let _ = stopped.await;
         };
-        let served = tokio::spawn(serve_with(listener, router, shutdown, SOON, STOP));
+        let served = tokio::spawn(serve_with(
+            listener, router, shutdown, deadlines, stop_limit,
+        ));
         (address, stop, served)
     }
 
@@ -1708,24 +1722,28 @@ mod serve_tests {
 
     #[tokio::test]
     async fn stopping_lets_the_request_under_way_finish() {
-        let (address, stop, served) = server().await;
+        let (address, stop, served) = server_with(DEADLINES, IDLE_CONNECTION, STOP_LIMIT).await;
+        let mut unused = TcpStream::connect(address).await.unwrap();
         let mut stream = TcpStream::connect(address).await.unwrap();
         stream
-            .write_all(b"POST /upload HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\nab")
+            .write_all(
+                b"POST /upload HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\n\
+                  Content-Length: 4\r\n\r\n",
+            )
             .await
             .unwrap();
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        // Asked for its body, so the request is under way.
+        stream.read_exact(&mut [0u8; 25]).await.unwrap();
+        stream.write_all(b"ab").await.unwrap();
         stop.send(()).unwrap();
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        // The server closes a connection without a request once it stops.
+        assert_eq!(unused.read(&mut [0u8; 1]).await.unwrap(), 0);
         assert!(!served.is_finished());
         stream.write_all(b"cd").await.unwrap();
         let mut answer = String::new();
         stream.read_to_string(&mut answer).await.unwrap();
         assert!(answer.starts_with("HTTP/1.1 200 OK"), "{answer}");
-        tokio::time::timeout(Duration::from_secs(2), served)
-            .await
-            .expect("still serving after the last request")
-            .unwrap();
+        served.await.unwrap();
     }
 
     #[tokio::test]
