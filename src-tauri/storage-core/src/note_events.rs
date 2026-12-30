@@ -24,6 +24,10 @@ pub struct Pending {
     /// Passed back to `commit`, which ignores it once the cursor was reset.
     pub generation: String,
     pub changes: Vec<NoteChange>,
+    /// The time until the note that ended the list has settled, in
+    /// milliseconds. `None` when no note is still settling.
+    #[serde(skip)]
+    pub settles_in: Option<u32>,
 }
 
 /// The changes after the cursor whose notes have stopped changing for
@@ -47,7 +51,7 @@ pub fn pending(
     let kinds = kinds.map(|kinds| serde_json::to_string(kinds).unwrap_or_default());
     let mut stmt = conn.prepare(
         "SELECT id, note_kind, change_seq,
-                changed_at > CAST(ROUND(unixepoch('subsec') * 1000) AS INTEGER) - ?3
+                changed_at + ?3 - CAST(ROUND(unixepoch('subsec') * 1000) AS INTEGER)
          FROM active_notes
          WHERE change_seq > ?1
            AND (?2 IS NULL OR note_kind IN (SELECT value FROM json_each(?2)))
@@ -61,13 +65,16 @@ pub fn pending(
                 kind: row.get(1)?,
                 revision: row.get(2)?,
             },
-            row.get::<_, bool>(3)?,
+            row.get::<_, i64>(3)?,
         ))
     })?;
     let mut changes = Vec::new();
+    let mut settles_in = None;
     for row in rows {
-        let (change, settling) = row?;
-        if settling {
+        let (change, left) = row?;
+        if left > 0 {
+            // A clock that was set back must not hold the note any longer.
+            settles_in = Some(u32::try_from(left).unwrap_or(u32::MAX).min(settle_ms));
             break;
         }
         changes.push(change);
@@ -75,6 +82,7 @@ pub fn pending(
     Ok(Pending {
         generation,
         changes,
+        settles_in,
     })
 }
 

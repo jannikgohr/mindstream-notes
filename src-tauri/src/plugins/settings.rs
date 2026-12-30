@@ -34,6 +34,14 @@ fn read_device(root: &std::path::Path) -> AppResult<DeviceSettings> {
     )
 }
 
+/// The files behind the settings and secrets of this device, as they are now.
+/// The database does not show that they changed.
+pub(super) type DeviceFiles = [Option<Vec<u8>>; 2];
+
+pub(super) fn device_files(root: &std::path::Path) -> DeviceFiles {
+    ["plugin-settings.json", SECRETS_FILE].map(|name| std::fs::read(root.join(name)).ok())
+}
+
 fn save_device(root: &std::path::Path, document: &DeviceSettings) -> AppResult<()> {
     let bytes =
         serde_json::to_vec_pretty(document).map_err(|e| AppError::InvalidArg(e.to_string()))?;

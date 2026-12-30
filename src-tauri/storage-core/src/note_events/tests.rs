@@ -121,6 +121,8 @@ fn delivers_settled_changes_in_order_and_stops_at_a_settling_note() {
     edit(&mut conn, &first, "typing");
     let found = pending(&conn, "p", "noteChanged", &set_up(), None, 5000, 10).unwrap();
     assert_eq!(delivered(&found), [second.as_str()]);
+    let left = found.settles_in.unwrap();
+    assert!((1..=5000).contains(&left), "{left}");
 
     settle(&conn, &markdown);
     settle(&conn, &first);
@@ -129,6 +131,7 @@ fn delivers_settled_changes_in_order_and_stops_at_a_settling_note() {
         delivered(&all),
         [second.as_str(), markdown.as_str(), first.as_str()]
     );
+    assert_eq!(all.settles_in, None);
 }
 
 #[test]
