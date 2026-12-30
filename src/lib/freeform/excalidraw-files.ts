@@ -164,6 +164,7 @@ export class ExcalidrawFileStore {
   adopt(refs: Record<string, PersistedFileRef>): void {
     for (const [fileId, ref] of Object.entries(refs)) {
       this.refs.set(fileId, ref);
+      this.failed.delete(fileId);
     }
   }
 
@@ -262,7 +263,11 @@ export class ExcalidrawFileStore {
       console.warn('[freeform] failed to store image %s:', fileId, err);
       if (this.inline.has(fileId)) return;
       if (this.destroyed) {
-        void reportClosedUnsaved(noteId, new ImageNotStored(err), store);
+        void reportClosedUnsaved(noteId, new ImageNotStored(err), () =>
+          store().catch((error: unknown) => {
+            throw new ImageNotStored(error);
+          })
+        );
         throw err;
       }
       const known = this.failed.has(fileId);

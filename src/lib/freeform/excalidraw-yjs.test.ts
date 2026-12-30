@@ -13,6 +13,7 @@ const {
   loadNote,
   saveNote,
   reportClosedUnsaved,
+  ImageNotStored,
   synced
 } = vi.hoisted(() => ({
   uploadDrawingAsset: vi.fn(),
@@ -20,17 +21,18 @@ const {
   loadNote: vi.fn(),
   saveNote: vi.fn(),
   reportClosedUnsaved: vi.fn(),
+  ImageNotStored: class extends Error {
+    constructor(cause: unknown) {
+      super(String(cause), { cause });
+    }
+  },
   synced: { with: (_: { assets_pulled_ids: string[] }) => {} }
 }));
 vi.mock('$lib/api/assets', () => ({ uploadDrawingAsset, fetchDrawingAsset }));
 vi.mock('$lib/api/notes', () => ({ loadNote, saveNote }));
 vi.mock('$lib/notes/save-failures.svelte', () => ({
   reportClosedUnsaved,
-  ImageNotStored: class extends Error {
-    constructor(cause: unknown) {
-      super(String(cause), { cause });
-    }
-  }
+  ImageNotStored
 }));
 vi.mock('$lib/stores/tree.svelte', () => ({ markNoteSaved: vi.fn() }));
 vi.mock('$lib/api/events', () => ({
@@ -270,6 +272,10 @@ describe('the Excalidraw bridge', () => {
         await lateWritesSettled('note');
         expect(uploadDrawingAsset).toHaveBeenCalledOnce();
         expect(reportClosedUnsaved).toHaveBeenCalledOnce();
+        // Trying again from the notice names the picture too.
+        const [, error, tryAgain] = reportClosedUnsaved.mock.calls[0];
+        expect(error).toBeInstanceOf(ImageNotStored);
+        await expect(tryAgain()).rejects.toBeInstanceOf(ImageNotStored);
       });
     });
   });

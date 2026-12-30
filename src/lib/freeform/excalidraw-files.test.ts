@@ -161,6 +161,20 @@ describe('ExcalidrawFileStore', () => {
     warn.mockRestore();
   });
 
+  it('forgets a failed upload once another device has stored the image', async () => {
+    uploadDrawingAsset.mockRejectedValue(new Error('disk full'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const store = new ExcalidrawFileStore({ noteId: 'note-1' });
+    store.ensureUploaded({ 'file-1': file('file-1') });
+    await flush();
+    store.adopt({
+      'file-1': { assetId: 'asset_1', mimeType: 'image/png', created: 1 }
+    });
+    await store.storeFailed();
+    expect(uploadDrawingAsset).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
   it('resolves references back into renderable files, fetching once', async () => {
     const store = new ExcalidrawFileStore({ noteId: 'note-1' });
     const stored = {
