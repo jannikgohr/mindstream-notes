@@ -407,13 +407,38 @@ fn local_owned_scopes(db: &Db) -> AppResult<Vec<String>> {
 /// own content, so they stay and are let go to the vault, where that
 /// device's copies claim them by id and unpushed edits here merge in (see
 /// `sync::claim`). Nothing is deleted on the server: there is nothing left
-/// there to delete.
+/// there to delete. If it was this device that stopped sharing it, see
+/// [`ends_here`], there are no such copies, and the rows go up from here.
 pub(crate) fn release_owned_scope(db: &Db, scope: &str) -> AppResult<()> {
     log::info!(
         "[sharing] shared folder {scope} is no longer shared; its rows go back to the vault"
     );
     db.with_conn_mut(|conn| {
         let tx = conn.transaction()?;
+        let ended_here: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM moves_seen WHERE space_id = ?1 AND uid = ?1)",
+            params![scope],
+            |r| r.get(0),
+        )?;
+        if ended_here {
+            // Not what waits for another space, which has it already.
+            for (table, waits) in [
+                ("collections", "claim != 'home'"),
+                ("notes", "claim != 'home'"),
+                (
+                    "assets",
+                    "owning_note_id IN (SELECT id FROM notes WHERE claim != 'home')",
+                ),
+            ] {
+                tx.execute(
+                    &format!(
+                        "UPDATE {table} SET rev = rev + 1
+                          WHERE space_id = ?1 AND ({waits}) IS NOT TRUE"
+                    ),
+                    params![scope],
+                )?;
+            }
+        }
         tx.execute(
             "UPDATE collections SET anchor = 0 WHERE space_id = ?1",
             params![scope],
@@ -514,16 +539,7 @@ pub async fn stop_sharing_synced(session: &Session<'_>, collection_id: &str) -> 
     // and gives the folder back to the vault all the same.
     let uid = scope.as_deref().or(share_id.as_deref());
     if let Some(uid) = uid {
-        if let Some(mut collection) = open_space(&cm, uid).await? {
-            // Without its name, as `ItemMeta::for_delete` leaves it out.
-            collection
-                .set_meta(&ItemMetadata::new())
-                .and_then(|()| collection.delete())
-                .map_err(|e| AppError::InvalidArg(format!("mark {uid} deleted: {e}")))?;
-            cm.upload(&collection, None)
-                .await
-                .map_err(|e| crate::error::from_server(format_args!("delete {uid}"), e))?;
-        }
+        delete_space(db, &cm, uid).await?;
     }
 
     db.with_conn_mut(|conn| {
@@ -535,6 +551,38 @@ pub async fn stop_sharing_synced(session: &Session<'_>, collection_id: &str) -> 
         tx.commit()?;
         Ok(())
     })
+}
+
+/// Write down that this device is about to end the shared folder `scope`, in
+/// `moves_seen` under the collection's own uid. If the answer is lost, or the
+/// app ends before the folder is back in the vault, the next sync finds the
+/// collection gone, and [`release_owned_scope`] has to know that no other
+/// device sends the rows. A sync that finds it still there forgets this.
+pub(crate) fn ends_here(conn: &Connection, scope: &str) -> AppResult<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO moves_seen
+                (space_id, uid, moved_at, carry_gen, carry_depth, carried_at)
+         VALUES (?1, ?1, ?2, 0, 0, 0)",
+        params![scope, mindstream_storage_core::time::now_ms()],
+    )?;
+    Ok(())
+}
+
+/// Delete the collection of the shared folder `scope` on the server.
+#[maybe_async::maybe_async]
+pub(crate) async fn delete_space(db: &Db, cm: &CollectionManager, scope: &str) -> AppResult<()> {
+    let Some(mut collection) = open_space(cm, scope).await? else {
+        return Ok(());
+    };
+    // Without its name, as `ItemMeta::for_delete` leaves it out.
+    collection
+        .set_meta(&ItemMetadata::new())
+        .and_then(|()| collection.delete())
+        .map_err(|e| AppError::InvalidArg(format!("mark {scope} deleted: {e}")))?;
+    db.with_conn(|conn| ends_here(conn, scope))?;
+    cm.upload(&collection, None)
+        .await
+        .map_err(|e| crate::error::from_server(format_args!("delete {scope}"), e))
 }
 
 /// The deletes queued for a shared collection that is gone, and the space

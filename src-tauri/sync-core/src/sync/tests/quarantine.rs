@@ -1270,11 +1270,11 @@ fn a_row_that_missed_a_move_out_of_an_unreadable_delete_follows_the_next() {
             } else {
                 apply_remote_delete(c, "notes", "a1", Some("a"), &fate(from))?;
                 // A sync ends in between.
-                forget_moves_seen(c)?;
+                forget_moves_seen(c, true)?;
                 unreadable(c)?;
             }
             // The sync ends before B is pulled.
-            forget_moves_seen(c)
+            forget_moves_seen(c, true)
         })
         .unwrap();
         assert_eq!(
