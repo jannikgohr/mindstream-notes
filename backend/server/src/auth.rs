@@ -142,6 +142,12 @@ pub fn valid_username(username: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
 }
 
+/// Whether the address of a member, `/collection/{uid}/member/{username}/`,
+/// means something else for this name: the leave route, or a step in the path.
+fn reserved_username(username: &str) -> bool {
+    matches!(username_key(username).as_str(), "leave" | "." | "..")
+}
+
 pub(crate) fn username_key(username: &str) -> String {
     username.to_ascii_lowercase()
 }
@@ -358,6 +364,13 @@ pub(crate) fn validate_signup(body: &Signup) -> ApiResult<()> {
     if !valid_username(&body.user.username) {
         return Err(ApiError::bad_request(
             "Usernames may contain letters, digits, '.', '_' and '-', up to 64 characters.",
+        ));
+    }
+    if reserved_username(&body.user.username) {
+        // The code every app has a sentence for.
+        return Err(ApiError::conflict(
+            "user_exists",
+            "That username is reserved.",
         ));
     }
     if body.user.email.is_empty() || body.user.email.len() > MAX_EMAIL_LEN {
