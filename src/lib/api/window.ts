@@ -17,7 +17,7 @@ import { getCustomWindowDecorations } from './desktop-settings';
 import { getWorkerBrowserOptions } from './browser-identity';
 import { currentThemeWindowBackground } from '$lib/settings/theme-presets';
 import { flushPendingEditorSaves } from '$lib/editor/suspend-flush';
-import { afterSaves } from '$lib/notes/pending-saves';
+import { afterSaves, lateWritesSettled } from '$lib/notes/pending-saves';
 import {
   type DockviewApi,
   type IDockviewGroupPanel,
@@ -195,6 +195,7 @@ export async function openNoteWindow(
     }
   } else {
     // A tab of the note that closed just before can still be saving it.
+    await lateWritesSettled(id);
     await afterSaves(id, async () => {});
   }
 

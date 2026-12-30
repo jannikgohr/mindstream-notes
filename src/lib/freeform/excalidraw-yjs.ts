@@ -28,6 +28,9 @@
 
 import './asset-path';
 import { listen, TauriEventName } from '$lib/api/events';
+import { loadNote, saveNote } from '$lib/api/notes';
+import { currentNoteId } from '$lib/notes/replaced-ids';
+import { markNoteSaved } from '$lib/stores/tree.svelte';
 import * as Y from 'yjs';
 import type {
   AppState,
@@ -78,6 +81,9 @@ export interface BindOptions {
   /** Owning note for any image the user drops in — image bytes are stored
    *  as assets against it rather than inside the scene. */
   noteId: string;
+  /** Gets the storing of every image as it starts. When it is over the
+   *  document has the reference, or the stored drawing if this one closed. */
+  onUpload?: (landed: Promise<void>) => void;
 }
 
 export interface BindHandle {
@@ -403,10 +409,37 @@ export function replaceSceneInYDoc(
   );
 }
 
+/** Names an image in the stored drawing. Its editor is gone. */
+async function addStoredFile(
+  noteId: string,
+  fileId: string,
+  ref: PersistedFileRef
+): Promise<void> {
+  const id = currentNoteId(noteId);
+  const note = await loadNote(id);
+  const yDoc = new Y.Doc();
+  try {
+    if (note.yrs_state.length > 0)
+      Y.applyUpdate(yDoc, new Uint8Array(note.yrs_state));
+    // An image that an old version stored inline is still there.
+    if (filesMap(yDoc).has(fileId)) return;
+    filesMap(yDoc).set(fileId, cloneJson(ref));
+    await saveNote({
+      id,
+      yrs_state: Y.encodeStateAsUpdate(yDoc),
+      base_revision: note.revision
+    });
+  } finally {
+    yDoc.destroy();
+  }
+  markNoteSaved(id);
+}
+
 export function bindExcalidrawToLocalYDoc({
   yDoc,
   api,
-  noteId
+  noteId,
+  onUpload
 }: BindOptions): BindHandle {
   let applyingRemote = false;
   let destroyed = false;
@@ -415,6 +448,8 @@ export function bindExcalidrawToLocalYDoc({
   // throttle: until it lands, nothing a reload could recover holds it.
   const fileStore = new ExcalidrawFileStore({
     noteId,
+    onUpload,
+    storeLate: (fileId, ref) => addStoredFile(noteId, fileId, ref),
     onRefsChanged: () => {
       if (destroyed) return;
       pending = {

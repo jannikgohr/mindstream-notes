@@ -65,6 +65,8 @@ export interface ExcalidrawIslandProps {
   /** Stores the drawing as a version, then runs `clear`, which returns
    *  whether it still could. */
   keepThenClear: (clear: () => boolean) => Promise<void>;
+  /** Gets the storing of every image as it starts. */
+  onUpload: (landed: Promise<void>) => void;
   /** Surfaces the Excalidraw API up to the Svelte parent, which feeds
    *  it to the excalidraw-room client. Receives null on unmount.
    *  `writeWaiting` puts a change into the document that waits for the
@@ -183,6 +185,7 @@ export default function ExcalidrawIsland({
   allowedEmbedHosts,
   onAllowEmbedHost,
   keepThenClear,
+  onUpload,
   onApiReady
 }: ExcalidrawIslandProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -213,7 +216,12 @@ export default function ExcalidrawIsland({
     (api: ExcalidrawImperativeAPI) => {
       apiRef.current = api;
       bindRef.current?.destroy();
-      bindRef.current = bindExcalidrawToLocalYDoc({ yDoc, api, noteId });
+      bindRef.current = bindExcalidrawToLocalYDoc({
+        yDoc,
+        api,
+        noteId,
+        onUpload
+      });
       setApiReady(true);
       onApiReadyRef.current?.(api, bindRef.current.flush);
     },

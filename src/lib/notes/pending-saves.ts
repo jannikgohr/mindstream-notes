@@ -38,6 +38,27 @@ export async function savesSettled(): Promise<void> {
   await Promise.allSettled(pending.values());
 }
 
+/** Writes that follow once something slower is over, such as storing an image
+ *  of a drawing that has closed. They read the note first, so `afterSaves`
+ *  cannot wait for them. */
+const late = new Map<Promise<unknown>, string>();
+
+export function trackLateWrite(noteId: string, write: Promise<unknown>): void {
+  late.set(write, noteId);
+  const settled = () => late.delete(write);
+  write.then(settled, settled);
+}
+
+/** Resolves once the late writes to the note are made, or have failed. */
+export async function lateWritesSettled(noteId: string): Promise<void> {
+  const id = currentNoteId(noteId);
+  await Promise.allSettled(
+    [...late].flatMap(([write, to]) =>
+      currentNoteId(to) === id ? [write] : []
+    )
+  );
+}
+
 /** Run `read` so that it sees every save of the note asked for before it. */
 export async function afterSaves<T>(
   noteId: string,

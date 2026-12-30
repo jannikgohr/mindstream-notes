@@ -11,7 +11,8 @@
  * Uploads are fire-and-forget. `onRefsChanged` fires when a new reference
  * lands so the caller can schedule a Y.Doc flush; a file whose upload has not
  * finished is simply absent from the next flush and gets written by a later
- * one. That keeps the flush path synchronous.
+ * one. That keeps the flush path synchronous. One that finishes after the
+ * drawing closed goes into the stored drawing by way of `storeLate`.
  */
 
 import { fetchDrawingAsset, uploadDrawingAsset } from '$lib/api/assets';
@@ -21,6 +22,9 @@ import type {
   DataURL
 } from '@excalidraw/excalidraw/types';
 import { base64ToBytes, bytesToBase64 } from '$lib/editor/base64';
+import { trackLateWrite } from '$lib/notes/pending-saves';
+import { currentNoteId } from '$lib/notes/replaced-ids';
+import { reportClosedUnsaved } from '$lib/notes/save-failures.svelte';
 
 /** What the Y.Doc stores in place of a file's bytes. */
 export interface PersistedFileRef {
@@ -112,13 +116,19 @@ export interface ExcalidrawFileStoreOptions {
   noteId: string;
   /** Called when an upload completes and a new reference is available. */
   onRefsChanged?: () => void;
+  /** Gets every upload as it starts. The promise resolves once the reference
+   *  has been handed on, or the upload has failed. It rejects only if the
+   *  drawing has closed, for nothing tries again then. */
+  onUpload?: (landed: Promise<void>) => void;
+  /** Takes the reference of an upload that lands after `destroy`. */
+  storeLate?: (fileId: string, ref: PersistedFileRef) => Promise<void>;
 }
 
 export class ExcalidrawFileStore {
   /** fileId → reference, for files whose bytes are in the assets table. */
   private readonly refs = new Map<string, PersistedFileRef>();
-  /** fileIds with an upload in flight, so onChange storms don't re-upload. */
-  private readonly uploading = new Set<string>();
+  /** By fileId what is in flight, so onChange storms don't re-upload. */
+  private readonly uploading = new Map<string, Promise<void>>();
   /** assetId → dataURL, so re-resolving a scene doesn't refetch bytes. */
   private readonly dataUrls = new Map<string, string>();
   private destroyed = false;
@@ -127,6 +137,8 @@ export class ExcalidrawFileStore {
 
   destroy(): void {
     this.destroyed = true;
+    for (const landed of this.uploading.values())
+      trackLateWrite(this.opts.noteId, landed);
   }
 
   /** Seed from what the Y.Doc already holds, so we don't re-upload. */
@@ -157,42 +169,53 @@ export class ExcalidrawFileStore {
    * get told via `onRefsChanged`.
    */
   ensureUploaded(files: BinaryFiles): void {
+    if (this.destroyed) return;
     for (const [fileId, file] of Object.entries(files)) {
       if (this.refs.has(fileId) || this.uploading.has(fileId)) continue;
       if (!file?.dataURL) continue;
-      this.uploading.add(fileId);
-      void this.upload(fileId, file);
+      const landed = this.upload(fileId, file).finally(() =>
+        this.uploading.delete(fileId)
+      );
+      this.uploading.set(fileId, landed);
+      this.opts.onUpload?.(landed);
     }
   }
 
   private async upload(fileId: string, file: BinaryFileData): Promise<void> {
-    try {
-      const decoded = dataUrlToBytes(file.dataURL);
-      if (!decoded) {
-        console.warn(
-          '[freeform] file %s is not a base64 data URL — not persisting',
-          fileId
-        );
-        return;
-      }
+    const decoded = dataUrlToBytes(file.dataURL);
+    if (!decoded) {
+      console.warn(
+        '[freeform] file %s is not a base64 data URL — not persisting',
+        fileId
+      );
+      return;
+    }
+    const { noteId, storeLate, onRefsChanged } = this.opts;
+    const store = async () => {
       const asset = await uploadDrawingAsset({
-        owning_note_id: this.opts.noteId,
+        owning_note_id: currentNoteId(noteId),
         mime_type: file.mimeType || decoded.mimeType,
         file: new Blob([decoded.bytes])
       });
-      if (this.destroyed) return;
-      this.refs.set(fileId, {
+      const ref: PersistedFileRef = {
         assetId: asset.id,
         mimeType: asset.mime_type,
         created: file.created ?? Date.now(),
         version: file.version
-      });
+      };
+      if (this.destroyed) return storeLate?.(fileId, ref);
+      this.refs.set(fileId, ref);
       this.dataUrls.set(asset.id, file.dataURL);
-      this.opts.onRefsChanged?.();
+      onRefsChanged?.();
+    };
+    try {
+      await store();
     } catch (err) {
       console.warn('[freeform] failed to store image %s:', fileId, err);
-    } finally {
-      this.uploading.delete(fileId);
+      // An open drawing tries again with its next change.
+      if (!this.destroyed) return;
+      void reportClosedUnsaved(noteId, err, store);
+      throw err;
     }
   }
 

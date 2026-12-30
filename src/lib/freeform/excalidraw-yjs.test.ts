@@ -7,12 +7,25 @@ import type {
 } from '@excalidraw/excalidraw/types';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
 
-const { uploadDrawingAsset, fetchDrawingAsset, synced } = vi.hoisted(() => ({
+const {
+  uploadDrawingAsset,
+  fetchDrawingAsset,
+  loadNote,
+  saveNote,
+  reportClosedUnsaved,
+  synced
+} = vi.hoisted(() => ({
   uploadDrawingAsset: vi.fn(),
   fetchDrawingAsset: vi.fn(),
+  loadNote: vi.fn(),
+  saveNote: vi.fn(),
+  reportClosedUnsaved: vi.fn(),
   synced: { with: (_: { assets_pulled_ids: string[] }) => {} }
 }));
 vi.mock('$lib/api/assets', () => ({ uploadDrawingAsset, fetchDrawingAsset }));
+vi.mock('$lib/api/notes', () => ({ loadNote, saveNote }));
+vi.mock('$lib/notes/save-failures.svelte', () => ({ reportClosedUnsaved }));
+vi.mock('$lib/stores/tree.svelte', () => ({ markNoteSaved: vi.fn() }));
 vi.mock('$lib/api/events', () => ({
   TauriEventName: { SyncCompleted: 'sync-completed' },
   listen: (_: string, on: typeof synced.with) => {
@@ -27,22 +40,23 @@ vi.mock('@excalidraw/excalidraw', () => ({
 const { bindExcalidrawToLocalYDoc, readSceneFromYDoc, replaceSceneInYDoc } =
   await import('./excalidraw-yjs');
 const { bytesToDataUrl } = await import('./excalidraw-files');
+const { lateWritesSettled } = await import('$lib/notes/pending-saves');
+const { forgetReplacedNote, rememberReplacedNote } =
+  await import('$lib/notes/replaced-ids');
 
 afterEach(() => {
   vi.useRealTimers();
   uploadDrawingAsset.mockReset();
   fetchDrawingAsset.mockReset();
+  loadNote.mockReset();
+  saveNote.mockReset();
+  reportClosedUnsaved.mockReset();
+  forgetReplacedNote('note');
+  vi.restoreAllMocks();
 });
 
 describe('the Excalidraw bridge', () => {
-  // Until the scene names the uploaded image, no journal entry and no storage
-  // request covers it, so a reload in that window would drop the image.
-  it('writes an image reference as soon as its upload lands', async () => {
-    vi.useFakeTimers();
-    let landed!: (asset: { id: string; mime_type: string }) => void;
-    uploadDrawingAsset.mockReturnValue(
-      new Promise((resolve) => (landed = resolve))
-    );
+  describe('with an image that is being stored', () => {
     const image = {
       id: 'el',
       type: 'image',
@@ -52,46 +66,149 @@ describe('the Excalidraw bridge', () => {
       isDeleted: false
     } as unknown as ExcalidrawElement;
     const gone = { ...image, id: 'gone', isDeleted: true };
-    const files = {
-      file: {
-        id: 'file',
-        dataURL: bytesToDataUrl(new Uint8Array([137, 80, 78, 71]), 'image/png'),
-        mimeType: 'image/png',
-        created: 1
-      }
-    } as unknown as BinaryFiles;
-    let changed!: (
-      elements: readonly ExcalidrawElement[],
-      appState: AppState,
-      files: BinaryFiles
-    ) => void;
-    const api = {
-      onChange: (listener: typeof changed) => {
-        changed = listener;
-        return () => {};
-      },
-      onPointerUp: () => () => {},
-      getSceneElements: () => [image],
-      getSceneElementsIncludingDeleted: () => [image, gone],
-      getAppState: () => ({}) as AppState,
-      getFiles: () => files,
-      updateScene: () => {},
-      addFiles: () => {}
-    } as unknown as ExcalidrawImperativeAPI;
-    const yDoc = new Y.Doc();
-    const bridge = bindExcalidrawToLocalYDoc({ yDoc, api, noteId: 'note' });
 
-    changed([image, gone], {} as AppState, files);
-    expect(uploadDrawingAsset).toHaveBeenCalledOnce();
-    landed({ id: 'asset', mime_type: 'image/png' });
-    // The upload's continuation runs in microtasks; no timer may fire.
-    for (let i = 0; i < 5; i++) await Promise.resolve();
-    expect(readSceneFromYDoc(yDoc).storedFiles.file).toMatchObject({
-      assetId: 'asset'
+    /** A drawing right after a paste. */
+    function paste(onUpload?: (landed: Promise<void>) => void) {
+      let landed!: (asset: { id: string; mime_type: string }) => void;
+      let failed!: (error: Error) => void;
+      uploadDrawingAsset.mockReturnValue(
+        new Promise((resolve, reject) => {
+          landed = resolve;
+          failed = reject;
+        })
+      );
+      const files = {
+        file: {
+          id: 'file',
+          dataURL: bytesToDataUrl(
+            new Uint8Array([137, 80, 78, 71]),
+            'image/png'
+          ),
+          mimeType: 'image/png',
+          created: 1
+        }
+      } as unknown as BinaryFiles;
+      let changed!: (
+        elements: readonly ExcalidrawElement[],
+        appState: AppState,
+        files: BinaryFiles
+      ) => void;
+      const api = {
+        onChange: (listener: typeof changed) => {
+          changed = listener;
+          return () => {};
+        },
+        onPointerUp: () => () => {},
+        getSceneElements: () => [image],
+        getSceneElementsIncludingDeleted: () => [image, gone],
+        getAppState: () => ({}) as AppState,
+        getFiles: () => files,
+        updateScene: () => {},
+        addFiles: () => {}
+      } as unknown as ExcalidrawImperativeAPI;
+      const yDoc = new Y.Doc();
+      const bridge = bindExcalidrawToLocalYDoc({
+        yDoc,
+        api,
+        noteId: 'note',
+        onUpload
+      });
+      changed([image, gone], {} as AppState, files);
+      expect(uploadDrawingAsset).toHaveBeenCalledOnce();
+      return {
+        yDoc,
+        bridge,
+        land: () => landed({ id: 'asset', mime_type: 'image/png' }),
+        fail: (error: Error) => failed(error)
+      };
+    }
+
+    // Until the scene names the uploaded image, no journal entry and no
+    // storage request covers it, so a reload in that window would drop it.
+    it('writes its reference as soon as its upload lands', async () => {
+      vi.useFakeTimers();
+      let landed!: Promise<void>;
+      const { yDoc, bridge, land } = paste((upload) => (landed = upload));
+      land();
+      // No timer may fire.
+      await landed;
+      expect(readSceneFromYDoc(yDoc).storedFiles.file).toMatchObject({
+        assetId: 'asset'
+      });
+      // Another device can still hold what was deleted here, and send it back.
+      expect(readSceneFromYDoc(yDoc).elements).toEqual([image, gone]);
+      bridge.destroy();
+      await lateWritesSettled('note');
+      expect(saveNote).not.toHaveBeenCalled();
     });
-    // Another device can still hold what was deleted here, and send it back.
-    expect(readSceneFromYDoc(yDoc).elements).toEqual([image, gone]);
-    bridge.destroy();
+
+    it('names it in the stored drawing if this one closed meanwhile', async () => {
+      const { yDoc, bridge, land } = paste();
+      bridge.destroy();
+      loadNote.mockResolvedValue({
+        id: 'note',
+        revision: 7,
+        yrs_state: Array.from(Y.encodeStateAsUpdate(yDoc))
+      });
+      yDoc.destroy();
+      land();
+      await lateWritesSettled('note');
+      expect(saveNote).toHaveBeenCalledOnce();
+      const [saved] = saveNote.mock.calls[0];
+      expect(saved).toMatchObject({ id: 'note', base_revision: 7 });
+      const stored = new Y.Doc();
+      Y.applyUpdate(stored, saved.yrs_state);
+      const scene = readSceneFromYDoc(stored);
+      expect(scene.elements).toEqual([image, gone]);
+      expect(scene.storedFiles.file).toMatchObject({ assetId: 'asset' });
+    });
+
+    it('names it in the copy a sync made of the note meanwhile', async () => {
+      rememberReplacedNote('note', 'copy');
+      const { bridge, land } = paste();
+      expect(uploadDrawingAsset.mock.calls[0][0].owning_note_id).toBe('copy');
+      bridge.destroy();
+      loadNote.mockResolvedValue({ id: 'copy', revision: 2, yrs_state: [] });
+      land();
+      await lateWritesSettled('copy');
+      expect(loadNote).toHaveBeenCalledWith('copy');
+      expect(saveNote.mock.calls[0]?.[0]).toMatchObject({
+        id: 'copy',
+        base_revision: 2
+      });
+    });
+
+    it('leaves the stored drawing alone if it has the image already', async () => {
+      const { bridge, land } = paste();
+      bridge.destroy();
+      const stored = new Y.Doc();
+      stored.getMap('excalidraw:files').set('file', { dataURL: 'data:,' });
+      loadNote.mockResolvedValue({
+        id: 'note',
+        revision: 7,
+        yrs_state: Array.from(Y.encodeStateAsUpdate(stored))
+      });
+      land();
+      await lateWritesSettled('note');
+      expect(loadNote).toHaveBeenCalled();
+      expect(saveNote).not.toHaveBeenCalled();
+    });
+
+    it('says so when it cannot be stored after the drawing closed', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      let landed!: Promise<void>;
+      const { bridge, fail } = paste((upload) => (landed = upload));
+      bridge.destroy();
+      const full = new Error('disk full');
+      fail(full);
+      // Whatever waits to close the app must not go on.
+      await expect(landed).rejects.toBe(full);
+      expect(reportClosedUnsaved).toHaveBeenCalledWith(
+        'note',
+        full,
+        expect.any(Function)
+      );
+    });
   });
 
   describe('with an image whose bytes are not here yet', () => {
