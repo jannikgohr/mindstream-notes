@@ -14,7 +14,9 @@ vi.mock('./server', () => ({
 const emit = vi.hoisted(() => vi.fn(async (..._event: unknown[]) => {}));
 vi.mock('$lib/api/events', () => ({ emit }));
 vi.mock('$lib/editor/suspend-flush', () => ({
-  flushPendingEditorSaves: () => saveEditors()
+  flushEditorSavesOnce: () => saveEditors(),
+  // As while a peer keeps drawing in an open note.
+  flushPendingEditorSaves: () => new Promise(() => {})
 }));
 
 const { browserAccount, browserSyncOnReturn, setBrowserSyncSchedule } =
@@ -30,6 +32,21 @@ const completed = {
     assets_pulled_ids: []
   }
 };
+
+it('syncs although an editor could not save', async () => {
+  // Only a sync names the copy an edit of a replaced note goes to.
+  invokeRemote.mockResolvedValueOnce(completed);
+  saveEditors = () => Promise.reject(new Error('note not found'));
+  try {
+    await expect(browserAccount.sync()).resolves.toEqual(
+      completed.event.report
+    );
+  } finally {
+    saveEditors = async () => {};
+    invokeRemote.mockReset();
+    emit.mockClear();
+  }
+});
 
 it('says that a sync has ended when it failed, too', async () => {
   invokeRemote.mockReset().mockRejectedValue(new Error('offline'));

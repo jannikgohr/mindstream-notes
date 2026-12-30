@@ -735,6 +735,61 @@ fn apply_note_keeps_strokes_drawn_while_the_first_push_was_out() {
     );
 }
 
+/// An editor can send its last save just after the note went to the trash.
+/// Whichever revision the next pull brings, the note stays in the trash with
+/// that text, here and on the other device, unless it was restored there.
+#[test]
+fn a_save_that_follows_the_trash_leaves_the_note_there() {
+    let sent = |db: &Db, id: &str| {
+        let row = load_unpushed_notes(db, None).unwrap().pop().unwrap();
+        let mut payload = push_overtaken_by_an_edit(db, id);
+        payload.trashed_at = row.trashed_at;
+        payload.order = row.order;
+        payload
+    };
+    let home = |db: &Db, id: &str| {
+        let trashed = db
+            .with_conn(|c| Ok(crate::notes::load(c, id)?.summary.trashed))
+            .unwrap();
+        (note_ids(db), body_state(db, id).0, trashed)
+    };
+    for pulled in ["before the trash", "the trash", "a restore"] {
+        let desktop = open_memory_for_tests();
+        let id = create_note_of_kind(&desktop, "plugin.acme.board.doc");
+        save_body(&desktop, &id, "first");
+        let before = sent(&desktop, &id);
+        mark_sent(&desktop, &id);
+        let phone = open_memory_for_tests();
+        apply_note_payload(&phone, &before, "uid_x", "etag_1", None, true).unwrap();
+
+        desktop.with_conn(|c| crate::notes::trash(c, &id)).unwrap();
+        let trash = sent(&desktop, &id);
+        apply_note_payload(&phone, &trash, "uid_x", "etag_2", None, true).unwrap();
+        let revision = match pulled {
+            "before the trash" => before,
+            "the trash" => trash,
+            _ => {
+                mark_sent(&phone, &id);
+                phone.with_conn(|c| crate::notes::restore(c, &id)).unwrap();
+                sent(&phone, &id)
+            }
+        };
+        save_body(&desktop, &id, "first and last");
+        apply_note_payload(&desktop, &revision, "uid_x", "etag_3", None, true).unwrap();
+        let expected = (
+            vec![id.clone()],
+            "first and last".to_string(),
+            pulled != "a restore",
+        );
+        assert_eq!(home(&desktop, &id), expected, "here, after {pulled}");
+
+        let last = sent(&desktop, &id);
+        mark_sent(&phone, &id);
+        apply_note_payload(&phone, &last, "uid_x", "etag_4", None, true).unwrap();
+        assert_eq!(home(&phone, &id), expected, "there, after {pulled}");
+    }
+}
+
 fn mark_sent(db: &Db, id: &str) {
     db.with_conn(|c| {
         c.execute(

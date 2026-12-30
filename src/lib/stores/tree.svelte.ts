@@ -32,7 +32,11 @@ import {
   registerVaultAccessProbe
 } from '$lib/storage/vault-access.svelte';
 import { ancestorIsTrash } from '$lib/editor/trash';
-import { flushPendingEditorSaves } from '$lib/editor/suspend-flush';
+import {
+  flushEditorSavesOnce,
+  flushPendingEditorSaves,
+  takeInHeldEdits
+} from '$lib/editor/suspend-flush';
 import { dropParked } from '$lib/editor/folio/parked-cores';
 import { tUi } from '$lib/settings/i18n.svelte';
 import { getSettingValue } from '$lib/settings/store.svelte';
@@ -229,6 +233,7 @@ async function doLoadTree(): Promise<void> {
 }
 
 function show(loaded: LoadedTree): void {
+  takeInHeldEdits();
   tree.tree = loaded.tree;
   tree.notesById = loaded.notesById;
   tree.collectionsById = loaded.collectionsById;
@@ -366,20 +371,38 @@ export async function trashNote(id: string): Promise<void> {
   await trashMany([{ kind: 'note', id }]);
 }
 
-/** A move into a trashed folder puts the note in the trash too. */
-async function saveEditorsBeforeTrashing(
-  targetCollectionId: string | null
-): Promise<void> {
-  if (!ancestorIsTrash(targetCollectionId, tree.collectionsById)) return;
-  await flushPendingEditorSaves();
+/**
+ * Run a command that puts notes in the trash. An open editor turns read-only
+ * once the tree shows its note there. So whatever the editors hold is saved
+ * first, and what is typed while the command runs is saved before the tree
+ * shows the change. An editor keeps what that second save could not store.
+ */
+async function changeTreeIntoTrash<T>(
+  command: () => Promise<T>,
+  rows: (answer: T) => ChangedRows
+): Promise<T> {
+  await flushEditorSavesOnce();
+  return changeTree(async () => {
+    const answer = await command();
+    await flushEditorSavesOnce().catch((err) =>
+      console.warn('[tree] saving editors after a move to the trash', err)
+    );
+    return answer;
+  }, rows);
+}
+
+/** A move into a trashed folder puts what is moved in the trash too. */
+function changeTreeByMove(targetCollectionId: string | null) {
+  return ancestorIsTrash(targetCollectionId, tree.collectionsById)
+    ? changeTreeIntoTrash
+    : changeTree;
 }
 
 export async function moveNoteTo(
   noteId: string,
   targetCollectionId: string | null
 ): Promise<void> {
-  await saveEditorsBeforeTrashing(targetCollectionId);
-  await changeTree(
+  await changeTreeByMove(targetCollectionId)(
     () =>
       api.saveNote({ id: noteId, parent_collection_id: targetCollectionId }),
     savedNote
@@ -390,8 +413,10 @@ export async function moveManyTo(
   items: TreeItemRef[],
   targetCollectionId: string | null
 ): Promise<api.BatchCounts> {
-  await saveEditorsBeforeTrashing(targetCollectionId);
-  return changeTree(() => api.moveMany(items, targetCollectionId), rowsOf);
+  return changeTreeByMove(targetCollectionId)(
+    () => api.moveMany(items, targetCollectionId),
+    rowsOf
+  );
 }
 
 export async function setNoteBody(
@@ -579,17 +604,9 @@ export async function stopSharingCollection(id: string): Promise<void> {
   await loadTree();
 }
 
-/**
- * Put notes and folders in the trash where they are. An open editor turns
- * read-only once its note is in the trash, and a read-only editor saves
- * nothing, not even on close. So whatever the editors still hold is saved
- * first.
- */
-export async function trashMany(
-  items: TreeItemRef[]
-): Promise<api.BatchCounts> {
-  await flushPendingEditorSaves();
-  return changeTree(() => api.trashMany(items), rowsOf);
+/** Put notes and folders in the trash where they are. */
+export function trashMany(items: TreeItemRef[]): Promise<api.BatchCounts> {
+  return changeTreeIntoTrash(() => api.trashMany(items), rowsOf);
 }
 
 // ---------- Trash actions (operate on items already inside trash) ----------

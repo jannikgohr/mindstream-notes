@@ -72,6 +72,7 @@
     resolveNoteIdByTitle
   } from '$lib/editor/plugins/prose/wikilink/note-resolve';
   import { deletedNotes } from '$lib/stores/deleted-notes.svelte';
+  import { takesNewNoteCursor } from '$lib/editor/new-note-focus';
   import { createSaveScheduler } from '$lib/editor/save-scheduler';
   import {
     IMAGE_ACCEPT,
@@ -464,7 +465,7 @@
   }
 
   function saveInput() {
-    if (isReadOnly || !session) return null;
+    if (isReadOnlyScope || foreign || !session) return null;
     return {
       id: noteId,
       body: session.markdown(),
@@ -691,6 +692,7 @@
         }
       };
       registerEditor(editorListener);
+      if (takesNewNoteCursor(noteId)) active.focus('end');
       if (!mobile) outline = registerFolioOutline(noteId, active);
 
       unregisterHistory = registerNoteHistory(noteId, {

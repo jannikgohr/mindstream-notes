@@ -670,6 +670,7 @@
   }
 
   function restoreInkSnapshot(body: string): void {
+    if (isTrashed) throw new Error(tUi('history.restoreReadOnly'));
     const kind = allowPageEditing ? 'ink' : 'pdf';
     const parsed = parseHistorySnapshot(body, kind);
     if (parsed.noteKind !== kind || !doc) return;

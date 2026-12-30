@@ -7,7 +7,7 @@
 import { CommandErrorCode } from '$lib/api/core';
 import { isCommandError, toErrorMessage } from '$lib/api/errors';
 import { emit, type SyncCompletedPayload } from '$lib/api/events';
-import { flushPendingEditorSaves } from '$lib/editor/suspend-flush';
+import { flushEditorSavesOnce } from '$lib/editor/suspend-flush';
 import type { SyncReport } from '$lib/api/sync';
 import { hostingServer, pageMayBeHosted } from './server';
 import { setSessionHeldByTab } from './tab-session';
@@ -169,8 +169,11 @@ export const browserAccount = {
     const started = Date.now();
     lastTry = started;
     // What is on screen goes up, not what the last save held. The worker
-    // takes the saves before the sync, in order.
-    await flushPendingEditorSaves();
+    // takes the saves before the sync, in order. One that failed says so on
+    // its note, and may need this sync: it names the copy of a replaced note.
+    await flushEditorSavesOnce().catch((err) =>
+      console.warn('[sync] saving editors before a sync failed', err)
+    );
     unsent = undefined;
     allSent = false;
     plan();

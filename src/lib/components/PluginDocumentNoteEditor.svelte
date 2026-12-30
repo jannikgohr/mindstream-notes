@@ -3,6 +3,7 @@
     checkpointBrowserNote,
     captureBrowserAcknowledgement
   } from '$lib/browser/recovery';
+  import { takesNewNoteCursor } from '$lib/editor/new-note-focus';
   import { createSaveScheduler } from '$lib/editor/save-scheduler';
   import { onDestroy, untrack } from 'svelte';
   import type { EditorView } from '@codemirror/view';
@@ -137,7 +138,7 @@
   let sourceEditor = $state<{
     setText: (text: string) => void;
     flush: () => void;
-    focus: () => void;
+    focusEnd: () => void;
     getView: () => EditorView | null;
   } | null>(null);
   let editorListener: EditorListener | null = null;
@@ -327,6 +328,7 @@
 
   /** Apply a history version back into the live source editor and persist it. */
   function restoreHistorySnapshot(snapshot: string): void {
+    if (isReadOnly) throw new Error(tUi('history.restoreReadOnly'));
     source = snapshot;
     // `setText` is tagged External, so it doesn't echo back as a user edit.
     sourceEditor?.setText(snapshot);
@@ -734,6 +736,10 @@
 
   $effect(() => saveScheduler.subscribeSuspend());
 
+  $effect(() => {
+    if (sourceEditor && takesNewNoteCursor(noteId)) sourceEditor.focusEnd();
+  });
+
   const saveScheduler = createSaveScheduler({
     noteId: () => noteId,
     canSave: () => !isReadOnly,
@@ -760,7 +766,7 @@
   }
 
   function captureSave(): (() => Promise<void>) | null {
-    if (isReadOnly) return null;
+    if (isReadOnlyScope) return null;
     const capturedNoteId = noteId;
     const capturedSource = source;
     const acknowledge = captureBrowserAcknowledgement(capturedNoteId);
@@ -1183,7 +1189,6 @@
     destroyed = true;
     loadToken += 1;
     renderToken += 1;
-    sourceEditor?.flush();
     historyCapture.cancel();
     void saveScheduler.destroy();
     clearNoteStatus(noteId);

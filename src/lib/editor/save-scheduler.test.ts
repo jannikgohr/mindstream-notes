@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSaveScheduler, SAVE_DEBOUNCE_MS } from './save-scheduler';
-import { flushBeforeAppClose, flushPendingEditorSaves } from './suspend-flush';
+import {
+  flushBeforeAppClose,
+  flushEditorSavesOnce,
+  flushPendingEditorSaves
+} from './suspend-flush';
 
 describe('save scheduler', () => {
   it('checkpoints every accepted edit synchronously before debounced persistence', async () => {
@@ -97,7 +101,7 @@ describe('save scheduler', () => {
     expect(save).toHaveBeenCalledTimes(1);
     expect(scheduler.pending).toBe(false);
   });
-  it('rechecks trash or read-only status when the timer fires', async () => {
+  it('saves an edit made before the note went to the trash, and none after', async () => {
     let writable = true;
     const save = vi.fn(async () => {});
     const scheduler = createSaveScheduler({
@@ -106,9 +110,30 @@ describe('save scheduler', () => {
     });
     scheduler.schedule();
     writable = false;
+    // A peer's change, which must not cancel the save either.
+    scheduler.schedule();
     await vi.advanceTimersByTimeAsync(SAVE_DEBOUNCE_MS);
+    expect(save).toHaveBeenCalledTimes(1);
+    scheduler.schedule();
+    await scheduler.saveNow();
     await scheduler.destroy();
-    expect(save).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+  it('repeats a failed save after the note went to the trash', async () => {
+    let writable = true;
+    const save = vi.fn(async () => {});
+    save.mockRejectedValueOnce(new Error('disk full'));
+    const scheduler = createSaveScheduler({
+      canSave: () => writable,
+      capture: () => save
+    });
+    scheduler.schedule();
+    await expect(scheduler.flush()).rejects.toThrow('disk full');
+    writable = false;
+    await scheduler.saveNow();
+    expect(save).toHaveBeenCalledTimes(2);
+    await scheduler.destroy();
+    expect(save).toHaveBeenCalledTimes(2);
   });
   it('flushes once for duplicate suspend events and removes subscriptions', async () => {
     const save = vi.fn(async () => {});
@@ -196,6 +221,27 @@ describe('save scheduler', () => {
     await scheduler.destroy();
   });
 
+  it('gets past an editor in which a peer keeps drawing', async () => {
+    let strokes = 0;
+    const scheduler = createSaveScheduler({
+      canSave: () => true,
+      capture: () => async () => {
+        if (++strokes < 1000) scheduler.schedule();
+      }
+    });
+    const stop = scheduler.subscribeSuspend();
+    scheduler.schedule();
+    await flushEditorSavesOnce();
+    expect(strokes).toBe(1);
+    // The next save has what came in meanwhile.
+    expect(scheduler.pending).toBe(true);
+    strokes = 999;
+    await vi.advanceTimersByTimeAsync(SAVE_DEBOUNCE_MS);
+    expect(strokes).toBe(1000);
+    stop();
+    await scheduler.destroy();
+  });
+
   it('retains a failed save for retry and reports it', async () => {
     const error = new Error('disk full');
     const save = vi
@@ -215,22 +261,22 @@ describe('save scheduler', () => {
     expect(onError).toHaveBeenCalledWith(error);
     expect(save).toHaveBeenCalledTimes(2);
   });
-  it('uses the configured delay and drops a save once saving is refused', async () => {
-    let enabled = true;
+  it('uses the configured delay and drops an edit that can no longer be stored', async () => {
+    let storable = true;
     const save = vi.fn(async () => {});
     const scheduler = createSaveScheduler({
-      canSave: () => enabled,
-      capture: () => save,
+      canSave: () => true,
+      capture: () => (storable ? save : null),
       delayMs: () => 120
     });
     scheduler.schedule();
     await vi.advanceTimersByTimeAsync(120);
     expect(save).toHaveBeenCalledTimes(1);
     scheduler.schedule();
-    enabled = false;
-    scheduler.schedule();
+    storable = false;
     await vi.advanceTimersByTimeAsync(120);
     expect(save).toHaveBeenCalledTimes(1);
+    expect(scheduler.pending).toBe(false);
   });
 
   it('captures immediately and persists overlapping saves in capture order', async () => {

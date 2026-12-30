@@ -24,6 +24,7 @@ const note = (): Note => ({
 let loaded: () => void = () => {};
 let answerSave: () => void = () => {};
 let savedFrom: number | undefined;
+let listed: Record<string, Note> = {};
 
 vi.mock('$lib/api', async (original) => ({
   ...(await original<typeof import('$lib/api')>()),
@@ -32,6 +33,10 @@ vi.mock('$lib/api', async (original) => ({
     queueMicrotask(loaded);
     return fresh;
   }
+}));
+vi.mock('$lib/api/tree', async (original) => ({
+  ...(await original<typeof import('$lib/api/tree')>()),
+  loadTree: async () => ({ tree: [], notesById: listed, collectionsById: {} })
 }));
 vi.mock('$lib/stores/tree.svelte', async (original) => ({
   ...(await original<typeof import('$lib/stores/tree.svelte')>()),
@@ -72,6 +77,7 @@ import {
   registerPlugin,
   resetPluginRegistry
 } from '$lib/plugins/registry.svelte';
+import { loadTree, tree } from '$lib/stores/tree.svelte';
 import PluginDocumentNoteEditor from './PluginDocumentNoteEditor.svelte';
 
 afterEach(() => {
@@ -146,6 +152,31 @@ it('saves what was typed right before the app closes', async () => {
   expect(stored.body).toBe('Plan, last words\n');
   answerSave();
   await closing;
+});
+
+it('saves what was typed right before another window put the note in the trash', async () => {
+  stored.body = 'Plan\n';
+  stored.revision = 1;
+  tree.notesById = { n: note() };
+  tree.ready = true;
+  const opened = new Promise<void>((resolve) => (loaded = resolve));
+  const view = render(PluginDocumentNoteEditor, {
+    noteId: 'n',
+    noteKind: 'plugin.acme.board.doc'
+  });
+  await opened;
+  await settle();
+
+  sourceProbe.held = 'Plan, last words\n';
+  listed = { n: { ...note(), trashed: true } };
+  await loadTree();
+  await settle();
+  view.unmount();
+  await settle();
+  expect(stored.body).toBe('Plan, last words\n');
+
+  answerSave();
+  tree.notesById = {};
 });
 
 /** plugins-3#5: the Typst compiler could not be downloaded while offline. */

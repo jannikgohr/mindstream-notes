@@ -29,3 +29,13 @@ it('hands steady typing to the document at least once a second', () => {
   const [first] = onInput.mock.calls[0];
   expect(first.length).toBeGreaterThanOrEqual(10);
 });
+
+it('hands over what was typed right before it closes', () => {
+  const onInput = vi.fn();
+  const { component, unmount } = render(SourceEditor, {
+    props: { getInitialText: () => '', onInput }
+  });
+  component.getView()!.dispatch({ changes: { from: 0, insert: 'last' } });
+  unmount();
+  expect(onInput.mock.calls).toEqual([['last']]);
+});

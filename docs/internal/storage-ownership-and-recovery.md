@@ -186,6 +186,15 @@ changes a window makes use `db::save_in_turn`. Its gate stays open while a
 closing vault has already stopped its services, because the editors send their
 last saves then.
 
+An editor turns read-only once the tree shows its note in the trash. So the
+page saves the open editors before it sends the command, and again after the
+answer and before the tree takes it in. Storage takes a save of a note in the
+trash and leaves the note there. A save is only given up once nothing can
+take it any more (`noteIsGone`): storage has recorded the note as deleted, or
+a sync that went through took it away without naming a copy. That the tree
+lacks the note is not enough. A long pull reloads the tree before
+`sync-completed` says which copy replaced it.
+
 ## Closing windows and vaults
 
 Desktop close requests keep the webview alive until its editors and settings

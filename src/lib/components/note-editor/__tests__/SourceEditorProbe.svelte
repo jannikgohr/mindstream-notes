@@ -21,7 +21,7 @@
     if (sourceProbe.held !== null) sourceProbe.type(sourceProbe.held);
     sourceProbe.held = null;
   }
-  export function focus(): void {}
+  export function focusEnd(): void {}
   export function getView(): null {
     return null;
   }

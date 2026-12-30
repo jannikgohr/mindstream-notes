@@ -2,6 +2,7 @@
   import { captureBrowserAcknowledgement } from '$lib/browser/recovery';
   import { checkpointBrowserDocument } from '$lib/browser/document-recovery';
   import { registerNoteOutline } from '$lib/stores/note-outline.svelte';
+  import { takesNewNoteCursor } from '$lib/editor/new-note-focus';
   import { createSaveScheduler } from '$lib/editor/save-scheduler';
   import { createCollabSession } from '$lib/editor/collab-session';
   import { onDestroy, onMount, tick } from 'svelte';
@@ -41,7 +42,7 @@
   import {
     reportClosedUnsaved,
     reportSaveFailure
-  } from '$lib/notes/save-failures';
+  } from '$lib/notes/save-failures.svelte';
   import { resolveShareScopeUsers } from '$lib/notes/share-users';
   import {
     bumpNoteHistory,
@@ -776,6 +777,7 @@
       localYDoc.on('update', yDocUpdateHandler);
       saveReady = true;
       mounted = true;
+      if (takesNewNoteCursor(noteId)) focusEditorEnd();
 
       const savedUndo = await retainedUndo;
       if (!host || !crepe) return;
@@ -1525,7 +1527,7 @@
   }
 
   function currentNoteSaveInput() {
-    if (isReadOnly || !getMarkdown) return null;
+    if (isReadOnlyScope || unknownContent || !getMarkdown) return null;
     const markdown = savedMarkdown(getMarkdown());
     return {
       id: noteId,

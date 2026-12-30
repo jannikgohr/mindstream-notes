@@ -48,6 +48,7 @@ class PullProgress {
   /** A sync that started before the user did what brings the notes. In the
    *  browser the next one can overlap it, without an end in between. */
   #early: 'runs' | 'completed' | null = null;
+  #lastWentThrough = $state(false);
   /** How the last sync since the sign-in ended. */
   #last = $state<'completed' | 'failed' | null>(null);
   /** `tree.loads` when a sync ended that the tree has yet to show. */
@@ -95,6 +96,11 @@ class PullProgress {
     return this.#running;
   }
 
+  /** The last sync went through, and this window has heard all it says. */
+  get caughtUp(): boolean {
+    return !this.#running && this.#lastWentThrough;
+  }
+
   /** The last sync could not get what this device waits for. Holds while the
    *  next one tries. */
   get failed(): boolean {
@@ -121,6 +127,7 @@ class PullProgress {
 
   running(running: boolean): void {
     if (running) {
+      this.#lastWentThrough = false;
       this.#before = tree.ready ? noteCount() : null;
     } else {
       // A sync that went through has said so before. One that started before
@@ -133,10 +140,12 @@ class PullProgress {
   }
 
   brought(): void {
+    this.#lastWentThrough = false;
     this.#brought = true;
   }
 
   completed(treeChanged: boolean): void {
+    this.#lastWentThrough = true;
     if (treeChanged && (this.#brought || this.#wanted))
       this.#loadsAtEnd = tree.loads;
     if (this.#early === 'runs') {

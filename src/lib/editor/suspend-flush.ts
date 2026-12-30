@@ -24,11 +24,32 @@
  * webview can do here.
  */
 type SuspendFlush = () => void | Promise<void>;
-const pendingFlushes = new Set<SuspendFlush>();
+/** Each with the flush that saves only the edits made so far. */
+const pendingFlushes = new Map<SuspendFlush, SuspendFlush>();
 const closeFlushes = new Set<SuspendFlush>();
 
+const heldEdits = new Set<() => void>();
+
+/** `takeIn` puts what an editor still holds back into its next save. */
+export function onHeldEditsWanted(takeIn: () => void): () => void {
+  heldEdits.add(takeIn);
+  return () => heldEdits.delete(takeIn);
+}
+
+/** For the moment before editors can turn read-only. They take in nothing
+ *  after that. */
+export function takeInHeldEdits(): void {
+  for (const takeIn of heldEdits) {
+    try {
+      takeIn();
+    } catch (error) {
+      console.error('[editor] taking in held edits failed', error);
+    }
+  }
+}
+
 /** Awaits every participant, even if one save fails, then throws the first. */
-async function flushAll(flushes: Set<SuspendFlush>): Promise<void> {
+async function flushAll(flushes: Iterable<SuspendFlush>): Promise<void> {
   const results = await Promise.allSettled(
     [...flushes].map((flush) => Promise.resolve().then(flush))
   );
@@ -49,17 +70,23 @@ export function onAppClose(flush: SuspendFlush): () => void {
 
 /**
  * Save all mounted editors before an intentional full-page reload, or before
- * anything else that would replace what they show: a restore, a move to the
- * trash, a hand-off to another window.
+ * anything else that would replace what they show: a restore or a hand-off to
+ * another window.
  */
 export function flushPendingEditorSaves(): Promise<void> {
-  return flushAll(pendingFlushes);
+  return flushAll(pendingFlushes.keys());
+}
+
+/** The same without the edits that come in meanwhile. A peer that keeps
+ *  drawing in one of the notes would hold up the other flush for good. */
+export function flushEditorSavesOnce(): Promise<void> {
+  return flushAll(pendingFlushes.values());
 }
 
 /** Have both kinds of flush wait for the last save of an editor that closed. */
 export function flushIncludes(save: Promise<void>): void {
   const waiting = () => save;
-  pendingFlushes.add(waiting);
+  pendingFlushes.set(waiting, waiting);
   const stopClose = onAppClose(waiting);
   const settled = () => {
     pendingFlushes.delete(waiting);
@@ -68,9 +95,12 @@ export function flushIncludes(save: Promise<void>): void {
   void save.then(settled, settled);
 }
 
-export function onAppSuspend(flush: SuspendFlush): () => void {
+export function onAppSuspend(
+  flush: SuspendFlush,
+  flushOnce = flush
+): () => void {
   if (typeof document === 'undefined') return () => {};
-  pendingFlushes.add(flush);
+  pendingFlushes.set(flush, flushOnce);
   const stopClose = onAppClose(flush);
   const run = () => {
     try {

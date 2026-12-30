@@ -1,5 +1,6 @@
 import { cleanup, render, waitFor } from '@testing-library/svelte';
 import { readFileSync } from 'node:fs';
+import { tick } from 'svelte';
 import initFolio from 'folio-codemirror/wasm';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import type { Note, SavedNote } from '$lib/api';
@@ -75,6 +76,34 @@ it('keeps a notice for a Folio note closed while its save fails, and saves it fr
   expect(h.saveNote.mock.calls[0][0]).toMatchObject({
     id: 'n1',
     body: 'Typed before closing.\n'
+  });
+});
+
+it('saves what was typed into a Folio note before it went to the trash, and nothing after', async () => {
+  const at = (trashed: boolean) =>
+    ({
+      n1: {
+        id: 'n1',
+        title: 'Trip',
+        note_kind: 'markdown',
+        folio: true,
+        trashed
+      }
+    }) as unknown as typeof tree.notesById;
+  tree.ready = true;
+  tree.notesById = at(false);
+  h.saveNote.mockReset().mockResolvedValue({ id: 'n1', revision: 2 });
+  const view = render(FolioNoteEditor, { noteId: 'n1' });
+  await waitFor(() => expect(getNoteHistory('n1')).toBeTruthy());
+  getNoteHistory('n1')!.restoreSnapshot('Typed in time.\n');
+
+  tree.notesById = at(true);
+  await tick();
+  view.unmount();
+  await waitFor(() => expect(h.saveNote).toHaveBeenCalledOnce());
+  expect(h.saveNote.mock.calls[0][0]).toMatchObject({
+    id: 'n1',
+    body: 'Typed in time.\n'
   });
 });
 

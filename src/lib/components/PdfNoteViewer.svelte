@@ -1211,6 +1211,7 @@
   }
 
   function restorePdfSnapshot(body: string): void {
+    if (isTrashed) throw new Error(tUi('history.restoreReadOnly'));
     const parsed = parseHistorySnapshot(body, 'pdf');
     if (
       parsed.noteKind !== 'pdf' ||
@@ -1281,7 +1282,7 @@
   let storedRevision: StoredRevision = { id: '' };
 
   function captureSave(): (() => Promise<void>) | null {
-    if (!yDoc || isTrashed) return null;
+    if (!yDoc) return null;
     const capturedNoteId = noteId;
     const yrsState = Y.encodeStateAsUpdate(yDoc);
     const acknowledge = captureBrowserAcknowledgement(capturedNoteId);

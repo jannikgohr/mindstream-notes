@@ -603,6 +603,7 @@
   }
 
   function restoreFreeformSnapshot(body: string): void {
+    if (isTrashed) throw new Error(tUi('history.restoreReadOnly'));
     if (!yDoc) return;
     const parsed = parseHistorySnapshot(body, 'freeform');
     if (parsed.noteKind !== 'freeform') return;
@@ -629,7 +630,7 @@
   let storedRevision: StoredRevision = { id: '' };
 
   function captureSave(): (() => Promise<void>) | null {
-    if (!yDoc || isTrashed) return null;
+    if (!yDoc) return null;
     const capturedNoteId = noteId;
     const yrsState = Y.encodeStateAsUpdate(yDoc);
     const acknowledge = captureBrowserAcknowledgement(capturedNoteId);

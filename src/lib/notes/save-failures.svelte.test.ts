@@ -1,3 +1,4 @@
+import { tick } from 'svelte';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { confirmQueue } from '$lib/components/confirm-dialog.svelte';
 import { createSaveScheduler } from '$lib/editor/save-scheduler';
@@ -7,16 +8,24 @@ import {
   notificationState,
   shownNotifications
 } from '$lib/notifications/store.svelte';
+import { deletedNotesAnswered } from '$lib/stores/deleted-notes.svelte';
 import { tree } from '$lib/stores/tree.svelte';
+import { pullProgress } from '$lib/sync/pull-progress.svelte';
 import { saveFailures } from '$lib/stores/note-status.svelte';
-import { explainSaveFailure, reportClosedUnsaved } from './save-failures';
+import { forgetReplacedNote, rememberReplacedNote } from './replaced-ids';
+import {
+  explainSaveFailure,
+  reportClosedUnsaved
+} from './save-failures.svelte';
 
-vi.mock('$lib/stores/tree.svelte', () => ({
-  tree: {
-    notesById: { note_1: { title: 'Trip' }, note_2: { title: 'Gone soon' } }
-  }
+const { deleted } = vi.hoisted(() => ({ deleted: new Set<string>() }));
+vi.mock('$lib/api', async (original) => ({
+  ...(await original<typeof import('$lib/api')>()),
+  deletedNotesAmong: async (ids: string[]) =>
+    ids.filter((id) => deleted.has(id))
 }));
 
+const GONE = { code: 'notFound', message: 'not found: note' };
 const FULL = {
   code: 'database',
   message: 'database error: database or disk is full'
@@ -34,6 +43,13 @@ function editor(noteId = 'note_1') {
 
 beforeEach(() => {
   persist.mockReset().mockResolvedValue(undefined);
+  deleted.clear();
+  pullProgress.running(true);
+  tree.ready = true;
+  tree.notesById = {
+    note_1: { id: 'note_1', title: 'Trip' },
+    note_2: { id: 'note_2', title: 'Gone soon' }
+  } as unknown as typeof tree.notesById;
   notificationState.items = [];
   confirmQueue.items = [];
 });
@@ -144,25 +160,83 @@ it('names the note as it is called now', async () => {
   expect(confirmQueue.items[0].message).toContain('“Paris”');
   answer(true);
   await vi.waitFor(() => expect(notificationState.items).toEqual([]));
-  tree.notesById.note_1.title = 'Trip';
 });
 
-it('gives up a note that was deleted since', async () => {
+it('takes its notice back once the note is deleted for good', async () => {
   const scheduler = editor('note_2');
   persist.mockRejectedValue(FULL);
   scheduler.schedule();
   await scheduler.destroy();
   await vi.waitFor(() => expect(notificationState.items).toHaveLength(1));
-  delete tree.notesById.note_2;
+  const retry = notificationState.items[0].onOpen!;
   persist.mockClear();
-  await notificationState.items[0].onOpen?.();
+  // While a sync runs, too.
+  deleted.add('note_2');
+  tree.notesById = {};
+  await vi.waitFor(() => expect(notificationState.items).toEqual([]));
+  await retry();
+  await flushPendingEditorSaves();
   expect(persist).not.toHaveBeenCalled();
+});
+
+it('keeps its notice while a sync puts a copy in the place of the note', async () => {
+  await reportClosedUnsaved('note_2', FULL, () => persist());
+  // A long pull reloads the tree before the sync ends and names the copy.
+  tree.notesById = {};
+  await tick();
+  await deletedNotesAnswered();
+  await tick();
+  expect(notificationState.items).toHaveLength(1);
+  rememberReplacedNote('note_2', 'copy');
+  tree.notesById = { ...tree.notesById };
+  await tick();
+  tree.notesById = { copy: { id: 'copy', title: 'Copy' } as never };
+  await tick();
+  expect(notificationState.items).toHaveLength(1);
+  await notificationState.items[0].onOpen?.();
+  expect(persist).toHaveBeenCalledOnce();
   expect(notificationState.items).toEqual([]);
+  forgetReplacedNote('note_2');
+});
+
+it('takes its notice back once the copy is deleted for good', async () => {
+  rememberReplacedNote('note_2', 'copy');
+  tree.notesById = { copy: { id: 'copy', title: 'Copy' } as never };
+  await reportClosedUnsaved('note_2', FULL, () => persist());
+  deleted.add('copy');
+  tree.notesById = {};
+  await vi.waitFor(() => expect(notificationState.items).toEqual([]));
+  forgetReplacedNote('note_2');
+});
+
+it('keeps an edit of an open note until the sync names the copy', async () => {
+  const scheduler = editor('note_2');
+  scheduler.schedule();
+  tree.notesById = {};
+  persist.mockRejectedValueOnce(GONE);
+  await expect(scheduler.flush()).rejects.toBe(GONE);
+  await deletedNotesAnswered();
+  await expect(
+    scheduler.flush().then(() => persist.mock.calls.length)
+  ).resolves.toBe(2);
+  await scheduler.destroy();
+});
+
+it('gives up a note that a sync took away without a copy', async () => {
+  await reportClosedUnsaved('note_2', FULL, () => persist());
+  tree.notesById = {};
+  await tick();
+  pullProgress.completed(true);
+  await tick();
+  expect(notificationState.items).toHaveLength(1);
+  pullProgress.running(false);
+  await vi.waitFor(() => expect(notificationState.items).toEqual([]));
 });
 
 it('says nothing of a note that closed because it was deleted', async () => {
   const scheduler = editor('gone');
-  persist.mockRejectedValue({ code: 'notFound', message: 'not found: gone' });
+  deleted.add('gone');
+  persist.mockRejectedValue(GONE);
   scheduler.schedule();
   await scheduler.destroy();
   await vi.dynamicImportSettled();

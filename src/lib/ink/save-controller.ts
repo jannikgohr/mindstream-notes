@@ -26,7 +26,7 @@ export function createInkSaveController(options: {
   });
 
   function captureSave(): (() => Promise<void>) | null {
-    if (!options.canSave() || updates.length === 0) return null;
+    if (updates.length === 0) return null;
     const noteId = options.noteId();
     let batch = updates;
     updates = [];
