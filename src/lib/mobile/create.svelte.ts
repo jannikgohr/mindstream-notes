@@ -26,9 +26,16 @@ import {
 } from '$lib/plugins/menu';
 import { createNoteFromPluginTemplate } from '$lib/plugins/templates';
 import { sharedFolderIsEditable } from '$lib/stores/note-source.svelte';
+import {
+  movePickTarget,
+  pickedInto,
+  type FolderWays,
+  type PickTarget
+} from '$lib/stores/gone-folders.svelte';
 import type { Collection } from '$lib/api';
-import { tUi } from '$lib/settings/i18n.svelte';
-import { navigateToEditor, type MobileView } from './state.svelte';
+import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
+import { shortName } from '$lib/utils';
+import { mobileState, navigateToEditor, type MobileView } from './state.svelte';
 
 export interface CreatePrompt {
   kind: DraftKind;
@@ -40,6 +47,8 @@ export interface CreatePrompt {
   template?: { pluginId: string; templateId: string };
   /** Pre-filled name, for a template's own default title. */
   initialValue?: string;
+  /** The name of the folder it was for, which is gone. */
+  gone?: string;
 }
 
 export interface CreateOptions {
@@ -100,6 +109,33 @@ export function cancelCreate(): void {
   mobileCreate.prompt = null;
 }
 
+/**
+ * Point what is being created at the nearest folder left, see
+ * `whenFoldersGo`. Where the view has none, the Shared tab, nothing is
+ * created. Returns the folder it was for when that is gone, or null when the
+ * name sheet says so itself.
+ */
+export function leaveGoneTarget(
+  view: 'home' | 'shared',
+  { nearest, nameOf }: FolderWays
+): string | null {
+  const { prompt } = mobileCreate;
+  let left: string | null = null;
+  if (prompt?.parentId) {
+    const parentId = nearest(view, prompt.parentId);
+    if (parentId !== prompt.parentId) {
+      if (parentId || view === 'home') prompt.gone = nameOf(prompt.parentId);
+      else {
+        left = prompt.parentId;
+        mobileCreate.prompt = null;
+      }
+      prompt.parentId = parentId;
+    }
+  }
+  movePickTarget(pendingPdf, { nearest, nameOf });
+  return left;
+}
+
 const SHEET_KEYS = {
   note: ['fab.newNote', 'fab.placeholder.noteTitle'],
   drawing: ['fab.newDrawing', 'fab.placeholder.drawingTitle'],
@@ -107,6 +143,16 @@ const SHEET_KEYS = {
   kanban: ['fab.newKanban', 'fab.placeholder.kanbanTitle'],
   folder: ['fab.newFolder', 'fab.placeholder.folderName']
 } as const;
+
+/** Says that a prompt creates somewhere else than when its sheet opened. */
+export function promptNotice(prompt: CreatePrompt): string | undefined {
+  if (prompt.gone === undefined) return undefined;
+  const folder = prompt.parentId && tree.collectionsById[prompt.parentId];
+  return tUiFormat('fab.folderGone', {
+    gone: shortName(prompt.gone),
+    name: folder ? shortName(folder.name) : tUi('breadcrumb.root.home')
+  });
+}
 
 /** The name sheet's title and placeholder for a prompt. */
 export function promptLabels(prompt: CreatePrompt): {
@@ -176,7 +222,7 @@ export async function commitCreate(name: string): Promise<string | void> {
 // --- PDF import -------------------------------------------------------------
 
 let pdfPicker: HTMLInputElement | null = null;
-let pendingPdf: { parentId: string | null; favourite: boolean } | null = null;
+let pendingPdf: (PickTarget & { favourite: boolean }) | null = null;
 
 /** The layout's hidden file input. Returns the unregister function. */
 export function registerPdfPicker(input: HTMLInputElement): () => void {
@@ -191,7 +237,11 @@ export function startPdfImport(
   options: Pick<CreateOptions, 'favourite'> = {}
 ): void {
   if (!pdfPicker) return;
-  pendingPdf = { parentId, favourite: !!options.favourite };
+  pendingPdf = {
+    view: mobileState.view === 'shared' ? 'shared' : 'home',
+    parentId,
+    favourite: !!options.favourite
+  };
   pdfPicker.value = '';
   pdfPicker.click();
 }
@@ -200,7 +250,9 @@ export async function importPickedPdf(file: File): Promise<void> {
   const target = pendingPdf;
   pendingPdf = null;
   if (!target) return;
-  await importPdfs([file], target.parentId, async (id) => {
+  const parentId = pickedInto(target);
+  if (parentId === undefined) return;
+  await importPdfs([file], parentId, async (id) => {
     if (target.favourite)
       await setNoteFavourite(id, true).catch((err) =>
         toastNameFailure(

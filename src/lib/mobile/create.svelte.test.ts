@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Collection } from '$lib/api';
 import { toasts } from '$lib/components/toast.svelte';
-import { createNoteIn, setNoteFavourite } from '$lib/stores/tree.svelte';
+import { createNoteIn, setNoteFavourite, tree } from '$lib/stores/tree.svelte';
 import {
   commitCreate,
   createTargetFor,
+  leaveGoneTarget,
   mobileCreate,
+  promptNotice,
   startCreate
 } from './create.svelte';
 import { navigateToEditor } from './state.svelte';
@@ -73,6 +75,37 @@ describe('createTargetFor', () => {
 
   it('creates nothing in the trash', () => {
     expect(createTargetFor('trash', null, collections)).toBeNull();
+  });
+});
+
+describe('leaveGoneTarget', () => {
+  afterEach(() => {
+    mobileCreate.prompt = null;
+  });
+  const ways = (left: string | null) => ({
+    nearest: (_: string, id: string) => (id === 'gone' ? left : id),
+    nameOf: (id: string) => id
+  });
+
+  it('points an open name sheet at the folder left, and the sheet says which', () => {
+    tree.collectionsById = collections;
+    startCreate('note', 'gone');
+    expect(leaveGoneTarget('home', ways('home-folder'))).toBeNull();
+    expect(mobileCreate.prompt?.parentId).toBe('home-folder');
+    expect(promptNotice(mobileCreate.prompt!)).toBe(
+      'The folder “gone” is no longer here. This will be created in “home-folder”.'
+    );
+
+    startCreate('note', 'gone');
+    leaveGoneTarget('home', ways(null));
+    expect(mobileCreate.prompt?.parentId).toBeNull();
+    expect(promptNotice(mobileCreate.prompt!)).toContain('in “Notes”');
+  });
+
+  it('closes the sheet where the Shared tab has no folder left', () => {
+    startCreate('note', 'gone');
+    expect(leaveGoneTarget('shared', ways(null))).toBe('gone');
+    expect(mobileCreate.prompt).toBeNull();
   });
 });
 

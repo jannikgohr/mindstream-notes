@@ -373,6 +373,37 @@ describe('FileExplorer when something fails', () => {
     await waitFor(() => expect(createNoteIn).toHaveBeenCalledTimes(2));
   });
 
+  it('takes a name being typed out of a folder that goes', async () => {
+    vi.mocked(createNoteIn).mockResolvedValue('n9');
+    seed([folder('Work', null), folder('Q1', 'Work')], []);
+    await tick();
+    await fireEvent.click(row('Work'));
+    await fireEvent.contextMenu(row('Q1'));
+    await fireEvent.click(
+      await screen.findByRole('menuitem', { name: 'New note' })
+    );
+    const input = await field('Untitled');
+    await fireEvent.input(input, { target: { value: 'Trip' } });
+
+    // A sync takes its folders out, and the field with them.
+    pullProgress.running(true);
+    seed([folder('Q1', 'Work')], []);
+    await fireEvent.blur(input);
+    await new Promise((done) => setTimeout(done));
+    expect(createNoteIn).not.toHaveBeenCalled();
+    seed([folder('Work', null)], []);
+    pullProgress.running(false);
+    await tick();
+    const moved = await field('Trip');
+    expect(toasts.items.map((t) => t.message)).toEqual([
+      'The folder “Q1” is no longer here.'
+    ]);
+    await waitFor(() => expect(document.activeElement).toBe(moved));
+    expect(createNoteIn).not.toHaveBeenCalled();
+    await fireEvent.keyDown(moved, { key: 'Enter' });
+    expect(createNoteIn).toHaveBeenCalledWith('Work', 'Trip', 'markdown');
+  });
+
   it('sends the cursor to the text of a note named with Enter', async () => {
     vi.mocked(createNoteIn).mockResolvedValue('n9');
     const onOpenNote = vi.fn();

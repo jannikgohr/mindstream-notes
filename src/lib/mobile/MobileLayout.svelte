@@ -85,14 +85,17 @@
     commitCreate,
     createTargetFor,
     importPickedPdf,
+    leaveGoneTarget,
     mobileCreate,
     promptLabels,
+    promptNotice,
     registerPdfPicker,
     startCreate,
     startPdfImport
   } from './create.svelte';
   import { subscribeOpenNoteRequest } from '$lib/stores/open-note-intent.svelte';
   import { subscribeShowFolder } from '$lib/stores/show-folder-intent';
+  import { whenFoldersGo } from '$lib/stores/gone-folders.svelte';
   import { nodesForDesktopSource } from '$lib/stores/note-source.svelte';
   import { foldersAbove } from '$lib/components/file-explorer-helpers';
   import { pullSign } from '$lib/sync/pull-progress.svelte';
@@ -106,6 +109,7 @@
   import {
     carryOnInCopy,
     installMobileHistoryNav,
+    leaveGoneFolders,
     mobileState,
     navigateToEditor,
     navigateToFolder,
@@ -185,6 +189,15 @@
       unsubFolders();
       unsubTabViews();
     };
+  });
+
+  whenFoldersGo((ways) => {
+    const { view } = mobileState;
+    const target =
+      view === 'home' || view === 'shared' ? leaveGoneTarget(view, ways) : null;
+    const left = leaveGoneFolders(ways) ?? target;
+    // The name sheet says it, and a toast would lie over its buttons.
+    return mobileCreate.prompt?.gone === undefined ? left : null;
   });
 
   const twoPane = new MediaQuery('(min-width: 720px)', false);
@@ -569,6 +582,7 @@
     placeholder={labels.placeholder}
     initialValue={mobileCreate.prompt.initialValue}
     submitLabel={tUi('fab.submit.create')}
+    notice={promptNotice(mobileCreate.prompt)}
     onSubmit={commitCreate}
     onClose={cancelCreate}
   />

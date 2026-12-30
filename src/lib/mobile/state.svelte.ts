@@ -19,6 +19,7 @@ import { tree } from '$lib/stores/tree.svelte';
 import { setActiveNote, ui } from '$lib/state.svelte';
 import { isTauri } from '$lib/api/core';
 import { writeNativeDeviceUi } from '$lib/native-device-ui.svelte';
+import type { FolderWays } from '$lib/stores/gone-folders.svelte';
 import type { ListPlace } from '$lib/components/row-window.svelte';
 import { readAppStorage, writeAppStorage } from '$lib/storage/app-storage';
 
@@ -294,6 +295,38 @@ export function carryOnInCopy(oldId: string, newId: string): boolean {
   if (ui.activeNoteId !== oldId) return false;
   setActiveNote(newId);
   return true;
+}
+
+/**
+ * Move the list, and every level behind it, out of folders that are gone,
+ * see `whenFoldersGo`. Returns the folder the list was in when it had to
+ * leave it. A note open over or beside the list stays.
+ */
+export function leaveGoneFolders({ nearest }: FolderWays): string | null {
+  const levels = [...backStack, currentBase];
+  const moved = levels.map((level) => {
+    const { view, folderId } = level;
+    if (folderId === null || view === 'favourite') return level;
+    const now = nearest(view, folderId);
+    return now === folderId ? level : { ...level, folderId: now };
+  });
+  if (moved.every((level, i) => level === levels[i])) return null;
+  // Two levels that show the same now are one, or Back would do nothing.
+  const kept = moved.filter(
+    (level, i) =>
+      i === 0 ||
+      (level === levels[i] && moved[i - 1] === levels[i - 1]) ||
+      JSON.stringify(level) !== JSON.stringify(moved[i - 1])
+  );
+  for (let i = kept.length; i < moved.length; i++) releaseEntry();
+  const left = currentBase.folderId;
+  currentBase = kept.pop()!;
+  backStack = kept;
+  if (currentBase.folderId === left) return null;
+  clearMobileBatchSelection();
+  collapseFab();
+  mobileState.currentFolderId = currentBase.folderId;
+  return left;
 }
 
 // True while the popstate handler is invoking an overlay's `close()`.
