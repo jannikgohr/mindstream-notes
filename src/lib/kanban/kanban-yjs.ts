@@ -152,55 +152,142 @@ function setIfChanged(map: Y.Map<unknown>, key: string, next: unknown): void {
   if (!jsonEqual(current, stored)) map.set(key, stored);
 }
 
-function readCard(map: Y.Map<unknown>, index: number): KanbanCardData | null {
-  const id = map.get('id');
-  if (typeof id !== 'string') return null;
-  const rawDeadline = map.get('deadline');
+/**
+ * The stored entries of each id, in the order of the array. Usually one: but
+ * two devices that open a new board before they sync both store its default
+ * lists, and the merged board has each of them twice.
+ */
+function entriesById(
+  arr: Y.Array<Y.Map<unknown>>
+): Map<string, Y.Map<unknown>[]> {
+  const out = new Map<string, Y.Map<unknown>[]>();
+  arr.forEach((map) => {
+    const id = map.get('id');
+    if (typeof id !== 'string') return;
+    const entries = out.get(id);
+    if (entries) entries.push(map);
+    else out.set(id, [map]);
+  });
+  return out;
+}
+
+/** Whether a field was written again or cleared after its entry was made. */
+function rewritten(entry: Y.Map<unknown>, key: string): boolean {
+  const value = entry._map.get(key);
+  return value !== undefined && (value.left !== null || value.deleted);
+}
+
+/**
+ * The value of a field over all entries of an id. One that was changed since
+ * its entry was made comes before one that was not, so a list renamed on
+ * either device keeps its new name. Between two changed ones the entry later
+ * in the array wins, which is the same one on every device.
+ */
+function readField(entries: Y.Map<unknown>[], key: string): unknown {
+  if (entries.length === 1) return entries[0].get(key);
+  const latest = [...entries].reverse();
+  const entry =
+    latest.find((map) => rewritten(map, key)) ??
+    latest.find((map) => map._map.has(key));
+  return entry?.get(key);
+}
+
+/**
+ * Make one entry of those that share an id, with the values the board shows.
+ * Runs before every edit and outside the undo history. Up to 0.5.2 the app
+ * cannot open a board that has an id twice, so the first edit makes it usable
+ * there again. The last entry is the one that stays: devices that know
+ * different entries then never delete all of them between them.
+ */
+function mergeDuplicates(doc: Y.Doc): void {
+  doc.transact(() => {
+    for (const arr of [columnsArray(doc), cardsArray(doc), labelsArray(doc)]) {
+      const extra = new Set<Y.Map<unknown>>();
+      for (const entries of entriesById(arr).values()) {
+        if (entries.length === 1) continue;
+        const keys = new Set(entries.flatMap((map) => [...map._map.keys()]));
+        const last = entries[entries.length - 1];
+        for (const key of keys)
+          setIfChanged(last, key, readField(entries, key));
+        for (const map of entries) if (map !== last) extra.add(map);
+      }
+      for (let i = arr.length - 1; extra.size > 0 && i >= 0; i--)
+        if (extra.delete(arr.get(i))) arr.delete(i, 1);
+    }
+  }, KANBAN_SEED_ORIGIN);
+}
+
+/** Write an edit the user made. */
+function edit(doc: Y.Doc, origin: unknown, change: () => void): void {
+  mergeDuplicates(doc);
+  doc.transact(change, origin);
+}
+
+function readCard(
+  id: string,
+  entries: Y.Map<unknown>[],
+  index: number
+): KanbanCardData {
+  const get = (key: string) => readField(entries, key);
+  const rawDeadline = get('deadline');
   const deadline =
     typeof rawDeadline === 'string' ? new Date(rawDeadline) : undefined;
-  const orderRaw = map.get('order');
+  const orderRaw = get('order');
   return {
     id,
-    label: (map.get('label') as string) ?? '',
-    column: (map.get('column') as string) ?? '',
-    description: map.get('description') as string | undefined,
-    descriptionHtml: map.get('descriptionHtml') as string | undefined,
-    priority: map.get('priority') as number | undefined,
-    progress: map.get('progress') as number | undefined,
+    label: (get('label') as string) ?? '',
+    column: (get('column') as string) ?? '',
+    description: get('description') as string | undefined,
+    descriptionHtml: get('descriptionHtml') as string | undefined,
+    priority: get('priority') as number | undefined,
+    progress: get('progress') as number | undefined,
     deadline:
       deadline && !Number.isNaN(deadline.getTime()) ? deadline : undefined,
-    tags: map.get('tags') as string[] | undefined,
-    users: map.get('users') as string[] | undefined,
-    linkedNoteId: map.get('linkedNoteId') as string | undefined,
+    tags: get('tags') as string[] | undefined,
+    users: get('users') as string[] | undefined,
+    linkedNoteId: get('linkedNoteId') as string | undefined,
     order: typeof orderRaw === 'number' ? orderRaw : index
   };
 }
 
 function readColumn(
-  map: Y.Map<unknown>,
+  id: string,
+  entries: Y.Map<unknown>[],
   index: number
-): KanbanColumnData | null {
-  const id = map.get('id');
-  if (typeof id !== 'string') return null;
-  const orderRaw = map.get('order');
+): KanbanColumnData {
+  const get = (key: string) => readField(entries, key);
+  const orderRaw = get('order');
   return {
     id,
-    label: (map.get('label') as string) ?? '',
-    collapsed: (map.get('collapsed') as boolean | undefined) || undefined,
+    label: (get('label') as string) ?? '',
+    collapsed: (get('collapsed') as boolean | undefined) || undefined,
     order: typeof orderRaw === 'number' ? orderRaw : index
   };
 }
 
-function readLabel(map: Y.Map<unknown>, index: number): KanbanLabelData | null {
-  const id = map.get('id');
-  if (typeof id !== 'string') return null;
-  const orderRaw = map.get('order');
+function readLabel(
+  id: string,
+  entries: Y.Map<unknown>[],
+  index: number
+): KanbanLabelData {
+  const get = (key: string) => readField(entries, key);
+  const orderRaw = get('order');
   return {
     id,
-    label: (map.get('label') as string) ?? '',
-    color: map.get('color') as string | undefined,
+    label: (get('label') as string) ?? '',
+    color: get('color') as string | undefined,
     order: typeof orderRaw === 'number' ? orderRaw : index
   };
+}
+
+/** Each item of an array once, sorted. */
+function readItems<T extends { order: number; id: string }>(
+  arr: Y.Array<Y.Map<unknown>>,
+  read: (id: string, entries: Y.Map<unknown>[], index: number) => T
+): T[] {
+  return [...entriesById(arr)]
+    .map(([id, entries], i) => read(id, entries, i))
+    .sort(byOrder);
 }
 
 /** The order the board shows its lists, cards and labels in. */
@@ -219,24 +306,9 @@ export function byOrder<T extends { order: number; id: string }>(
  * card, or every device that opens the board would write.
  */
 export function readBoardFromYDoc(doc: Y.Doc): KanbanBoard {
-  const columns: KanbanColumnData[] = [];
-  columnsArray(doc).forEach((map, i) => {
-    const col = readColumn(map, i);
-    if (col) columns.push(col);
-  });
-  const cards: KanbanCardData[] = [];
-  cardsArray(doc).forEach((map, i) => {
-    const card = readCard(map, i);
-    if (card) cards.push(card);
-  });
-  const labels: KanbanLabelData[] = [];
-  labelsArray(doc).forEach((map, i) => {
-    const label = readLabel(map, i);
-    if (label) labels.push(label);
-  });
-  columns.sort(byOrder);
-  cards.sort(byOrder);
-  labels.sort(byOrder);
+  const columns = readItems(columnsArray(doc), readColumn);
+  const cards = readItems(cardsArray(doc), readCard);
+  const labels = readItems(labelsArray(doc), readLabel);
   const known = new Set(columns.map((column) => column.id));
   for (const card of cards)
     if (columns.length > 0 && !known.has(card.column))
@@ -271,11 +343,11 @@ export function writeBoardToYDoc(
   origin: unknown = KANBAN_LOCAL_ORIGIN,
   prune = true
 ): void {
-  doc.transact(() => {
+  edit(doc, origin, () => {
     reconcileColumns(doc, board.columns, prune);
     reconcileCards(doc, board.cards, prune);
     reconcileLabels(doc, board.labels ?? [], prune);
-  }, origin);
+  });
 }
 
 /** Additive board write: upsert the given columns, cards and labels, never
@@ -361,12 +433,12 @@ export function placeCardInYDoc(
     (other) => other.column === card.column
   );
   const orders = ordersToPlace(list, card.id, before);
-  doc.transact(() => {
+  edit(doc, origin, () => {
     const stored = indexById(arr).get(card.id);
     if (stored) setIfChanged(stored, 'column', card.column);
     else arr.push([newCard({ ...card, order: 0 })]);
     writeOrders(arr, orders);
-  }, origin);
+  });
 }
 
 /** Put a list before the list `before`, or last when that is null. */
@@ -378,7 +450,7 @@ export function moveColumnInYDoc(
 ): void {
   const orders = ordersToPlace(readBoardFromYDoc(doc).columns, id, before);
   if (orders.size === 0) return;
-  doc.transact(() => writeOrders(columnsArray(doc), orders), origin);
+  edit(doc, origin, () => writeOrders(columnsArray(doc), orders));
 }
 
 /** Change the given fields of a card the board still has. */
@@ -388,12 +460,12 @@ export function updateCardInYDoc(
   fields: Partial<KanbanCardData>,
   origin: unknown = KANBAN_LOCAL_ORIGIN
 ): void {
-  doc.transact(() => {
+  edit(doc, origin, () => {
     const stored = indexById(cardsArray(doc)).get(id);
     if (!stored) return;
     for (const key of CARD_FIELDS)
       if (key in fields) setIfChanged(stored, key, fields[key]);
-  }, origin);
+  });
 }
 
 /** Store the rendered descriptions of `cards`, and nothing else of them. */
@@ -417,12 +489,12 @@ export function updateColumnInYDoc(
   fields: Partial<Pick<KanbanColumnData, 'label' | 'collapsed'>>,
   origin: unknown = KANBAN_LOCAL_ORIGIN
 ): void {
-  doc.transact(() => {
+  edit(doc, origin, () => {
     const stored = indexById(columnsArray(doc)).get(id);
     if (!stored) return;
     for (const key of ['label', 'collapsed'] as const)
       if (key in fields) setIfChanged(stored, key, fields[key]);
-  }, origin);
+  });
 }
 
 /** Remove a single card by id — the only way the live editor deletes a card. */
@@ -432,14 +504,14 @@ export function removeCardFromYDoc(
   origin: unknown = KANBAN_LOCAL_ORIGIN
 ): void {
   const arr = cardsArray(doc);
-  doc.transact(() => {
+  edit(doc, origin, () => {
     for (let i = arr.length - 1; i >= 0; i--) {
       if (arr.get(i).get('id') === id) {
         arr.delete(i, 1);
         break;
       }
     }
-  }, origin);
+  });
 }
 
 /**
@@ -460,7 +532,7 @@ export function removeColumnFromYDoc(
       .cards.filter((card) => card.column === id)
       .map((card) => card.id)
   );
-  doc.transact(() => {
+  edit(doc, origin, () => {
     for (let i = cols.length - 1; i >= 0; i--) {
       if (cols.get(i).get('id') === id) {
         cols.delete(i, 1);
@@ -472,7 +544,7 @@ export function removeColumnFromYDoc(
         if (inColumn.has(cards.get(i).get('id') as string)) cards.delete(i, 1);
       }
     }
-  }, origin);
+  });
 }
 
 /** Remove a board-local label definition by id. Card tag selections are left
@@ -483,14 +555,14 @@ export function removeLabelFromYDoc(
   origin: unknown = KANBAN_LOCAL_ORIGIN
 ): void {
   const arr = labelsArray(doc);
-  doc.transact(() => {
+  edit(doc, origin, () => {
     for (let i = arr.length - 1; i >= 0; i--) {
       if (arr.get(i).get('id') === id) {
         arr.delete(i, 1);
         break;
       }
     }
-  }, origin);
+  });
 }
 
 function reconcileColumns(

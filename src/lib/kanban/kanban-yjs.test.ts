@@ -342,6 +342,141 @@ describe('kanban-yjs cards of a deleted list', () => {
   });
 });
 
+describe('kanban-yjs lists stored twice', () => {
+  const columns = (doc: Y.Doc) =>
+    readBoardFromYDoc(doc).columns.map((column) => column.label);
+  const stored = (doc: Y.Doc, id: string) =>
+    doc
+      .getArray<Y.Map<unknown>>('kanban:columns')
+      .toArray()
+      .filter((column) => column.get('id') === id)
+      .map((column) => column.get('label'));
+  const updates = (doc: Y.Doc) => {
+    const seen = vi.fn();
+    doc.on('update', seen);
+    return seen;
+  };
+
+  /** A new board that two devices open and change before they sync. */
+  function openedApart(
+    first: (doc: Y.Doc) => void,
+    second: (doc: Y.Doc) => void = () => {}
+  ) {
+    const docs = [first, second].map((change, i) => {
+      const doc = new Y.Doc();
+      doc.clientID = i + 1;
+      seedDefaultBoard(doc);
+      change(doc);
+      return doc;
+    });
+    const [one, two] = docs;
+    const sync = () => {
+      Y.applyUpdate(two, Y.encodeStateAsUpdate(one));
+      Y.applyUpdate(one, Y.encodeStateAsUpdate(two));
+    };
+    sync();
+    expect(stored(one, 'todo')).toHaveLength(2);
+    return { one, two, docs, sync };
+  }
+  const rename = (doc: Y.Doc) =>
+    updateColumnInYDoc(doc, 'todo', { label: 'Backlog' });
+  const names = defaultColumns().map((column) => column.label);
+
+  it('shows each once, with what was changed on either device', () => {
+    for (const { docs } of [
+      openedApart(rename, (doc) => {
+        moveColumnInYDoc(doc, 'todo', null);
+        updateColumnInYDoc(doc, 'doing', { collapsed: true });
+      }),
+      openedApart((doc) => {
+        moveColumnInYDoc(doc, 'todo', null);
+        updateColumnInYDoc(doc, 'doing', { collapsed: true });
+      }, rename)
+    ])
+      for (const doc of docs) {
+        const written = updates(doc);
+        expect(columns(doc)).toEqual([names[1], names[2], 'Backlog']);
+        expect(readBoardFromYDoc(doc).columns[0].collapsed).toBe(true);
+        expect(written).not.toHaveBeenCalled();
+      }
+  });
+
+  it('takes one of two names on both devices', () => {
+    const { one, two } = openedApart(rename, (doc) =>
+      updateColumnInYDoc(doc, 'todo', { label: 'Ideas' })
+    );
+    expect(columns(one)).toEqual(['Ideas', names[1], names[2]]);
+    expect(columns(two)).toEqual(columns(one));
+  });
+
+  // Yjs merges a cleared value with the ones before it in a stored state.
+  it('reads a cleared value the same from a stored state', () => {
+    const { one } = openedApart((doc) => {
+      updateColumnInYDoc(doc, 'todo', { collapsed: true });
+      updateColumnInYDoc(doc, 'todo', { collapsed: undefined });
+    });
+    const loaded = new Y.Doc();
+    Y.applyUpdate(loaded, Y.encodeStateAsUpdate(one));
+    const [todo] = readBoardFromYDoc(one).columns;
+    expect(todo.collapsed).toBeUndefined();
+    expect(readBoardFromYDoc(loaded).columns[0]).toEqual(todo);
+  });
+
+  it('renames, moves and deletes both', () => {
+    const { one, two, sync } = openedApart(() => {});
+    rename(one);
+    moveColumnInYDoc(one, 'done', 'todo');
+    removeColumnFromYDoc(one, 'doing', true);
+    sync();
+    for (const doc of [one, two])
+      expect(columns(doc)).toEqual([names[2], 'Backlog']);
+  });
+
+  it('goes back to the name shown before when a rename is undone', () => {
+    const { one } = openedApart(rename);
+    const undo = createKanbanUndoManager(one);
+    updateColumnInYDoc(one, 'todo', { label: 'Ideas' });
+    undo.undo();
+    expect(columns(one)[0]).toBe('Backlog');
+  });
+
+  // Up to 0.5.2 the app cannot open a board that has a list twice.
+  it('stores each once with the next edit, also when both devices edit', () => {
+    const { one, two, sync } = openedApart(rename);
+    place(one, 'a', null);
+    place(two, 'b', null);
+    sync();
+    for (const doc of [one, two]) {
+      expect(stored(doc, 'todo')).toEqual(['Backlog']);
+      expect(columns(doc)).toEqual(['Backlog', names[1], names[2]]);
+      expect(cardIds(doc)).toBe('a b');
+    }
+  });
+
+  it('keeps every list when each of three devices has seen two copies', () => {
+    const seeds = [1, 2, 3].map((client) => {
+      const doc = new Y.Doc();
+      doc.clientID = client;
+      seedDefaultBoard(doc);
+      return Y.encodeStateAsUpdate(doc);
+    });
+    const devices = [
+      [0, 1],
+      [1, 2],
+      [0, 2]
+    ].map((seen, i) => {
+      const doc = new Y.Doc();
+      for (const seed of seen) Y.applyUpdate(doc, seeds[seed]);
+      place(doc, `card ${i}`, null);
+      return Y.encodeStateAsUpdate(doc);
+    });
+    const merged = new Y.Doc();
+    for (const device of devices) Y.applyUpdate(merged, device);
+    expect(columns(merged)).toEqual(names);
+    expect(stored(merged, 'todo')).toHaveLength(1);
+  });
+});
+
 describe('kanban-yjs single edits', () => {
   it('changes only the fields it is given, on what is still there', () => {
     const doc = new Y.Doc();
