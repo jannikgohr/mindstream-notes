@@ -291,3 +291,30 @@ fn a_trashed_folder_stays_until_a_sync_has_brought_all_its_notes() {
         assert_eq!(left, 0);
     }
 }
+
+const DAY_MS: i64 = 86_400_000;
+
+fn with_clock_off<T>(days: i64, act: impl FnOnce() -> T) -> T {
+    use mindstream_storage_core::time::CLOCK_OFF_MS;
+    CLOCK_OFF_MS.set(days * DAY_MS);
+    let done = act();
+    CLOCK_OFF_MS.set(0);
+    done
+}
+
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_clock_that_is_ahead_takes_nothing_from_the_trash() {
+    let account = signup("trash-ahead");
+    let (a, b) = (Device::new(&account, None), Device::new(&account, None));
+    a.sync();
+    b.trash_note("fresh", 0);
+    b.trash_note("old", 40);
+    b.sync();
+    with_clock_off(60, || {
+        a.sync();
+        assert_eq!(a.sweep(), None);
+    });
+    a.sync();
+    assert_eq!(a.sweep(), Some(1), "the clock is right again");
+}

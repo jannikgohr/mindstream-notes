@@ -545,7 +545,7 @@ pub async fn run(
     // trashed folder with a part of its notes, see `pull::write`. What was
     // taken away then stays away.
     if (shared.complete && !paused) || db.with_conn(trash_retention::get)?.read {
-        retention.confirm(db)?;
+        retention.confirm(db, account.server_date().as_deref())?;
     }
 
     // The account's cursor moves last, and only when everything the list

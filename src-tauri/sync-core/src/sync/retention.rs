@@ -12,6 +12,8 @@ use super::*;
 
 const TRASH_DAYS: &str = "trash_days";
 
+const MOST_OFF_MS: i64 = 24 * 60 * 60 * 1000;
+
 type Record = Map<String, Value>;
 
 /// What a sync knows of the account's value.
@@ -109,11 +111,48 @@ impl Visit {
         Ok(Visit::Read)
     }
 
-    /// The sync went through, so what it knows of the value may be acted on.
-    pub(super) fn confirm(&self, db: &Db) -> AppResult<()> {
+    /// The sync went through, so what it knows of the value may be acted on,
+    /// if this device can tell how old its trash is.
+    pub(super) fn confirm(&self, db: &Db, server_date: Option<&str>) -> AppResult<()> {
+        let now = mindstream_storage_core::time::now_ms();
         match self {
             Visit::Unread => Ok(()),
+            _ if clock_is_off(now, server_date) => {
+                log::warn!("[sync] trash is kept, as this device's clock is not the server's");
+                Ok(db.with_conn(trash_retention::forget_reading)?)
+            }
             _ => Ok(db.with_conn(trash_retention::confirm)?),
+        }
+    }
+}
+
+/// Whether `now` is more than a day from the `Date` header of an answer.
+/// Without a header that can be read the clock is taken as it is.
+fn clock_is_off(now: i64, server_date: Option<&str>) -> bool {
+    server_date
+        .and_then(|date| chrono::DateTime::parse_from_rfc2822(date).ok())
+        .is_some_and(|date| (now - date.timestamp_millis()).abs() > MOST_OFF_MS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clock_more_than_a_day_from_the_servers_is_off() {
+        let date = Some("Sun, 06 Nov 1994 08:49:37 GMT");
+        let now = 784_111_777_000;
+        for (off, is_off) in [
+            (0, false),
+            (MOST_OFF_MS, false),
+            (-MOST_OFF_MS, false),
+            (MOST_OFF_MS + 1, true),
+            (-MOST_OFF_MS - 1, true),
+        ] {
+            assert_eq!(clock_is_off(now + off, date), is_off, "{off}");
+        }
+        for unknown in [None, Some(""), Some("yesterday")] {
+            assert!(!clock_is_off(0, unknown), "{unknown:?}");
         }
     }
 }

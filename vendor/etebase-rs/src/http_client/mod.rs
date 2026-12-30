@@ -1,5 +1,8 @@
 use maybe_async::maybe_async;
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use url::Url;
 
@@ -32,6 +35,20 @@ const SLOWEST_UPLOAD: usize = 64 * 1024;
 /// be uploaded.
 fn timeout_for(bytes: usize) -> Duration {
     TIMEOUT + Duration::from_secs((bytes / SLOWEST_UPLOAD) as u64)
+}
+
+/// The `Date` of the newest answer.
+#[derive(Default)]
+struct LastDate(Mutex<Option<String>>);
+
+impl LastDate {
+    fn note(&self, headers: &reqwest::header::HeaderMap) {
+        let date = headers
+            .get(reqwest::header::DATE)
+            .and_then(|date| date.to_str().ok())
+            .map(str::to_owned);
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = date;
+    }
 }
 
 /// The network client to use to interact with the Etebase server
@@ -149,6 +166,12 @@ impl Client {
     /// ```
     pub fn server_url(&self) -> &Url {
         &self.api_base
+    }
+
+    /// See [`Account::server_date`](crate::Account::server_date).
+    pub(crate) fn server_date(&self) -> Option<String> {
+        let date = &self.imp.last_date.0;
+        date.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     #[maybe_async]
