@@ -6,6 +6,7 @@ import {
   waitFor
 } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
+import { setMode } from 'mode-watcher';
 import { tick } from 'svelte';
 import * as Y from 'yjs';
 import { KanbanStore } from '@svar-ui/kanban-store';
@@ -47,6 +48,7 @@ afterEach(() => {
   cleanup();
   stored.state = [];
   toasts.items = [];
+  setMode('light');
   vi.restoreAllMocks();
 });
 
@@ -192,6 +194,12 @@ it('keeps a new label on the open card, and an undo takes it off', async () => {
   expect(remove()).toBeNull();
   await fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
   await waitFor(() => expect(remove()).toBeTruthy());
+
+  await fireEvent.click(remove()!);
+  await fireEvent.focus(labels);
+  expect(
+    screen.getByRole('button', { name: 'Delete unused label Groceries' })
+  ).toBeTruthy();
 });
 
 it('shows the board as it is while a list is dragged', async () => {
@@ -208,6 +216,18 @@ it('shows the board as it is while a list is dragged', async () => {
   expect(collapsed()).toBe(1);
   await fireEvent.pointerCancel(window, { pointerId: 1 });
   expect(collapsed()).toBe(1);
+});
+
+it('keeps a deleted card away when the theme changes', async () => {
+  const { container } = await openCard();
+  await fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(screen.queryByText('Buy milk')).toBeNull());
+  const themed = container.querySelector('.kanban-scope');
+  setMode('dark');
+  await waitFor(() =>
+    expect(container.querySelector('.kanban-scope')).not.toBe(themed)
+  );
+  expect(screen.queryByText('Buy milk')).toBeNull();
 });
 
 it('writes a place only for the card that is moved or added', async () => {

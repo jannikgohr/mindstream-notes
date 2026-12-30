@@ -233,19 +233,29 @@
   /** Board props handed to the widget. Local card edits are not in it, so ask
    *  the doc what a list or label holds before deleting it. */
   let board = $state<KanbanBoard>({ columns: [], cards: [] });
-  // svar reads its words once at mount, so a language change remounts the
-  // widget, which then starts from `board`. That lags local edits, so read it
-  // from the doc first. The app's own words can arrive after the language.
+  // svar reads its words once at mount, so a change of the language or theme
+  // remounts the widget, which then starts from `board`. That lags local edits,
+  // so read it from the doc first. The app's own words can arrive after the
+  // language.
   let widgetLanguage = $state(i18n.language);
   let newCardLabel = $state(tUi('editor.kanban.newCard'));
+  const modeTheme = $derived($mode === 'dark' ? WillowDark : Willow);
+  let ThemeComponent = $state.raw(untrack(() => modeTheme));
   $effect(() => {
     const language = i18n.language;
     const label = tUi('editor.kanban.newCard');
-    const current = untrack(() => [widgetLanguage, newCardLabel]);
-    if (language === current[0] && label === current[1]) return;
+    const theme = modeTheme;
+    const same = untrack(
+      () =>
+        language === widgetLanguage &&
+        label === newCardLabel &&
+        theme === ThemeComponent
+    );
+    if (same) return;
     if (yDoc) board = readBoardFromYDoc(yDoc);
     widgetLanguage = language;
     newCardLabel = label;
+    ThemeComponent = theme;
   });
   let mobile = $state(false);
   let mobileActiveColumnId = $state<string | null>(null);
@@ -324,12 +334,20 @@
       .sort((a, b) => a.label.localeCompare(b.label));
   });
 
+  /** Counts the changes to the doc, which `board` does not show all of. */
+  let docChanges = $state(0);
+  const storedCards = $derived.by(() => {
+    void docChanges;
+    return yDoc ? readBoardFromYDoc(yDoc).cards : [];
+  });
+  /** As text, so that the form of the open card gets new label options when
+   *  the labels in use change and not with every key. */
+  const usedLabels = $derived(
+    JSON.stringify([...new Set(storedCards.flatMap((card) => card.tags ?? []))])
+  );
   const labelOptions = $derived.by<KanbanLabelOption[]>(() => {
     const labels = new Map<string, KanbanLabelOption>();
-    const usedLabelIds = new Set<string>();
-    for (const card of board.cards) {
-      for (const id of card.tags ?? []) usedLabelIds.add(id);
-    }
+    const usedLabelIds = new Set<string>(JSON.parse(usedLabels));
     for (const label of board.labels ?? []) {
       labels.set(label.id, {
         id: label.id,
@@ -338,10 +356,8 @@
         unused: !usedLabelIds.has(label.id)
       });
     }
-    for (const card of board.cards) {
-      for (const id of card.tags ?? []) {
-        if (!labels.has(id)) labels.set(id, { id, label: id });
-      }
+    for (const id of usedLabelIds) {
+      if (!labels.has(id)) labels.set(id, { id, label: id });
     }
     return [...labels.values()].sort((a, b) => a.label.localeCompare(b.label));
   });
@@ -386,7 +402,6 @@
     }
   ]);
 
-  const ThemeComponent = $derived($mode === 'dark' ? WillowDark : Willow);
   const canUndo = $derived(undoDepth > 0);
   const canRedo = $derived(redoDepth > 0);
   const priorityOptions = $derived(
@@ -405,14 +420,8 @@
     })),
     priorities: priorityOptions
   });
-  /** Counts the changes to the doc, which `board` does not show all of. */
-  let docChanges = $state(0);
-  const searchedCards = $derived.by(() => {
-    void docChanges;
-    return yDoc ? readBoardFromYDoc(yDoc).cards : [];
-  });
   const searchMatchCount = $derived(
-    searchedCards.filter((card) =>
+    storedCards.filter((card) =>
       matchesKanbanSearchFilters(card, searchFilters, searchLookups)
     ).length
   );
@@ -1567,7 +1576,7 @@
                     labels={board.labels ?? []}
                     users={userOptions}
                     matchCount={searchMatchCount}
-                    totalCount={searchedCards.length}
+                    totalCount={storedCards.length}
                     onChange={updateKanbanSearch}
                     onClose={closeKanbanSearch}
                   />
