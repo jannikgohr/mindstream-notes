@@ -31,7 +31,22 @@ describe('redact', () => {
     ['refused token 9f8e7d', 'refused token …'],
     ['password=hunter two\nnext line', 'password= …\nnext line'],
     ['access_token=secretcode', 'access_token= …'],
-    ['recovery ABCD-EF12-GH34-JK56-MN78 refused', 'recovery … refused']
+    ['recovery ABCD-EF12-GH34-JK56-MN78 refused', 'recovery … refused'],
+    ['recovery code ABCD-EFGH refused', 'recovery code …'],
+    ['open file:///home/ann/My%20diary.md failed', 'open file://… failed'],
+    ['wss://n.example/room?ticket=q3x9 closed', 'wss://n.example/room closed'],
+    [
+      'invalid argument: Export path escapes the archive: Family/My diary.md',
+      'invalid argument: Export path escapes the archive: …'
+    ],
+    [
+      'invalid argument: zip: invalid Zip archive: Duplicate filename: My diary.md',
+      'invalid argument: zip: invalid Zip archive: Duplicate filename: …'
+    ],
+    [
+      'unable to open database file: /home/ann/.local/share/notes2/mindstream.db',
+      'unable to open database file: …'
+    ]
   ])('takes secrets and note text out of %s', (raw, safe) => {
     expect(redact(raw)).toBe(safe);
   });
@@ -40,7 +55,7 @@ describe('redact', () => {
     'database error: database or disk is full',
     'push notes: HTTP error 500: Internal server error',
     'server_protocol_too_old',
-    'unable to open database file: /home/ann/.local/share/notes2/mindstream.db'
+    'io error: No such file or directory (os error 2)'
   ])('keeps %s', (raw) => {
     expect(redact(raw)).toBe(raw);
   });

@@ -13,14 +13,18 @@ export interface Problem {
   at: number;
 }
 
-const URLS = /\bhttps?:\/\/[^\s"'<>]+/gi;
+const URLS = /\b[a-z][a-z\d+.-]*:\/\/[^\s"'<>]+/gi;
 /** From the first quote mark of any kind to the last, since a quoted text can
  *  hold more of them, and to the end where the last one was cut off. */
 const QUOTED = /["“”„«»](?:[\s\S]*["“”„«»]|[\s\S]*$)/;
-const CREDENTIALS = [
+/** What names a secret or a file. An exported file is named after its note,
+ *  so the rest of the line goes. */
+const NAMED = [
   /([\w-]*(?:password|passphrase|secret|token|key|authorization|cookie)[\w-]*\s*[=:]).*/gi,
   /\b(bearer|basic)\s.*/gi,
-  /\b(token)\s+(?=\S*\d)\S+/gi
+  /\b(token)\s+(?=\S*\d)\S+/gi,
+  /\b(recovery (?:code|key)s?)\b.*/gi,
+  /(\b\w*(?:path|file|filename|folder|directory)\b[^:\n]*:)\s.*/gi
 ];
 /** Long runs of letters and digits: keys, tokens and ids look like this. */
 const TOKENS = [
@@ -32,14 +36,16 @@ const TOKENS = [
 export function redact(text: string): string {
   let out = text.slice(0, 2000).replace(URLS, (raw) => {
     try {
-      const { origin, pathname } = new URL(raw);
-      return origin + pathname;
+      const { protocol, host, pathname } = new URL(raw);
+      return /^(?:http|ws)s?:$/.test(protocol)
+        ? `${protocol}//${host}${pathname}`
+        : `${protocol}//…`;
     } catch {
       return '…';
     }
   });
   out = out.replace(QUOTED, '"…"');
-  for (const credential of CREDENTIALS) out = out.replace(credential, '$1 …');
+  for (const name of NAMED) out = out.replace(name, '$1 …');
   for (const token of TOKENS) out = out.replace(token, '…');
   return out;
 }
