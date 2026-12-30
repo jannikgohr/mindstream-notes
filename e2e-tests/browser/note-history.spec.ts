@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { boot, fileTree } from './editor-helpers';
+import { boot, fileTree, listItemSettled } from './editor-helpers';
 import { openDetailsPanel } from './details-panel';
 
 /**
@@ -111,11 +111,13 @@ test('marks a ticked task and a changed code block as a whole', async ({
   await editor(page).getByText('Try a graph view').click();
   await page.keyboard.press('End');
   await page.keyboard.press('Enter');
+  await listItemSettled(page);
   await page.keyboard.type('[ ] ');
   await expect(task).toBeVisible();
   await page.keyboard.type('Buy milk');
   await page.keyboard.press('Enter');
   await page.keyboard.press('Enter');
+  await listItemSettled(page);
   await page.keyboard.type('```js ');
   await expect(editor(page).locator('.cm-content')).toBeFocused();
   await page.keyboard.type('let speed = 1');
