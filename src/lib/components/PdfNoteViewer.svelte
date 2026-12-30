@@ -1311,7 +1311,7 @@
         }
         acknowledge();
         markNoteSaved(capturedNoteId);
-        savingState = 'saved';
+        savingState = saveScheduler.pending ? 'pending' : 'saved';
       } catch (err) {
         savingState = 'error';
         throw err;

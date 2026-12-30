@@ -175,6 +175,19 @@ interrupted cleanup cannot resurrect them. Caches refresh generations once per
 request. Old/unpublished generations are retained pending bounded cleanup.
 Malformed manifests or missing referenced files are preserved and refused.
 
+## When an open note is saved
+
+An editor saves once nothing was edited for the chosen delay, 0.8 s by default
+(`save-scheduler.ts`). Someone who types without such a pause would never be
+saved, and only the browser keeps a recovery draft. So a save also comes 3 s
+after the first edit that no save has taken in. A long note takes long to save
+and the typing stops meanwhile, so there the wait is ten times what the last
+save took, up to 10 s.
+
+Such a save can come in the middle of a composition, a drag or a stroke. The one
+after the delay always could. A capture and `beforeFlush` therefore only read
+what the editor shows. Neither makes a history version: edits arm those.
+
 ## Order of changes
 
 Commands that change the vault wait for their turn off the main thread
