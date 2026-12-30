@@ -24,7 +24,14 @@ const {
 }));
 vi.mock('$lib/api/assets', () => ({ uploadDrawingAsset, fetchDrawingAsset }));
 vi.mock('$lib/api/notes', () => ({ loadNote, saveNote }));
-vi.mock('$lib/notes/save-failures.svelte', () => ({ reportClosedUnsaved }));
+vi.mock('$lib/notes/save-failures.svelte', () => ({
+  reportClosedUnsaved,
+  ImageNotStored: class extends Error {
+    constructor(cause: unknown) {
+      super(String(cause), { cause });
+    }
+  }
+}));
 vi.mock('$lib/stores/tree.svelte', () => ({ markNoteSaved: vi.fn() }));
 vi.mock('$lib/api/events', () => ({
   TauriEventName: { SyncCompleted: 'sync-completed' },
@@ -93,6 +100,7 @@ describe('the Excalidraw bridge', () => {
         appState: AppState,
         files: BinaryFiles
       ) => void;
+      const onImageFailed = vi.fn();
       const api = {
         onChange: (listener: typeof changed) => {
           changed = listener;
@@ -111,13 +119,17 @@ describe('the Excalidraw bridge', () => {
         yDoc,
         api,
         noteId: 'note',
-        onUpload
+        onUpload,
+        onImageFailed
       });
       changed([image, gone], {} as AppState, files);
       expect(uploadDrawingAsset).toHaveBeenCalledOnce();
       return {
         yDoc,
         bridge,
+        onImageFailed,
+        change: (elements: ExcalidrawElement[]) =>
+          changed(elements, {} as AppState, files),
         land: () => landed({ id: 'asset', mime_type: 'image/png' }),
         fail: (error: Error) => failed(error)
       };
@@ -205,9 +217,60 @@ describe('the Excalidraw bridge', () => {
       await expect(landed).rejects.toBe(full);
       expect(reportClosedUnsaved).toHaveBeenCalledWith(
         'note',
-        full,
+        expect.objectContaining({ cause: full }),
         expect.any(Function)
       );
+    });
+
+    describe('that cannot be stored', () => {
+      const full = new Error('disk full');
+
+      /** The drawing after its image failed to be stored. */
+      async function failedPaste() {
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        let landed!: Promise<void>;
+        const drawing = paste((upload) => (landed ??= upload));
+        drawing.fail(full);
+        await landed;
+        uploadDrawingAsset.mockClear();
+        uploadDrawingAsset.mockRejectedValue(full);
+        return drawing;
+      }
+
+      it('asks once for a save, which fails until the image is stored', async () => {
+        const { yDoc, bridge, onImageFailed } = await failedPaste();
+        expect(onImageFailed).toHaveBeenCalledOnce();
+        await expect(bridge.storeFailedImages()).rejects.toMatchObject({
+          cause: full
+        });
+        expect(onImageFailed).toHaveBeenCalledOnce();
+
+        uploadDrawingAsset.mockResolvedValue({
+          id: 'asset',
+          mime_type: 'image/png'
+        });
+        await bridge.storeFailedImages();
+        expect(readSceneFromYDoc(yDoc).storedFiles.file).toMatchObject({
+          assetId: 'asset'
+        });
+      });
+
+      it('leaves the drawing saved once the image is deleted', async () => {
+        const { bridge, change } = await failedPaste();
+        const deleted = { ...image, version: 2, isDeleted: true };
+        change([deleted as ExcalidrawElement, gone]);
+        bridge.flush();
+        await bridge.storeFailedImages();
+        expect(uploadDrawingAsset).not.toHaveBeenCalled();
+      });
+
+      it('is tried again when the drawing closes, and says so', async () => {
+        const { bridge } = await failedPaste();
+        bridge.destroy();
+        await lateWritesSettled('note');
+        expect(uploadDrawingAsset).toHaveBeenCalledOnce();
+        expect(reportClosedUnsaved).toHaveBeenCalledOnce();
+      });
     });
   });
 

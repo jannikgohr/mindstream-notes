@@ -3,6 +3,7 @@
  * and another try, and a notice for a note that closed before it was saved.
  */
 import { knownRefusal } from '$lib/account/refusal';
+import { toErrorMessage } from '$lib/api/errors';
 import { confirm } from '$lib/components/confirm-dialog.svelte';
 import { onAppSuspend } from '$lib/editor/suspend-flush';
 import {
@@ -18,7 +19,16 @@ import { noteIsGone, noteIsMissing } from './note-is-gone';
 import { currentNoteId } from './replaced-ids';
 import { describeStorageFailure } from './storage-failure';
 
+/** The note itself is saved, but one of its pictures is not. */
+export class ImageNotStored extends Error {
+  constructor(cause: unknown) {
+    super(toErrorMessage(cause), { cause });
+  }
+}
+
 function reasonOf(error: unknown): string {
+  if (error instanceof ImageNotStored)
+    return `${tUi('editor.saveFailed.image')} ${reasonOf(error.cause)}`;
   return (
     knownRefusal(error) ??
     describeStorageFailure(error) ??

@@ -1012,6 +1012,7 @@
     "editor.saveFailed.title": "This note isn't saved",
     "editor.saveFailed.stillTitle": "This note still isn't saved",
     "editor.saveFailed.message": "{reason} Your changes are still here. Try again before you close the app.",
+    "editor.saveFailed.image": "One of the pictures couldn't be stored.",
     "editor.saveFailed.unknown": "Something went wrong while saving.",
     "editor.closedUnsaved.title": "“{title}” closed before it was saved",
     "editor.closedUnsaved.message": "{reason} The app keeps your latest changes to it, but only while it runs.",

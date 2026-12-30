@@ -153,9 +153,10 @@ describe('ExcalidrawFileStore', () => {
     await flush();
     expect(store.hasAllRefs(files)).toBe(false);
 
-    // The in-flight guard must have been released so a retry can happen.
+    // onChange keeps firing. Only a save tries again.
     store.ensureUploaded(files);
-    await flush();
+    expect(uploadDrawingAsset).toHaveBeenCalledTimes(1);
+    await store.storeFailed();
     expect(store.hasAllRefs(files)).toBe(true);
     warn.mockRestore();
   });
