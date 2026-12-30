@@ -2153,3 +2153,91 @@ fn a_moved_folder_takes_the_fields_of_an_edit_its_move_stands_over() {
     assert_eq!((space.as_str(), name.as_str()), ("F", "V"));
     assert_eq!(unknown_from_column(stored), unknown);
 }
+
+/// What went along with a moved folder is in it again, once, whichever of the
+/// deletes comes first.
+#[test]
+fn a_moved_folder_gets_back_what_went_along_in_either_order() {
+    for folder_first in [true, false] {
+        let db = device();
+        db.with_conn(|c| {
+            for (id, parent) in [("v", None), ("s", Some("v"))] {
+                c.execute(
+                    "INSERT INTO collections (id, parent_collection_id, name, created, modified,
+                         pushed_rev)
+                     VALUES (?1, ?2, ?1, 1, 1, 1)",
+                    params![id, parent],
+                )?;
+                let uid = format!("old_{id}");
+                mindstream_storage_core::sync_items::live_for_tests(
+                    c,
+                    "collections",
+                    id,
+                    &uid,
+                    "etag",
+                );
+            }
+            Ok(())
+        })
+        .unwrap();
+        for (id, parent) in [("n", "v"), ("m", "s")] {
+            note(&db, id, None, Some(&format!("old_{id}")), false, key(10));
+            file_synced(&db, id, parent);
+        }
+        let mut deletes = vec![
+            ("collections", "v"),
+            ("collections", "s"),
+            ("notes", "n"),
+            ("notes", "m"),
+        ];
+        if !folder_first {
+            deletes.reverse();
+        }
+        for (table, id) in deletes {
+            let fate = Fate {
+                row: Some(id.into()),
+                ..moved_to("F", &format!("new_{id}"), key(20))
+            };
+            db.with_conn(|c| apply_remote_delete(c, table, &format!("old_{id}"), None, &fate))
+                .unwrap();
+        }
+        let left: i64 = db
+            .with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(left, 2, "folder first: {folder_first}");
+
+        let from = |id: &str| Some(at(VAULT, &format!("old_{id}")));
+        for (id, parent) in [("v", "F"), ("s", "v")] {
+            let mut payload = remote_folder(id, Some(parent), id);
+            (payload.came_from, payload.order) = (from(id), key(20));
+            claim_folder(&db, payload, &format!("new_{id}"), "etag", Some("F"), true).unwrap();
+        }
+        for (id, parent) in [("n", "v"), ("m", "s")] {
+            let mut payload = item(id, Some("F"), from(id), key(20));
+            payload.parent_folder_id = Some(parent.into());
+            assert!(pull(&db, &payload, &format!("new_{id}"), Some("F")));
+        }
+        db.with_conn_mut(follow_parent_space).unwrap();
+        db.with_conn_mut(|c| finish_waiting(c, true)).unwrap();
+
+        let rows: Vec<String> = db
+            .with_conn(|c| {
+                let mut stmt = c.prepare(
+                    "SELECT id || ' in ' || parent_collection_id || ' of ' || space_id
+                       FROM collections WHERE id IN ('v', 's')
+                     UNION ALL
+                     SELECT id || ' in ' || parent_collection_id || ' of ' || space_id FROM notes
+                      ORDER BY 1",
+                )?;
+                let rows = stmt.query_map([], |r| r.get(0))?;
+                Ok(rows.collect::<rusqlite::Result<_>>()?)
+            })
+            .unwrap();
+        assert_eq!(
+            rows,
+            ["m in s of F", "n in v of F", "s in v of F", "v in F of F"],
+            "folder first: {folder_first}"
+        );
+        assert!(queued(&db).is_empty());
+    }
+}
