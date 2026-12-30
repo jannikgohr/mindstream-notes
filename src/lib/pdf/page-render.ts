@@ -21,6 +21,7 @@ import type {
   PdfRect,
   PdfSignatureSnapshot
 } from '$lib/pdf/types';
+import { showStoredFormValues } from './form-values';
 import { createPageOverlays } from './page-overlays';
 import {
   DRAW_KICKOFF_DELAY_MS,
@@ -352,6 +353,7 @@ export function createPageRenderer(ctx: PageRenderContext) {
         enableSelectionRendering: true
       });
       pendingPageView = nextPageView;
+      showStoredFormValues(page, doc.annotationStorage);
       nextPageView.setPdfPage(page);
       try {
         await nextPageView.draw();
