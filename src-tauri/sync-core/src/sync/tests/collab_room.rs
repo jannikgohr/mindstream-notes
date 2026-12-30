@@ -89,3 +89,48 @@ fn a_note_of_an_unknown_version_has_no_room() {
     .unwrap();
     assert_eq!(room_of(&db, "n").unwrap(), None);
 }
+
+/// The key a sync learned is kept once the sync is over. One that is cut off
+/// after the pull has written a moved note's new item, whose key is another:
+/// the room of the note must not be entered with the old one, which nobody
+/// else in it has.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_moved_notes_room_opens_with_its_new_key_after_a_sync_that_was_cut_off() {
+    use super::quarantine::{move_note, new_note, shared_space, signup};
+    let (account, username) = signup("room-key");
+    let seal = room_keys::Seal::from_session_secret(&[9; 32]).unwrap();
+    let sync = |db: &Db| {
+        run(db, &account, Some(&username), Some(&seal), &|_| {})
+            .map(|mut delta| {
+                room_keys::keep(db, Some(&seal), std::mem::take(&mut delta.room_keys)).unwrap();
+            })
+            .map_err(|_| "cut off")
+    };
+    let room = |db: &Db| {
+        let (collection, item) = room_of(db, "n").unwrap().unwrap();
+        let info = room_info(db, &account, Some(&seal), "n", collection, item)
+            .unwrap()
+            .unwrap();
+        (info.item, info.key_b64)
+    };
+    let here = open_memory_for_tests();
+    let there = open_memory_for_tests();
+    shared_space(&here, &account, &username, "s-root");
+    new_note(&here, "n");
+    sync(&here).unwrap();
+    sync(&there).unwrap();
+    assert_eq!(room(&here), room(&there));
+
+    move_note(&here, "n", Some("s-root"));
+    sync(&here).unwrap();
+    new_note(&there, "unsent");
+    limit_bodies(Some((0, Refusal::Cut)));
+    assert_eq!(sync(&there), Err("cut off"));
+    limit_bodies(None);
+    assert_eq!(room(&here), room(&there));
+
+    // And once the move is long done.
+    sync(&there).unwrap();
+    assert_eq!(room(&here), room(&there));
+}

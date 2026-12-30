@@ -9,9 +9,10 @@
 //!
 //! Now a sync keeps it, in a table of its own, sealed. Opening a note reads
 //! it there and asks the server for the ticket alone.
-//! A push can reuse it too, when the sealed item uid and revision match
-//! the server's current revision. Older entries without that binding still
-//! open rooms, but a push fetches their content to learn the current key.
+//! The item and the revision it came with are sealed with it, and it counts
+//! for those alone: a note that moved has another item with another key, and
+//! a sync that was cut off may have written the one and not kept the other.
+//! A push reuses it on the same terms.
 //!
 //! **What seals it.** The system's keystore already holds one secret for
 //! the signed-in session, the one the saved session is encrypted under. The
@@ -223,21 +224,8 @@ pub fn store(conn: &Connection, seal: &Seal, note_id: &str, key: &[u8]) -> AppRe
         .execute(params![note_id, sealed])?)
 }
 
-/// The key kept for a note, if there is one and this session can open it.
-pub fn load(conn: &Connection, seal: &Seal, note_id: &str) -> AppResult<Option<Vec<u8>>> {
-    Ok(load_sealed(conn, seal, note_id)?.and_then(|bytes| {
-        // Older caches and keys fetched just to open a room have no
-        // revision. They still open rooms, but cannot shortcut a push.
-        if bytes.len() == 32 {
-            Some(bytes)
-        } else {
-            rmp_serde::from_slice::<RevisionKey>(&bytes)
-                .ok()
-                .map(|entry| entry.key)
-        }
-    }))
-}
-
+/// The key kept for a note at the revision `etag` of its item `uid`, if there
+/// is one and this session can open it.
 pub(super) fn load_revision(
     conn: &Connection,
     seal: &Seal,
@@ -291,6 +279,17 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    /// What a sync that learned `key` keeps, and what is read back.
+    fn learn(conn: &Connection, seal: &Seal, id: &str, key: &[u8]) -> AppResult<usize> {
+        let mut learned = Learned::default();
+        learned.note(id, key, "uid", "etag");
+        learned.store(conn, seal)
+    }
+
+    fn load(conn: &Connection, seal: &Seal, id: &str) -> AppResult<Option<Vec<u8>>> {
+        load_revision(conn, seal, id, "uid", "etag")
     }
 
     fn stored(db: &Db, id: &str) -> Option<Vec<u8>> {
@@ -367,7 +366,7 @@ mod tests {
 
         db.with_conn(|conn| {
             assert_eq!(load(conn, &seal, "note_a")?, None);
-            assert_eq!(store(conn, &seal, "note_a", &KEY)?, 1);
+            assert_eq!(learn(conn, &seal, "note_a", &KEY)?, 1);
             assert_eq!(load(conn, &seal, "note_a")?.as_deref(), Some(&KEY[..]));
             Ok(())
         })
@@ -378,7 +377,7 @@ mod tests {
 
         // A newer key takes the older one's place.
         db.with_conn(|conn| {
-            store(conn, &seal, "note_a", &[9; 32])?;
+            learn(conn, &seal, "note_a", &[9; 32])?;
             assert_eq!(
                 load(conn, &seal, "note_a")?.as_deref(),
                 Some(&[9_u8; 32][..])
@@ -393,7 +392,7 @@ mod tests {
         let db = open_memory_for_tests();
         note(&db, "note_a");
         db.with_conn(|conn| {
-            store(conn, &seal_of(1), "note_a", &KEY)?;
+            learn(conn, &seal_of(1), "note_a", &KEY)?;
             assert_eq!(load(conn, &seal_of(2), "note_a")?, None);
             Ok(())
         })
@@ -492,12 +491,9 @@ mod tests {
                 load_revision(conn, &seal_of(2), "note_a", "item", "revision")?,
                 None
             );
-            assert_eq!(load(conn, &seal, "note_a")?, Some(KEY.to_vec()));
 
-            // A legacy key still opens a room, but has no proof of which
-            // revision it came from and must not be used to replace content.
+            // An older version of the app kept the key alone.
             store(conn, &seal, "note_a", &KEY)?;
-            assert_eq!(load(conn, &seal, "note_a")?, Some(KEY.to_vec()));
             assert_eq!(
                 load_revision(conn, &seal, "note_a", "item", "revision")?,
                 None
