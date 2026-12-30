@@ -169,6 +169,7 @@
       bind:ref={inputEl}
       bind:value
       placeholder={placeholder ?? title}
+      oninput={() => (failure = null)}
       onkeydown={onKeydown}
       readonly={saving}
       autocomplete="off"

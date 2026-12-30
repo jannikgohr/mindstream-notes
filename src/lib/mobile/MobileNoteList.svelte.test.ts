@@ -326,11 +326,15 @@ describe('MobileNoteList when something fails', () => {
     expect((await screen.findByRole('alert')).textContent?.trim()).toBe(
       "Couldn't rename to “final”: disk I/O error"
     );
-    expect(screen.getByDisplayValue('final')).toBeTruthy();
+    // The reason was for that name.
+    await fireEvent.input(screen.getByDisplayValue('final'), {
+      target: { value: 'final 2' }
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
 
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await vi.waitFor(() =>
-      expect(screen.queryByDisplayValue('final')).toBeNull()
+      expect(screen.queryByDisplayValue('final 2')).toBeNull()
     );
   });
 });

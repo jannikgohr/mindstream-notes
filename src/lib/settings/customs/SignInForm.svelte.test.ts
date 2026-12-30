@@ -75,6 +75,7 @@ vi.mock('../store.svelte', () => ({
   settingsDialog: { open: false }
 }));
 
+import { emit } from '$lib/api/events';
 import { pendingReveal } from '$lib/account/pending-reveal.svelte';
 import { runSync } from '$lib/sync/runner';
 import SignInForm from './SignInForm.svelte';
@@ -699,6 +700,35 @@ describe('a session that ends during a sync', () => {
     await screen.findByTestId('account-form');
     await tick();
     expect(screen.queryByText(/session expired/)).toBeNull();
+  });
+});
+
+describe('a sync that failed', () => {
+  it('is no longer reported once another one went through', async () => {
+    auth.current = SESSION;
+    vi.mocked(runSync).mockRejectedValueOnce(new Error('server is away'));
+    render(SignInForm);
+    await fireEvent.click(button('Sync now'));
+    expect(await screen.findByText(/server is away/)).toBeTruthy();
+
+    // "Try again" on the notice, or the schedule.
+    await emit('sync-completed', {
+      report: {
+        folders_pulled: 0,
+        folders_pushed: 0,
+        notes_pulled: 2,
+        notes_pushed: 0,
+        assets_pulled: 0,
+        assets_pushed: 0,
+        conflicts_resolved: 0,
+        held_back: 0
+      },
+      notes_pulled_ids: [],
+      assets_pulled_ids: [],
+      tree_changed: false
+    });
+    await tick();
+    expect(screen.queryByText(/server is away/)).toBeNull();
   });
 });
 
