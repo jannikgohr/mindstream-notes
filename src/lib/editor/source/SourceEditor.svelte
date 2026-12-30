@@ -20,6 +20,7 @@
     Compartment,
     EditorState,
     Annotation,
+    Transaction,
     type Extension
   } from '@codemirror/state';
   import {
@@ -45,6 +46,7 @@
     restoreSourceUndo,
     type SourceUndoJSON
   } from './source-undo';
+  import { editorText, lineChanges, trimmed } from './text-changes';
 
   interface Props {
     /** Read once on mount to seed the document with the current markdown. */
@@ -111,6 +113,7 @@
    *  doesn't report it back as a user edit (which would loop). */
   const External = Annotation.define<boolean>();
 
+  const historyComp = new Compartment();
   const readonlyComp = new Compartment();
   const tabComp = new Compartment();
   const languageComp = new Compartment();
@@ -341,7 +344,7 @@
   function baseExtensions(undoHistory: Extension): Extension[] {
     return [
       lineNumbers(),
-      undoHistory,
+      historyComp.of(undoHistory),
       languageComp.of(sourceLanguageExtensions(language)),
       syntaxHighlighting(highlight),
       theme,
@@ -434,46 +437,31 @@
   });
 
   /**
-   * Reconcile the document to `text` as a document-originated change.
+   * Reconcile the document to `next` as a document-originated change.
    *
-   * No-op when the text already matches. Otherwise we compute a MINIMAL diff
-   * (shared prefix + suffix, replace only the middle) rather than replacing the
-   * whole document. A full replace would reset the caret and scroll position on
-   * every reconcile / remote echo; a localized change lets CodeMirror map the
-   * existing selection through it, so the caret and viewport stay put.
+   * Only the text that differs is replaced. A full replace would reset the
+   * caret and scroll position on every reconcile; localized changes let
+   * CodeMirror map the existing selection through them. Undo leaves them
+   * alone unless `undoable`: they are not what was typed here.
    */
-  export function setText(text: string): void {
+  export function setText(next: string, { undoable = false } = {}): void {
     if (!view) return;
+    const text = editorText(next);
     const current = view.state.doc.toString();
     if (current === text) return;
-    const curLen = current.length;
-    const nextLen = text.length;
-    // Longest common prefix.
-    let start = 0;
-    const maxStart = Math.min(curLen, nextLen);
-    while (
-      start < maxStart &&
-      current.charCodeAt(start) === text.charCodeAt(start)
-    ) {
-      start++;
-    }
-    // Longest common suffix (not overlapping the prefix).
-    let endCur = curLen;
-    let endNext = nextLen;
-    while (
-      endCur > start &&
-      endNext > start &&
-      current.charCodeAt(endCur - 1) === text.charCodeAt(endNext - 1)
-    ) {
-      endCur--;
-      endNext--;
-    }
+    const undo = undoable ? null : captureUndo();
     view.dispatch({
-      // No explicit selection: CodeMirror maps the current selection through
-      // this localized change, preserving the caret.
-      changes: { from: start, to: endCur, insert: text.slice(start, endNext) },
-      annotations: External.of(true)
+      changes: lineChanges(current, text).changes.map((change) =>
+        trimmed(current, change)
+      ),
+      annotations: [External.of(true), Transaction.addToHistory.of(undoable)]
     });
+    if (!undo) return;
+    // CodeMirror would keep steps that mix with the new text. Its history
+    // can only be set where the field is added.
+    const left = restoreSourceUndo(undo, text);
+    view.dispatch({ effects: historyComp.reconfigure([]) });
+    view.dispatch({ effects: historyComp.reconfigure(left) });
   }
 
   /** Immediately fire a pending debounced `onInput`. */

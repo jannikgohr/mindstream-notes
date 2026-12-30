@@ -141,7 +141,7 @@
   let editorRegionEl: HTMLDivElement | null = $state(null);
   let previewIframe: HTMLIFrameElement | null = $state(null);
   let sourceEditor = $state<{
-    setText: (text: string) => void;
+    setText: (text: string, options?: { undoable?: boolean }) => void;
     flush: () => void;
     captureUndo: () => SourceUndoJSON | null;
     focusEnd: () => void;
@@ -340,7 +340,7 @@
     if (isReadOnly) throw new Error(tUi('history.restoreReadOnly'));
     source = snapshot;
     // `setText` is tagged External, so it doesn't echo back as a user edit.
-    sourceEditor?.setText(snapshot);
+    sourceEditor?.setText(snapshot, { undoable: true });
     void saveScheduler.saveNow().catch((error) => {
       console.error('[plugin-note] save failed', error);
     });

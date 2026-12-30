@@ -1,5 +1,7 @@
 import { cleanup, render } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { redoSource, undoSource } from './plugin-source-actions';
+import { isolateHistory } from '@codemirror/commands';
 import SourceEditor from './SourceEditor.svelte';
 
 beforeEach(() => {
@@ -38,4 +40,63 @@ it('hands over what was typed right before it closes', () => {
   component.getView()!.dispatch({ changes: { from: 0, insert: 'last' } });
   unmount();
   expect(onInput.mock.calls).toEqual([['last']]);
+});
+
+it('undoes what was typed here, not what a sync brought', () => {
+  const { component } = render(SourceEditor, {
+    props: { getInitialText: () => 'one\ntwo\nthree', onInput: vi.fn() }
+  });
+  const view = component.getView()!;
+  view.dispatch({ changes: { from: 7, insert: ' mine' } });
+  component.setText('one theirs\ntwo mine\nthree theirs');
+  undoSource(view);
+  expect(view.state.doc.toString()).toBe('one theirs\ntwo\nthree theirs');
+  undoSource(view);
+  expect(view.state.doc.toString()).toBe('one theirs\ntwo\nthree theirs');
+  redoSource(view);
+  expect(view.state.doc.toString()).toBe('one theirs\ntwo mine\nthree theirs');
+});
+
+it.each([
+  ['', false],
+  [' in an editor opened again', true]
+])('does not mix an undone word with a synced one%s', (_, again) => {
+  const props = { getInitialText: () => 'dog\nend', onInput: vi.fn() };
+  const first = render(SourceEditor, { props });
+  let { component } = first;
+  let view = component.getView()!;
+  view.dispatch({ changes: { from: 0, to: 3, insert: 'cat' } });
+  view.dispatch({
+    changes: { from: 7, insert: '!' },
+    annotations: isolateHistory.of('full')
+  });
+  if (again) {
+    const kept = component.captureUndo();
+    first.unmount();
+    ({ component } = render(SourceEditor, {
+      props: {
+        ...props,
+        getInitialText: () => 'cat\nend!',
+        getInitialUndo: () => kept
+      }
+    }));
+    view = component.getView()!;
+  }
+  component.setText('fox\nend!');
+  undoSource(view);
+  undoSource(view);
+  expect(view.state.doc.toString()).toBe('fox\nend');
+  view.dispatch({ changes: { from: 7, insert: '?' } });
+  undoSource(view);
+  expect(view.state.doc.toString()).toBe('fox\nend');
+});
+
+it('undoes a version that was brought back', () => {
+  const { component } = render(SourceEditor, {
+    props: { getInitialText: () => 'now', onInput: vi.fn() }
+  });
+  const view = component.getView()!;
+  component.setText('before', { undoable: true });
+  undoSource(view);
+  expect(view.state.doc.toString()).toBe('now');
 });
