@@ -772,7 +772,10 @@
               "scope": "D",
               "type": "toggle",
               "default": true,
-              "platforms": ["desktop"]
+              "showIf": {
+                "id": "about.updateScanAvailable",
+                "equals": true
+              }
             },
             {
               "id": "about.checkUpdates",

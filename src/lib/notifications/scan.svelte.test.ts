@@ -2,20 +2,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const {
   isTauri,
-  isMobile,
   getSettingValue,
   checkForAvailableUpdate,
   installAvailableUpdate
 } = vi.hoisted(() => ({
   isTauri: vi.fn(),
-  isMobile: vi.fn(),
   getSettingValue: vi.fn(),
   checkForAvailableUpdate: vi.fn(),
   installAvailableUpdate: vi.fn()
 }));
 
 vi.mock('$lib/api/core', () => ({ isTauri }));
-vi.mock('$lib/platform', () => ({ isMobile }));
 vi.mock('$lib/settings/store.svelte', () => ({ getSettingValue }));
 vi.mock('$lib/updater', () => ({
   checkForAvailableUpdate,
@@ -30,27 +27,21 @@ import {
 } from './store.svelte';
 
 beforeEach(() => {
+  localStorage.clear();
   notificationState.items = [];
   notificationState.updateScanPending = false;
   isTauri.mockReset().mockReturnValue(true);
-  isMobile.mockReset().mockReturnValue(false);
   getSettingValue.mockReset().mockReturnValue(true);
   checkForAvailableUpdate.mockReset().mockResolvedValue(null);
   installAvailableUpdate.mockReset().mockResolvedValue(undefined);
 });
 
-describe('scanForUpdateNotifications (Tauri desktop)', () => {
+describe('scanForUpdateNotifications (Tauri)', () => {
   it('does nothing when the scan-for-updates setting is off', async () => {
     getSettingValue.mockReturnValue(false);
     await scanForUpdateNotifications(true);
     expect(checkForAvailableUpdate).not.toHaveBeenCalled();
     expect(notificationState.updateScanPending).toBe(false);
-  });
-
-  it('skips on mobile even inside Tauri', async () => {
-    isMobile.mockReturnValue(true);
-    await scanForUpdateNotifications(true);
-    expect(checkForAvailableUpdate).not.toHaveBeenCalled();
   });
 
   it('clears stale update notifications when nothing is available', async () => {
@@ -147,6 +138,28 @@ describe('scanForUpdateNotifications (Tauri desktop)', () => {
       'update:1.2.0'
     ]);
     expect(shownNotifications()).toHaveLength(1);
+  });
+
+  it('keeps a dismissed offer hidden after a restart, but not a newer one', async () => {
+    const offer = (version: string) => ({
+      version,
+      currentVersion: '1.0.0',
+      update: {}
+    });
+    const restart = async () => {
+      vi.resetModules();
+      const store = await import('./store.svelte');
+      await store.scanForUpdateNotifications(true);
+      return store.shownNotifications().map((item) => item.id);
+    };
+    checkForAvailableUpdate.mockResolvedValue(offer('1.1.0'));
+    await scanForUpdateNotifications(true);
+    dismissNotification('update:1.1.0');
+
+    expect(await restart()).toEqual([]);
+
+    checkForAvailableUpdate.mockResolvedValue(offer('1.2.0'));
+    expect(await restart()).toEqual(['update:1.2.0']);
   });
 
   it('installs the version that is newest at the moment of the click', async () => {

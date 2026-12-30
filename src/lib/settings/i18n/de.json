@@ -2161,7 +2161,7 @@
     },
     "about.scanForUpdates": {
       "label": "Nach Updates suchen",
-      "description": "Prüft beim Start der Desktop-App auf eine neue Mindstream-Notes-Version und zeigt sie als Benachrichtigung an."
+      "description": "Prüft beim Start der App und danach stündlich auf eine neue Mindstream-Notes-Version und zeigt sie als Benachrichtigung an."
     },
     "about.checkUpdates": {
       "label": "Auf Updates prüfen"

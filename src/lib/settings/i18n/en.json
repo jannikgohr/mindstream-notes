@@ -2175,7 +2175,7 @@
     },
     "about.scanForUpdates": {
       "label": "Scan for updates",
-      "description": "Check for a new Mindstream Notes version when the desktop app starts and show it as a notification."
+      "description": "Check for a new Mindstream Notes version when the app starts and every hour while it runs, and show it as a notification."
     },
     "about.checkUpdates": {
       "label": "Check for updates"

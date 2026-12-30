@@ -7,24 +7,16 @@
    * backdrop, Escape) reports back through `onClose` so the menu can
    * collapse the surface and sync the history stack.
    */
-  import { onMount } from 'svelte';
   import { Dialog } from 'bits-ui';
   import { X } from '@lucide/svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
-  import {
-    scanForUpdateNotifications,
-    shownNotifications
-  } from '$lib/notifications/store.svelte';
+  import { shownNotifications } from '$lib/notifications/store.svelte';
   import LazyNotificationWidget from '$lib/notifications/LazyNotificationWidget.svelte';
 
   let { open = false, onClose }: { open?: boolean; onClose: () => void } =
     $props();
 
   const shown = $derived(shownNotifications());
-
-  onMount(() => {
-    void scanForUpdateNotifications();
-  });
 </script>
 
 <Dialog.Root

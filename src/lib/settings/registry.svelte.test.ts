@@ -30,6 +30,7 @@ import { isTauri } from '$lib/api/core';
 
 const dataAction = vi.hoisted(() => vi.fn());
 const checkForUpdatesInteractively = vi.hoisted(() => vi.fn());
+const installSource = vi.hoisted(() => vi.fn());
 
 vi.mock('$lib/api/core', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/api/core')>()),
@@ -53,6 +54,7 @@ vi.mock('$lib/api/desktop-settings', async (importOriginal) => ({
   getDesktopLanguage: vi.fn(),
   setDesktopLanguage: vi.fn()
 }));
+vi.mock('$lib/api/system', () => ({ installSource }));
 vi.mock('./actions/data', () => ({
   DATA_ACTIONS: {
     'open-data-folder': dataAction,
@@ -290,6 +292,31 @@ describe('SETTING_BINDINGS — Tauri (desktop) branches', () => {
     expect(await SETTING_BINDINGS['language.code'].get()).toBe('de');
     expect(setDesktopLanguage).not.toHaveBeenCalled();
     localStorage.clear();
+  });
+});
+
+describe('SETTING_BINDINGS — about.updateScanAvailable', () => {
+  const available = () => SETTING_BINDINGS['about.updateScanAvailable'].get();
+
+  beforeEach(() => mockedIsTauri.mockReturnValue(true));
+
+  it('is always on in the desktop app and off in a browser', async () => {
+    expect(await available()).toBe(true);
+    mockedIsTauri.mockReturnValue(false);
+    expect(await available()).toBe(false);
+  });
+
+  it.each([
+    ['sideload', true],
+    ['google-play', false],
+    ['unknown', false]
+  ])('on a phone installed from %s is %s', async (source, expected) => {
+    Object.defineProperty(window.navigator, 'userAgent', {
+      value: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36',
+      configurable: true
+    });
+    installSource.mockResolvedValue(source);
+    expect(await available()).toBe(expected);
   });
 });
 

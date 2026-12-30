@@ -116,6 +116,7 @@
     navigateToTabView
   } from './state.svelte';
   import { onOpenTabView } from '$lib/plugins/tab-views';
+  import { startUpdateScans } from '$lib/notifications/store.svelte';
   import { onNotesReplaced } from '$lib/sync/replaced-notes';
   import { pushToast } from '$lib/components/toast.svelte';
   import { markStartupShellReady } from '$lib/startup-ready';
@@ -140,6 +141,7 @@
     startPluginJobs();
     // Sweep note history past the user's retention window.
     void pruneHistoryOnStartup();
+    const stopUpdateScans = startUpdateScans();
     // Install the browser-history shim so the Android system back
     // button pops into our `setMobileScreen('home')` path instead of
     // falling through WryActivity's `super.onBackPressed()` (which
@@ -183,6 +185,7 @@
     });
     return () => {
       delete document.documentElement.dataset.shell;
+      stopUpdateScans();
       unsubCopies();
       unsubHistory();
       unsubIntent();

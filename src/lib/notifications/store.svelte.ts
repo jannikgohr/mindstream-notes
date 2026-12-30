@@ -1,11 +1,13 @@
 import { isTauri } from '$lib/api/core';
 import { browserStorageEnabled } from '$lib/browser/commands';
-import { isMobile } from '$lib/platform';
 import { getSettingValue } from '$lib/settings/store.svelte';
+import { readAppStorage, writeAppStorage } from '$lib/storage/app-storage';
 import type { AppNotification, NotificationKind } from './types';
 import type { AvailableUpdate } from '$lib/updater';
 
-export const UPDATE_RESCAN_INTERVAL_MS = 60 * 60 * 1000;
+const UPDATE_RESCAN_INTERVAL_MS = 60 * 60 * 1000;
+/** The id of the last update offer the user dismissed. */
+const DISMISSED_UPDATE_KEY = 'mindstream:dismissed-update:v1';
 
 interface NotificationState {
   items: AppNotification[];
@@ -51,7 +53,10 @@ export function shownNotifications(): AppNotification[] {
 export function dismissNotification(id: string): void {
   const item = notificationState.items.find((item) => item.id === id);
   if (item?.onDismiss) void item.onDismiss();
-  else if (item) item.dismissed = true;
+  else if (item) {
+    item.dismissed = true;
+    if (item.kind === 'update') writeAppStorage(DISMISSED_UPDATE_KEY, id);
+  }
 }
 
 /** Take back a notification that no longer holds. */
@@ -74,7 +79,7 @@ export async function openNotification(id: string): Promise<void> {
 }
 
 export async function scanForUpdateNotifications(force = false): Promise<void> {
-  if (!isTauri() || isMobile()) return;
+  if (!isTauri()) return;
   if (!force && checkedForUpdatesThisSession) return;
   if (getSettingValue('about.scanForUpdates') !== true) return;
 
@@ -103,6 +108,7 @@ export async function scanForUpdateNotifications(force = false): Promise<void> {
         kind: 'update',
         widgetType: 'update',
         createdAt: Date.now(),
+        dismissed: readAppStorage(DISMISSED_UPDATE_KEY) === id,
         data: {
           version: available.version,
           currentVersion: available.currentVersion,
@@ -122,6 +128,16 @@ export async function scanForUpdateNotifications(force = false): Promise<void> {
   } finally {
     notificationState.updateScanPending = false;
   }
+}
+
+/** Scan now and every hour, until the returned function is called. */
+export function startUpdateScans(): () => void {
+  void scanForUpdateNotifications();
+  const rescan = setInterval(
+    () => void scanForUpdateNotifications(true),
+    UPDATE_RESCAN_INTERVAL_MS
+  );
+  return () => clearInterval(rescan);
 }
 
 /** Bumped when the account signs out, so a scan from before drops its
