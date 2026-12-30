@@ -429,6 +429,9 @@
   function applyStoredFormValuesToPdfStorage() {
     if (!pdfDoc || !formValuesMap) return;
     const storage = pdfDoc.annotationStorage;
+    // Restoring a version can take values away.
+    for (const [id] of [...storage])
+      if (!formValuesMap.has(id)) storage.remove(id);
     for (const [id, value] of formValuesMap) {
       storage.setValue(id, clonePdfFormValue(value) ?? value);
     }

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { PDFDocument } from 'pdf-lib';
+import { openDetailsPanel } from './details-panel';
 import { boot, treeItem } from './editor-helpers';
 
 /** A form whose fields all have a value in the file already. */
@@ -202,4 +203,32 @@ test('an annotated export has the new values of a refilled form', async ({
     colors: form.getOptionList('colors').getSelected(),
     city: form.getOptionList('city').getSelected()
   }).toEqual({ ...NEW_VALUES, size: 'medium' });
+});
+
+test('restoring a version shows the values the form had then', async ({
+  page
+}) => {
+  await openDetailsPanel(page);
+  const refresh = page.getByRole('button', { name: 'Refresh history' });
+  await field(page, 'name').fill('first name');
+  await refresh.click();
+  await expect(page.getByText('Note created')).toBeVisible();
+  await refill(page);
+  await refresh.click();
+  await expect(page.getByText('Edited', { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: /Note created/ }).click();
+  await page.getByRole('button', { name: 'Restore this version' }).click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Restore', exact: true })
+    .click();
+  await expect
+    .poll(() => shown(page))
+    .toEqual({ ...FILE_VALUES, name: 'first name' });
+  await page
+    .getByRole('status')
+    .getByRole('button', { name: 'Undo', exact: true })
+    .click();
+  await expect.poll(() => shown(page)).toEqual(NEW_VALUES);
 });
