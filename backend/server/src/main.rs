@@ -1,6 +1,8 @@
+use std::future::Future;
+
 use clap::{Parser, Subcommand};
 use mindstream_server::limits::Entitlements;
-use mindstream_server::{admin, listen_is_loopback, serve, AppState, Config, Role};
+use mindstream_server::{admin, listen_is_loopback, serve, AppState, Config, Role, EXIT_LIMIT};
 
 #[derive(Parser)]
 #[command(name = "mindstream-server", version, about)]
@@ -277,12 +279,35 @@ async fn manage_signup_codes(
     Ok(())
 }
 
-async fn shutdown_signal() {
-    let _ = tokio::signal::ctrl_c().await;
+/// Resolves once the server is told to stop. It listens from the moment it
+/// is called: as the first process of a container the server has to handle
+/// SIGTERM itself, or the system ignores it.
+fn told_to_stop() -> std::io::Result<impl Future<Output = ()>> {
+    #[cfg(unix)]
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    #[cfg(unix)]
+    let terminated = async move {
+        terminate.recv().await;
+    };
+    #[cfg(not(unix))]
+    let terminated = std::future::pending::<()>();
+    Ok(async {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            () = terminated => {}
+        }
+    })
 }
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let runtime = tokio::runtime::Runtime::new()?;
+    let done = runtime.block_on(run());
+    // Dropping the runtime would wait for the disk for as long as it takes.
+    runtime.shutdown_timeout(EXIT_LIMIT);
+    done
+}
+
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -336,10 +361,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                      or a caller inside one can pick the address it is counted under"
                 );
             }
-            let state = AppState::open(cli.config, Role::Serve).await?;
-            let listener = tokio::net::TcpListener::bind(&listen).await?;
+            let mut stop = Box::pin(told_to_stop()?);
+            // Waiting for the database, or for a name to listen on, can take
+            // a while too.
+            let open = async {
+                let state = AppState::open(cli.config, Role::Serve).await?;
+                let listener = tokio::net::TcpListener::bind(&listen).await?;
+                Ok::<_, Box<dyn std::error::Error>>((state, listener))
+            };
+            let (state, listener) = tokio::select! {
+                opened = open => opened?,
+                () = &mut stop => return Ok(()),
+            };
             tracing::info!("listening on {}", listener.local_addr()?);
-            serve(listener, state, shutdown_signal()).await?;
+            serve(listener, state, stop).await?;
         }
     }
     Ok(())

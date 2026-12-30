@@ -216,6 +216,19 @@ docker compose run --rm --no-deps -T --entrypoint tar server xz -C /data < blobs
 docker compose up -d
 ```
 
+## Stopping and restarting
+
+On `docker stop`, or SIGTERM or Ctrl+C without Docker, the server takes no new
+connections and closes live editing and the change feed. Requests already under
+way get eight seconds to finish. The server is gone within ten seconds, the time
+`docker stop` gives it by default, so a compose file needs no
+`stop_grace_period`. Don't set one below ten seconds.
+
+A request that takes longer ends without an answer, or with a `502` from your
+reverse proxy. An upload cut off like that is stored whole or not at all, and the
+app sends it again with its next sync. Apps reconnect by themselves once the
+server is back.
+
 ## Upgrading
 
 The steps are in the

@@ -51,7 +51,7 @@ use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde::Serialize;
 use sqlx::postgres::PgPoolOptions;
-use sqlx::PgPool;
+use sqlx::{Executor, PgConnection, PgPool, Row};
 use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::TraceLayer;
 
@@ -189,9 +189,7 @@ impl AppState {
             Some(dir) => Some(web::WebApp::load(dir).await.map_err(StartError::WebApp)?),
             None => None,
         };
-        let pool = PgPoolOptions::new()
-            .max_connections(config.database_connections)
-            .connect(&config.database_url)
+        let pool = pool(&config.database_url, config.database_connections)
             .await
             .map_err(StartError::Database)?;
         let blobs = match role {
@@ -273,6 +271,25 @@ impl AppState {
         }));
         Ok(state)
     }
+}
+
+async fn pool(url: &str, connections: u32) -> sqlx::Result<PgPool> {
+    PgPoolOptions::new()
+        .max_connections(connections)
+        // sqlx before 0.9.1 loses track of a transaction whose BEGIN was
+        // cancelled, and would hand the connection on with it open. Not
+        // keeping such a connection rolls the transaction back.
+        .after_release(|conn, _| Box::pin(async { Ok(!in_transaction(conn).await?) }))
+        .connect(url)
+        .await
+}
+
+/// Whether a transaction is open on the connection. Time stands still inside
+/// one. In a statement of its own, sent in one message, the two are equal.
+async fn in_transaction(conn: &mut PgConnection) -> sqlx::Result<bool> {
+    conn.fetch_one("SELECT now() <> statement_timestamp()")
+        .await?
+        .try_get(0)
 }
 
 /// The secret key, which only [`Role::Serve`] creates when it is missing.
@@ -547,8 +564,11 @@ pub fn listen_is_loopback(listen: &str) -> bool {
     false
 }
 
-/// Serve until `shutdown` resolves, then let the requests under way finish.
-/// The server's background work runs only while this does.
+pub use edge::EXIT_LIMIT;
+
+/// Serve until `shutdown` resolves. Then send every socket away and let the
+/// requests under way finish, for a few seconds at most. The server's
+/// background work runs only while this does.
 pub async fn serve(
     listener: tokio::net::TcpListener,
     state: AppState,
@@ -580,6 +600,38 @@ pub async fn serve(
     events::listen(&mut background, state.clone());
     edge::forget_idle_callers(&mut background, state.clone());
     chunks::reclaim_blobs_periodically(&mut background, state.clone());
+    let closing = state.clone();
+    let shutdown = async move {
+        shutdown.await;
+        tracing::info!("stopping");
+        closing.hub.stop();
+    };
     edge::serve(listener, router(state), shutdown).await;
+    tracing::info!("stopped");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use futures_util::poll;
+    use sqlx::Connection;
+
+    use super::*;
+
+    /// A request can be dropped at any point, the moment its transaction
+    /// opens included, and the next request gets the same connection.
+    #[tokio::test]
+    async fn a_begin_nobody_waited_for_leaves_no_transaction_behind() {
+        testing::pool().await;
+        let pool = pool(&testing::database_url(), 1).await.unwrap();
+        let mut conn = pool.acquire().await.unwrap();
+        {
+            let mut begin = std::pin::pin!(conn.begin());
+            assert!(poll!(begin.as_mut()).is_pending());
+        }
+        drop(conn);
+
+        let mut conn = pool.acquire().await.unwrap();
+        assert!(!in_transaction(&mut conn).await.unwrap());
+    }
 }

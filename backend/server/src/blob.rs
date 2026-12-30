@@ -13,8 +13,8 @@
 //! filesystem's place without touching them.
 
 use std::io;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::stream::BoxStream;
@@ -56,6 +56,16 @@ pub struct BlobStore {
     store: Arc<dyn ObjectStore>,
     root: PathBuf,
     spare_writes: Arc<Semaphore>,
+    /// Held while a collection's folder is made, see [`BlobStore::make_folder`].
+    making_folder: Arc<Mutex<()>>,
+}
+
+/// Flush which entries a folder has. Only Unix lets a program do that.
+fn flush_folder(folder: &Path) -> io::Result<()> {
+    if cfg!(unix) {
+        std::fs::File::open(folder)?.sync_all()?;
+    }
+    Ok(())
 }
 
 fn failed(err: impl std::error::Error + Send + Sync + 'static) -> io::Error {
@@ -88,11 +98,12 @@ impl BlobStore {
             store: Arc::new(local),
             root,
             spare_writes: Arc::new(Semaphore::new(SPARE_WRITES)),
+            making_folder: Arc::default(),
         })
     }
 
     /// The directory the blobs are kept in.
-    pub fn root(&self) -> &std::path::Path {
+    pub fn root(&self) -> &Path {
         &self.root
     }
 
@@ -223,11 +234,41 @@ impl BlobStore {
             Self::is_blob_key(key),
             "blobs are only ever stored under keys BlobStore::new_key made"
         );
+        self.make_folder(key).await?;
         self.store
             .put(&Key::from(key), PutPayload::from(data))
             .await
             .map(|_| ())
             .map_err(failed)
+    }
+
+    /// Make the folder `key` goes into, unless it is there. The store would
+    /// too, but only the write that makes a folder waits for it to be
+    /// flushed into its parent. Another one finds it there and would finish
+    /// first, so here everyone waits for whoever is making one.
+    async fn make_folder(&self, key: &str) -> io::Result<()> {
+        let root = self.root.clone();
+        let folder = root.join(key).parent().map(Path::to_owned);
+        let making = Arc::clone(&self.making_folder);
+        tokio::task::spawn_blocking(move || {
+            let _alone = making.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(folder) = folder.filter(|folder| !folder.is_dir()) else {
+                return Ok(());
+            };
+            std::fs::create_dir_all(&folder)?;
+            let flushed = folder
+                .ancestors()
+                .skip(1)
+                .take_while(|above| above.starts_with(&root))
+                .try_for_each(flush_folder);
+            if flushed.is_err() {
+                // The next to come must not take it for one that is safe.
+                let _ = std::fs::remove_dir(&folder);
+            }
+            flushed
+        })
+        .await
+        .map_err(io::Error::other)?
     }
 
     /// Read several ranges of one blob, returned in the order asked for.
@@ -454,6 +495,35 @@ mod tests {
             .unwrap();
         assert_eq!(many[0], vec![b"1".to_vec()]);
         assert_eq!(many[1], vec![b"9".to_vec(), b"0".to_vec()]);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Whoever finds a collection's folder there relies on it having been
+    /// flushed into its parent, so one that could not be is not left behind.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn no_write_goes_ahead_in_a_folder_that_was_not_flushed() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = scratch_dir();
+        let store = BlobStore::open(&dir).await.unwrap();
+        let above = dir.join("Ab");
+        std::fs::create_dir(&above).unwrap();
+        let allow =
+            |mode| std::fs::set_permissions(&above, std::fs::Permissions::from_mode(mode)).unwrap();
+        let put_all = || {
+            futures_util::future::join_all((0..8).map(|_| {
+                let store = store.clone();
+                async move { store.put(&BlobStore::new_key("AbCdEf"), vec![7; 10]).await }
+            }))
+        };
+
+        // Folders can be made in it, and it cannot be opened to flush it.
+        allow(0o300);
+        assert!(put_all().await.iter().all(Result::is_err));
+        allow(0o700);
+        assert!(put_all().await.iter().all(Result::is_ok));
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -43,6 +43,9 @@ recovery, so those tests speak the wire format by hand:
 - [`tests/security.rs`](../../backend/server/tests/security.rs) signs its own
   requests with keys it makes up, and plays the authenticator app.
 
+[`tests/stopping.rs`](../../backend/server/tests/stopping.rs) runs the program
+itself and sends it the signal `docker stop` does.
+
 ## Coverage
 
 CI runs the tests under `cargo-llvm-cov` and fails when line coverage drops

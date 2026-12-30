@@ -142,7 +142,8 @@ configured, raise the limit. Under Compose, set `ulimits: nofile:` for the
 `server` service in `compose.override.yml`. Running the binary, use `ulimit -n`,
 or `LimitNOFILE` under systemd.
 
-The server closes a connection on which nothing has moved for two minutes. It
+The server closes a connection on which nothing has moved for two minutes,
+unless it is still working on the request it got there. It
 pings open sockets every 30 seconds, so a live socket never goes quiet, and
 nginx's default 60-second read timeout does not cut one off.
 

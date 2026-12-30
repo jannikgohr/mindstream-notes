@@ -148,6 +148,8 @@ pub enum FeedNews {
 struct Inner {
     rooms: HashMap<RoomKey, HashMap<u32, Peer>>,
     feeds: HashMap<i64, Vec<Feed>>,
+    /// The server is stopping and lets nobody in.
+    stopping: bool,
 }
 
 #[derive(Default)]
@@ -232,6 +234,9 @@ impl Hub {
         format: i64,
     ) -> Result<Joined, u16> {
         let mut inner = self.lock();
+        if inner.stopping {
+            return Err(CLOSE_UNAVAILABLE);
+        }
         let held = inner
             .rooms
             .values()
@@ -453,6 +458,13 @@ impl Hub {
         self.close_sockets(code, |_, _| true);
     }
 
+    /// The server is stopping: close every socket, and any that is still on
+    /// its way in as it gets here.
+    pub fn stop(&self) {
+        self.lock().stopping = true;
+        self.close_all(CLOSE_UNAVAILABLE);
+    }
+
     /// Every session with a socket open, in a room or on the feed, for
     /// checking them against the database after events may have been missed.
     pub fn open_sessions(&self) -> Vec<i64> {
@@ -536,6 +548,9 @@ impl Hub {
         let id = self.next_id();
         let signal = Arc::new(FeedSignal::default());
         let mut inner = self.lock();
+        if inner.stopping {
+            return Err(CLOSE_UNAVAILABLE);
+        }
         let feeds = inner.feeds.entry(account_id).or_default();
         let of_session = feeds
             .iter()
