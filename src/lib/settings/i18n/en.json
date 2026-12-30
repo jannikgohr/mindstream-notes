@@ -969,6 +969,7 @@
     "hotkeys.command.editor.pdf.zoomOut": "Zoom out",
     "hotkeys.command.editor.pdf.toggleZoomMenu": "Choose zoom",
     "hotkeys.command.editor.pdf.zoomIn": "Zoom in",
+    "editor.link.openFailed": "Couldn't open the link “{address}”. This device may have no app for it.",
     "editor.toolbar.label": "Formatting",
     "editor.mode.label": "Editor view mode",
     "editor.mode.wysiwyg": "WYSIWYG",
