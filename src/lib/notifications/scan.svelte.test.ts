@@ -27,6 +27,7 @@ import {
 } from './store.svelte';
 
 beforeEach(() => {
+  localStorage.clear();
   notificationState.items = [];
   notificationState.updateScanPending = false;
   isTauri.mockReset().mockReturnValue(true);
@@ -137,6 +138,28 @@ describe('scanForUpdateNotifications (Tauri)', () => {
       'update:1.2.0'
     ]);
     expect(shownNotifications()).toHaveLength(1);
+  });
+
+  it('keeps a dismissed offer hidden after a restart, but not a newer one', async () => {
+    const offer = (version: string) => ({
+      version,
+      currentVersion: '1.0.0',
+      update: {}
+    });
+    const restart = async () => {
+      vi.resetModules();
+      const store = await import('./store.svelte');
+      await store.scanForUpdateNotifications(true);
+      return store.shownNotifications().map((item) => item.id);
+    };
+    checkForAvailableUpdate.mockResolvedValue(offer('1.1.0'));
+    await scanForUpdateNotifications(true);
+    dismissNotification('update:1.1.0');
+
+    expect(await restart()).toEqual([]);
+
+    checkForAvailableUpdate.mockResolvedValue(offer('1.2.0'));
+    expect(await restart()).toEqual(['update:1.2.0']);
   });
 
   it('installs the version that is newest at the moment of the click', async () => {
