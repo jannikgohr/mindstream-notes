@@ -473,6 +473,19 @@ describe('initHotkeys — unset and Crepe-native suppression', () => {
     expect(event.defaultPrevented).toBe(true);
   });
 
+  it("suppresses Milkdown's own inline-code chord once inline code is moved", () => {
+    forceWindowsModKey();
+    const onCommand = vi.fn(() => true);
+    registerMarkdownListener(onCommand);
+    teardownHotkeys = initHotkeys();
+    hotkeys.bindings['editor.markdown.inlineCode'] = 'mod+j';
+
+    const event = press({ key: 'e', code: 'KeyE', ctrlKey: true });
+
+    expect(onCommand).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(true);
+  });
+
   it('does NOT suppress Crepe natives when no markdown editor is active', () => {
     // The whole point of suppression is to override Crepe's keymap,
     // which only exists inside a markdown editor. If the user is on

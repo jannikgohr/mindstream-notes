@@ -262,6 +262,7 @@ function isBrowserFindChord(e: KeyboardEvent): boolean {
 const CREPE_NATIVE_CHORDS: Record<string, string> = {
   'mod+b': 'editor.markdown.bold',
   'mod+i': 'editor.markdown.italic',
+  'mod+e': 'editor.markdown.inlineCode',
   'mod+z': 'global.undo',
   'mod+shift+z': 'global.redo'
 };
