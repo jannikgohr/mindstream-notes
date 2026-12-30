@@ -565,6 +565,8 @@ pub struct CappedListener {
     inner: TcpListener,
     gate: Arc<Gate>,
     trusted: Vec<IpNet>,
+    /// How long a connection may go quiet.
+    idle: Duration,
 }
 
 impl CappedListener {
@@ -573,6 +575,7 @@ impl CappedListener {
             inner,
             gate,
             trusted,
+            idle: IDLE_CONNECTION,
         }
     }
 }
@@ -596,7 +599,10 @@ impl CappedListener {
             };
             // Without a place, dropping the stream closes it.
             if let Some(permit) = permit {
-                return (CappedStream::new(stream, permit), address);
+                return (
+                    CappedStream::new(stream, permit, self.idle, PATIENCE),
+                    address,
+                );
             }
         }
     }
@@ -618,9 +624,10 @@ async fn accept_failed(err: io::Error) {
     tokio::time::sleep(Duration::from_secs(1)).await;
 }
 
-/// How long a connection may go without a byte moving either way. Rooms
-/// and the change feed ping well within it. Without it a caller could keep
-/// connections open for nothing, and every one of them holds a file.
+/// How long a connection may go without a byte moving either way, while it
+/// is the client's turn, see [`Turn`]. Rooms and the change feed ping well
+/// within it. Without it a caller could keep connections open for nothing,
+/// and every one of them holds a file.
 const IDLE_CONNECTION: Duration = Duration::from_secs(120);
 
 /// How long what a client asked for may wait for it to be taken.
@@ -645,6 +652,36 @@ const PATIENCE: Patience = Patience {
     longest: Duration::from_secs(30 * 60),
 };
 
+/// Whose turn it is on a connection. A client that has sent its request can
+/// only wait, so while the server works on one, a connection on which
+/// nothing moves is no reason to close it. A client that is gone by the time
+/// it is answered runs into the deadline for its next request.
+struct Turn {
+    /// Since when the server has been waiting for the client, if it is.
+    clients: Mutex<Option<Instant>>,
+}
+
+impl Turn {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            clients: Mutex::new(Some(Instant::now())),
+        })
+    }
+
+    fn clients(&self) -> Option<Instant> {
+        *self.clients.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn to_client(&self) {
+        let mut clients = self.clients.lock().unwrap_or_else(|e| e.into_inner());
+        clients.get_or_insert_with(Instant::now);
+    }
+
+    fn to_server(&self) {
+        *self.clients.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
 /// A connection that keeps its place at the gate for as long as it is open,
 /// and is closed when it goes quiet for too long.
 pub struct CappedStream {
@@ -654,6 +691,7 @@ pub struct CappedStream {
     idle: Duration,
     /// When bytes last moved, either way.
     moved: Instant,
+    turn: Arc<Turn>,
     /// Wakes the connection to see whether it has been quiet for too long.
     check: Pin<Box<Sleep>>,
     patience: Patience,
@@ -664,17 +702,14 @@ pub struct CappedStream {
 }
 
 impl CappedStream {
-    fn new(stream: TcpStream, permit: Permit) -> Self {
-        Self::with(stream, permit, IDLE_CONNECTION, PATIENCE)
-    }
-
-    fn with(stream: TcpStream, permit: Permit, idle: Duration, patience: Patience) -> Self {
+    fn new(stream: TcpStream, permit: Permit, idle: Duration, patience: Patience) -> Self {
         let now = Instant::now();
         Self {
             stream,
             _permit: permit,
             idle,
             moved: now,
+            turn: Turn::new(),
             check: Box::pin(tokio::time::sleep_until(now + idle)),
             patience,
             earned: patience.grace,
@@ -684,7 +719,11 @@ impl CappedStream {
 
     /// When a connection that goes on waiting is to be closed.
     fn due(&self) -> Instant {
-        let quiet = self.moved + self.idle;
+        let quiet = match self.turn.clients() {
+            Some(since) => self.moved.max(since) + self.idle,
+            // Not before another look at whose turn it is.
+            None => Instant::now() + self.idle,
+        };
         match self.waiting {
             Some(since) => quiet.min(since + self.earned),
             None => quiet,
@@ -874,10 +913,19 @@ async fn serve_with(
             () = &mut shutdown => break,
         };
         let router = router.clone();
+        let turn = Arc::clone(&stream.turn);
         let requests = service_fn(move |request: hyper::Request<Incoming>| {
-            let mut request: Request = request.map(|body| Body::new(Paced::new(body, deadlines)));
+            let mut request: Request =
+                request.map(|body| Body::new(Paced::new(body, deadlines, Arc::clone(&turn))));
             request.extensions_mut().insert(ConnectInfo(Peer(address)));
-            router.clone().oneshot(request)
+            let answer = router.clone().oneshot(request);
+            let turn = Arc::clone(&turn);
+            async move {
+                turn.to_server();
+                let answer = answer.await;
+                turn.to_client();
+                answer
+            }
         });
         let connection = http
             .serve_connection(TokioIo::new(stream), requests)
@@ -920,16 +968,18 @@ struct Paced<B> {
     received: u64,
     /// Made the first time the body is waited for. Most come in one piece.
     check: Option<Pin<Box<Sleep>>>,
+    turn: Arc<Turn>,
 }
 
 impl<B> Paced<B> {
-    fn new(body: B, deadlines: Deadlines) -> Self {
+    fn new(body: B, deadlines: Deadlines, turn: Arc<Turn>) -> Self {
         Self {
             body,
             deadlines,
             started: None,
             received: 0,
             check: None,
+            turn,
         }
     }
 }
@@ -948,7 +998,13 @@ where
     ) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
         let this = self.get_mut();
         let started = *this.started.get_or_insert_with(Instant::now);
-        match Pin::new(&mut this.body).poll_frame(cx) {
+        let frame = Pin::new(&mut this.body).poll_frame(cx);
+        if frame.is_pending() {
+            this.turn.to_client();
+        } else {
+            this.turn.to_server();
+        }
+        match frame {
             Poll::Ready(Some(Ok(frame))) => {
                 if let Some(data) = frame.data_ref() {
                     this.received += data.len() as u64;
@@ -1327,7 +1383,7 @@ mod stream_tests {
             .unwrap();
         let (server, _) = listener.accept().await.unwrap();
         let permit = Gate::new(0, 0).enter_shared().unwrap();
-        (CappedStream::with(server, permit, QUIET, patience), client)
+        (CappedStream::new(server, permit, QUIET, patience), client)
     }
 
     async fn connection() -> (CappedStream, TcpStream) {
@@ -1465,6 +1521,7 @@ mod serve_tests {
         body_longest: Duration::from_secs(5),
     };
 
+    const IDLE: Duration = Duration::from_millis(600);
     const STOP: Duration = Duration::from_millis(500);
 
     #[tokio::test]
@@ -1496,12 +1553,20 @@ mod serve_tests {
                 post(|body: Bytes| async move { body.len().to_string() }),
             )
             .route(
+                "/slow",
+                post(|_: Bytes| async {
+                    tokio::time::sleep(IDLE * 3).await;
+                    "stored"
+                }),
+            )
+            .route(
                 "/never",
                 post(|_: Bytes| std::future::pending::<&'static str>()),
             );
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let listener = CappedListener::new(listener, Gate::new(0, 0), Vec::new());
+        let mut listener = CappedListener::new(listener, Gate::new(0, 0), Vec::new());
+        listener.idle = IDLE;
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let shutdown = async {
             let _ = stopped.await;
@@ -1587,6 +1652,58 @@ mod serve_tests {
         let (answer, _) = trickle(address, &parts, Duration::from_millis(50)).await;
         assert!(answer.starts_with("HTTP/1.1 200 OK"), "{answer}");
         assert!(answer.ends_with("2000"), "{answer}");
+    }
+
+    /// A client that waits for its answer has nothing to send, however long
+    /// the server takes to store what it sent.
+    #[tokio::test]
+    async fn a_request_the_server_takes_long_over_is_answered() {
+        let (address, _stop, _) = server().await;
+        let request: &[u8] = b"POST /slow HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\nab";
+        let (answer, _) = trickle(address, &[request], Duration::ZERO).await;
+        assert!(answer.starts_with("HTTP/1.1 200 OK"), "{answer}");
+    }
+
+    #[tokio::test]
+    async fn a_client_that_goes_away_during_its_upload_is_closed() {
+        let (address, _stop, _) = server().await;
+        // Enough of the body for the deadlines to allow five more seconds.
+        let head = b"POST /upload HTTP/1.1\r\nHost: x\r\nContent-Length: 10000\r\n\r\n";
+        let (_, took) = trickle(address, &[head, &[b'x'; 5000]], Duration::ZERO).await;
+        assert!(
+            took >= IDLE && took < Duration::from_secs(3),
+            "open for {took:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_client_that_does_not_take_its_answer_is_closed() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let gate = Gate::new(0, 0);
+        let mut listener = CappedListener::new(listener, Arc::clone(&gate), Vec::new());
+        listener.idle = IDLE;
+        let router = Router::new().route("/", get(|| async { vec![0u8; 64 * 1024 * 1024] }));
+        let _served = tokio::spawn(serve_with(
+            listener,
+            router,
+            std::future::pending(),
+            SOON,
+            STOP,
+        ));
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        stream
+            .write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+            .await
+            .unwrap();
+        stream.read_exact(&mut [0u8; 15]).await.unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            gate.held().wait_for(|open| *open == 0),
+        )
+        .await
+        .expect("the connection was never closed")
+        .unwrap();
     }
 
     #[tokio::test]
