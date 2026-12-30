@@ -42,7 +42,7 @@
   } from './graph-renderer';
   import PluginSettingsPanel from './PluginSettingsPanel.svelte';
   import { isArrow, nearestTo, nextNode } from './graph-navigate';
-  import { indexGraph, type GraphIndex } from './schema-graph';
+  import { indexGraph, sameLinks, type GraphIndex } from './schema-graph';
   import { pluginSettingsSectionsFor } from './settings-bridge';
   import { viewText, type ViewAction, type ViewNode } from './view-schema';
 
@@ -353,12 +353,14 @@
 
   // A graph around a note reads only the links near it. The whole vault's
   // are read and cached by the host; a redraw only reloads the notes whose
-  // `modified` changed.
+  // `modified` changed. A save has the links read again, but not the plugin
+  // run, which takes long in a large vault.
   const focused = $derived(node.focus !== undefined);
   // The view `outgoing` was read around, if any: links near one note draw
   // neither another's graph nor the vault's.
   let linksFor: typeof node | undefined;
   $effect(() => {
+    void tree.modifiedVersion;
     const summaries = Object.values(tree.notesById);
     // Read only when focused: the vault's graph needn't reload on a redraw.
     const around = focused ? node : undefined;
@@ -377,6 +379,8 @@
     void load
       .then((next) => {
         if (cancelled) return;
+        if (linksLoaded && linksFor === around && sameLinks(outgoing, next))
+          return;
         linksFor = around;
         outgoing = next;
         linksLoaded = true;

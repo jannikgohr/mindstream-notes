@@ -7,12 +7,14 @@ import type { GraphFrame } from './graph-renderer';
 const h = vi.hoisted(() => ({
   frames: [] as unknown[],
   positions: (_: unknown) => {},
-  request: undefined as unknown
+  request: undefined as unknown,
+  links: new Map<string, string[]>(),
+  loads: 0
 }));
 vi.mock('./PluginSettingsPanel.svelte', () => ({ default: () => {} }));
 vi.mock('$lib/notes/note-relations', () => ({
-  loadLinksAround: async () => new Map(),
-  loadNoteLinks: async () => new Map()
+  loadLinksAround: async () => (h.loads++, new Map(h.links)),
+  loadNoteLinks: async () => (h.loads++, new Map(h.links))
 }));
 vi.mock('./graph-layout', async (original) => ({
   ...(await original<typeof import('./graph-layout')>()),
@@ -40,6 +42,8 @@ vi.mock('./graph-renderer', async (original) => ({
   })
 }));
 
+import type { NoteSummary } from '$lib/api';
+import { tree } from '$lib/stores/tree.svelte';
 import SchemaGraph from './SchemaGraph.svelte';
 
 // happy-dom's parsed comments fail `instanceof Comment`, so Svelte does not
@@ -72,12 +76,13 @@ function sendPositions(at: number) {
   } satisfies LayoutPositions);
 }
 
-const props = (links: [string, string][]) => ({
+const props = (links: [string, string][], focus?: string) => ({
   pluginId: 'p',
   node: {
     type: 'graph' as const,
     nodes: ['a', 'b', 'c'].map((id) => ({ id, label: id.toUpperCase() })),
     links,
+    focus,
     depth: 1,
     orphans: true,
     directions: false,
@@ -101,6 +106,8 @@ beforeEach(() => {
   waiting = [];
   h.frames = [];
   h.request = undefined;
+  h.links = new Map();
+  h.loads = 0;
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
     waiting.push(callback)
   );
@@ -175,3 +182,30 @@ it('names the node of the arrow keys as soon as there is one', async () => {
   expect(document.activeElement).not.toBe(canvas);
   expect(spoken.textContent).toBe('');
 });
+
+it.each([undefined, 'a'])(
+  'shows a link once the note is saved, with the graph around %s',
+  async (focus) => {
+    render(SchemaGraph, props([['a', 'b']], focus));
+    await vi.waitFor(() => expect(h.request).toBeDefined());
+    const save = async () => {
+      const loads = h.loads;
+      tree.patchNote('a', { id: 'a' } as NoteSummary, true);
+      await vi.waitFor(() => expect(h.loads).toBeGreaterThan(loads));
+      await tick();
+    };
+
+    h.request = undefined;
+    h.links = new Map([['a', ['c', 'b']]]);
+    await save();
+    await vi.waitFor(() => expect(h.request).toBeDefined());
+    expect(
+      (h.request as Extract<LayoutRequest, { type: 'layout' }>).links
+    ).toHaveLength(4);
+
+    h.request = undefined;
+    h.links = new Map([['a', ['b', 'c']]]);
+    await save();
+    expect(h.request).toBeUndefined();
+  }
+);

@@ -180,3 +180,20 @@ export function indexGraph(
     ...adjacency(nodes, ends[0], ends[1], drawn)
   };
 }
+
+/** Whether both name the same links, by source note. The order of a note's
+ *  links does not count. */
+export function sameLinks(
+  a: Map<string, string[]>,
+  b: Map<string, string[]>
+): boolean {
+  if (a.size !== b.size) return false;
+  for (const [id, targets] of a) {
+    const others = b.get(id);
+    if (others?.length !== targets.length) return false;
+    if (targets.every((target, i) => target === others[i])) continue;
+    const known = new Set(others);
+    if (!targets.every((target) => known.has(target))) return false;
+  }
+  return true;
+}
