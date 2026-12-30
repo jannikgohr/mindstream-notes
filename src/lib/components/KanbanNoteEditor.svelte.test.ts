@@ -6,14 +6,20 @@ import {
   waitFor
 } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
+import { setMode } from 'mode-watcher';
+import { tick } from 'svelte';
 import * as Y from 'yjs';
+import { KanbanStore } from '@svar-ui/kanban-store';
 import { Awareness } from 'y-protocols/awareness';
 import type { Note } from '$lib/api';
 import { emit, TauriEventName, type TauriEvents } from '$lib/api/events';
+import { parseHistorySnapshot } from '$lib/history/snapshot';
 import {
   defaultColumns,
+  readBoardFromYDoc,
   removeCardFromYDoc,
-  upsertBoardIntoYDoc
+  upsertBoardIntoYDoc,
+  type KanbanCardData
 } from '$lib/kanban/kanban-yjs';
 import { getNoteHistory } from '$lib/stores/note-history-bridge.svelte';
 import { toasts } from './toast.svelte';
@@ -27,7 +33,8 @@ vi.mock('$lib/api', async (original) => ({
       note_kind: 'kanban',
       body: '',
       yrs_state: stored.state
-    }) as unknown as Note
+    }) as unknown as Note,
+  saveNote: async ({ id }: { id: string }) => ({ id })
 }));
 
 import KanbanNoteEditor from './KanbanNoteEditor.svelte';
@@ -41,6 +48,7 @@ afterEach(() => {
   cleanup();
   stored.state = [];
   toasts.items = [];
+  setMode('light');
   vi.restoreAllMocks();
 });
 
@@ -54,6 +62,213 @@ it('tells History how many others are on the board', async () => {
   const room = rooms[0] as Awareness;
   room.states.set(room.clientID + 1, { user: { name: 'ada' } });
   expect(others()).toBe(1);
+});
+
+/** Opens a board and its card 'milk'. `remote` changes it from elsewhere, and
+ *  wins where both changed the same field. */
+async function openCard(milk: Partial<KanbanCardData> = {}) {
+  const doc = new Y.Doc();
+  doc.clientID = 2 ** 32 - 1;
+  const store = () => {
+    stored.state = Array.from(Y.encodeStateAsUpdate(doc));
+  };
+  upsertBoardIntoYDoc(doc, {
+    columns: defaultColumns(),
+    cards: [
+      { id: 'milk', label: 'Buy milk', column: 'todo', order: 0, ...milk }
+    ]
+  });
+  store();
+  const { container } = render(KanbanNoteEditor, { noteId: 'board' });
+  await fireEvent.click(await screen.findByText('Buy milk'));
+  const title = await waitFor(() => {
+    const input = container.querySelector<HTMLInputElement>(
+      '.kanban-card-editor input'
+    );
+    expect(input).toBeTruthy();
+    return input!;
+  });
+  return {
+    container,
+    title,
+    description: () =>
+      container.querySelector('.kanban-card-editor .cm-content')?.textContent,
+    card: () => {
+      const snapshot = parseHistorySnapshot(
+        getNoteHistory('board')!.currentSnapshot() as string,
+        'kanban'
+      );
+      const now = new Y.Doc();
+      if ('bytes' in snapshot) Y.applyUpdate(now, snapshot.bytes);
+      return readBoardFromYDoc(now).cards[0];
+    },
+    remote: async (change: (card: Y.Map<unknown>) => void) => {
+      change(doc.getArray<Y.Map<unknown>>('kanban:cards').get(0));
+      store();
+      await emit(TauriEventName.SyncCompleted, {
+        assets_pulled_ids: [],
+        notes_pulled_ids: ['board']
+      } as unknown as TauriEvents['sync-completed']);
+    }
+  };
+}
+
+it('keeps what others change on the open card while its title is typed', async () => {
+  const { title, description, card, remote } = await openCard({
+    description: 'one litre'
+  });
+  title.focus();
+  await fireEvent.input(title, { target: { value: 'Buy oat milk' } });
+  title.setSelectionRange(3, 3);
+  await remote((milk) => {
+    milk.set('description', 'two litres');
+    milk.set('priority', 3);
+  });
+  await waitFor(() => expect(description()).toBe('two litres'));
+  expect(title.value).toBe('Buy oat milk');
+  expect(title.selectionStart).toBe(3);
+  await remote((milk) => milk.set('description', 'three litres'));
+  await waitFor(() => expect(description()).toBe('three litres'));
+
+  await fireEvent.input(title, { target: { value: 'Buy soy milk' } });
+  expect(card()).toMatchObject({
+    label: 'Buy soy milk',
+    description: 'three litres',
+    priority: 3
+  });
+
+  await remote((milk) => {
+    milk.delete('description');
+    milk.set('label', 'Buy cake');
+  });
+  await waitFor(() => expect(description()).not.toContain('litres'));
+  await remote((milk) => milk.set('description', 'four litres'));
+  await waitFor(() => expect(description()).toBe('four litres'));
+  expect(title.value).toBe('Buy soy milk');
+});
+
+it('shows a title others changed, but not while it is being typed', async () => {
+  const { title, description, card, remote } = await openCard();
+  await remote((milk) => milk.set('label', 'Buy bread'));
+  await waitFor(() => expect(title.value).toBe('Buy bread'));
+
+  title.focus();
+  await fireEvent.input(title, { target: { value: 'Buy bread rolls' } });
+  await remote((milk) => milk.set('description', 'with seeds'));
+  await waitFor(() => expect(description()).toBe('with seeds'));
+  await remote((milk) => milk.set('label', 'Buy cake'));
+  await waitFor(() => expect(card().label).toBe('Buy cake'));
+  await tick();
+  expect(title.value).toBe('Buy bread rolls');
+  title.blur();
+  await waitFor(() => expect(title.value).toBe('Buy cake'));
+});
+
+it('shows the text an undo brings back in the open card', async () => {
+  const { title, card } = await openCard();
+  title.focus();
+  await fireEvent.input(title, { target: { value: 'Buy milk!' } });
+  title.blur();
+  await fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+  expect(card().label).toBe('Buy milk');
+  await waitFor(() => expect(title.value).toBe('Buy milk'));
+});
+
+it('keeps a new label on the open card, and an undo takes it off', async () => {
+  const { title, card } = await openCard();
+  const labels = screen.getByPlaceholderText('Add labels');
+  await fireEvent.input(labels, { target: { value: 'Groceries' } });
+  await fireEvent.keyDown(labels, { key: 'Enter' });
+  await fireEvent.focusOut(labels);
+  const remove = () =>
+    screen.queryByRole('button', { name: 'Remove Groceries' });
+  await waitFor(() => expect(remove()).toBeTruthy());
+  expect(card().tags).toHaveLength(1);
+  await fireEvent.input(title, { target: { value: 'Buy milk!' } });
+  title.blur();
+  await tick();
+  expect(remove()).toBeTruthy();
+
+  (document.activeElement as HTMLElement).blur();
+  await fireEvent.click(remove()!);
+  expect(remove()).toBeNull();
+  await fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+  await waitFor(() => expect(remove()).toBeTruthy());
+
+  await fireEvent.click(remove()!);
+  await fireEvent.focus(labels);
+  expect(
+    screen.getByRole('button', { name: 'Delete unused label Groceries' })
+  ).toBeTruthy();
+});
+
+it('shows the board as it is while a list is dragged', async () => {
+  const { container } = await openCard();
+  const collapsed = () =>
+    container.querySelectorAll('.wx-column.wx-collapsed').length;
+  await fireEvent.click(
+    screen.getAllByRole('button', { name: 'Collapse list' })[0]
+  );
+  await waitFor(() => expect(collapsed()).toBe(1));
+  const handle = screen.getAllByRole('button', { name: 'Reorder list' })[0];
+  await fireEvent.pointerDown(handle, { button: 0, pointerId: 1 });
+  await fireEvent.pointerMove(window, { pointerId: 1, clientX: 5 });
+  expect(collapsed()).toBe(1);
+  await fireEvent.pointerCancel(window, { pointerId: 1 });
+  expect(collapsed()).toBe(1);
+});
+
+it('keeps a deleted card away when the theme changes', async () => {
+  const { container } = await openCard();
+  await fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(screen.queryByText('Buy milk')).toBeNull());
+  const themed = container.querySelector('.kanban-scope');
+  setMode('dark');
+  await waitFor(() =>
+    expect(container.querySelector('.kanban-scope')).not.toBe(themed)
+  );
+  expect(screen.queryByText('Buy milk')).toBeNull();
+});
+
+it('writes a place only for the card that is moved or added', async () => {
+  const stores = vi.spyOn(KanbanStore.prototype, 'init').mock.contexts;
+  // The changes made here win where both wrote the same number.
+  const doc = new Y.Doc();
+  doc.clientID = 1;
+  const store = () => {
+    stored.state = Array.from(Y.encodeStateAsUpdate(doc));
+  };
+  upsertBoardIntoYDoc(doc, {
+    columns: defaultColumns(),
+    cards: ['a', 'b', 'c', 'd'].map((id, order) => ({
+      id,
+      label: `Card ${id}`,
+      column: 'todo',
+      order
+    }))
+  });
+  store();
+  const { container } = render(KanbanNoteEditor, { noteId: 'board' });
+  await screen.findByText('Card a');
+  const titles = () =>
+    [...container.querySelectorAll('.wx-card')].map((card) =>
+      card.textContent?.trim()
+    );
+
+  const widget = stores[0] as KanbanStore;
+  await widget.in.exec('move-card', { id: 'd', column: 'todo', before: 'a' });
+  await widget.in.exec('add-card', {
+    card: { id: 'e', label: 'Card e', column: 'todo' }
+  });
+  doc.getArray<Y.Map<unknown>>('kanban:cards').get(0).set('order', 9);
+  store();
+  await emit(TauriEventName.SyncCompleted, {
+    assets_pulled_ids: [],
+    notes_pulled_ids: ['board']
+  } as unknown as TauriEvents['sync-completed']);
+  await waitFor(() =>
+    expect(titles()).toEqual(['Card d', 'Card b', 'Card c', 'Card e', 'Card a'])
+  );
 });
 
 it('closes the editor of a card deleted elsewhere and says so', async () => {

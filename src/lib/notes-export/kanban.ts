@@ -1,6 +1,7 @@
 import { markdownLine as line } from './markdown';
 import * as Y from 'yjs';
 import {
+  byOrder,
   readBoardFromYDoc,
   seedDefaultBoard,
   type KanbanBoard,
@@ -36,14 +37,12 @@ const HEADERS = [
 
 function orderedCards(board: KanbanBoard): KanbanCardData[] {
   const columns = new Map(
-    board.columns.map((column) => [column.id, column.order])
+    [...board.columns].sort(byOrder).map((column, i) => [column.id, i])
   );
   return [...board.cards].sort(
     (a, b) =>
       (columns.get(a.column) ?? Infinity) -
-        (columns.get(b.column) ?? Infinity) ||
-      a.order - b.order ||
-      a.id.localeCompare(b.id)
+        (columns.get(b.column) ?? Infinity) || byOrder(a, b)
   );
 }
 
@@ -116,7 +115,7 @@ export async function boardXlsx(
   cards.getColumn(3).alignment = { wrapText: true, vertical: 'top' };
   const columns = workbook.addWorksheet('Columns');
   columns.addRow(['ID', 'Title', 'Order', 'Collapsed']);
-  for (const column of [...board.columns].sort((a, b) => a.order - b.order)) {
+  for (const column of [...board.columns].sort(byOrder)) {
     columns.addRow([
       column.id,
       column.label,
@@ -139,7 +138,7 @@ export function boardMarkdown(
     ? ['---', 'kanban-plugin: board', '---', '']
     : [];
   const known = new Set(board.columns.map((column) => column.id));
-  const columns = [...board.columns].sort((a, b) => a.order - b.order);
+  const columns = [...board.columns].sort(byOrder);
   if (board.cards.some((card) => !known.has(card.column)))
     columns.push({ id: '', label: 'Unassigned', order: Infinity });
   const labels = new Map(
