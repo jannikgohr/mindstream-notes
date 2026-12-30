@@ -41,8 +41,10 @@ export const KEPT_UNDO_LIMIT = 16_000_000;
 /** A history as its editor hands it over, as JSON. */
 export interface UndoCapture<T = unknown> {
   history: T;
-  /** What the note held then, by `heldBy`. */
-  held: string;
+  /** What the note held then, by `heldBy`. An editor over plain text has
+   *  none. It drops the steps in text that changed, and so all that a
+   *  replaced note no longer has. */
+  held?: string;
 }
 
 type Capture = () => UndoCapture | null;
@@ -90,6 +92,7 @@ export async function takeRetainedUndo<T>(
   kept.delete(key);
   try {
     const { history, held } = JSON.parse(text) as UndoCapture<T>;
+    if (held === undefined) return history;
     return holds(new Uint8Array(note.yrs_state), held) ? history : null;
   } catch (err) {
     console.warn(`[undo] kept history of ${key} unreadable`, err);

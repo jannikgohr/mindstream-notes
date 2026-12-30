@@ -78,6 +78,7 @@ vi.mock('$lib/editor/source/SourceEditor.svelte', async () => ({
 }));
 
 import { emit, TauriEventName, type TauriEvents } from '$lib/api/events';
+import { stashRetainedUndoForNote } from '$lib/editor/retained-undo';
 import { flushBeforeAppClose } from '$lib/editor/suspend-flush';
 import typstManifest from '../../../plugins/typst/manifest.json';
 import {
@@ -211,6 +212,29 @@ it('keeps a version of what was typed right before the note closes', async () =>
   expect(captureNoteVersion.mock.calls).toEqual([
     ['n', stored.kind, 'edited', 'Plan, last words\n', null, 'local']
   ]);
+});
+
+it('gives its undo history to the next editor of a tab that was hidden', async () => {
+  stored.body = 'Plan\n';
+  stored.revision = 1;
+  const open = async () => {
+    const opened = new Promise<void>((resolve) => (loaded = resolve));
+    const view = render(PluginDocumentNoteEditor, {
+      noteId: 'n',
+      noteKind: 'plugin.acme.board.doc'
+    });
+    await opened;
+    await view.findByTitle('Plugin note preview');
+    return view;
+  };
+  const first = await open();
+  const undo = { doc: 'Plan\n', history: { done: [{}], undone: [] } };
+  sourceProbe.undo = undo;
+  stashRetainedUndoForNote('n');
+  first.unmount();
+
+  await open();
+  expect(sourceProbe.undo).toEqual(undo);
 });
 
 /** plugins-3#5: the Typst compiler could not be downloaded while offline. */

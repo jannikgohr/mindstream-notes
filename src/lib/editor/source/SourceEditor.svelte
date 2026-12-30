@@ -40,10 +40,19 @@
     sourceLanguageDiagnosticSyntax,
     sourceLanguageExtensions
   } from './languages';
+  import {
+    captureSourceUndo,
+    restoreSourceUndo,
+    type SourceUndoJSON
+  } from './source-undo';
 
   interface Props {
     /** Read once on mount to seed the document with the current markdown. */
     getInitialText: () => string;
+    /** Read once on mount: what `captureUndo` gave before. */
+    getInitialUndo?: () => SourceUndoJSON | null;
+    /** The undo history as the editor closes. */
+    onUndoLeft?: (history: SourceUndoJSON | null) => void;
     /** Disables editing (trashed / view-only notes). Reactive. */
     readonly?: boolean;
     /** Indent width in spaces. Reactive. */
@@ -78,6 +87,8 @@
   }
   let {
     getInitialText,
+    getInitialUndo,
+    onUndoLeft,
     readonly = false,
     tabSize = 2,
     placeholderText = '',
@@ -327,10 +338,10 @@
     return ext;
   }
 
-  function baseExtensions(): Extension[] {
+  function baseExtensions(undoHistory: Extension): Extension[] {
     return [
       lineNumbers(),
-      history(),
+      undoHistory,
       languageComp.of(sourceLanguageExtensions(language)),
       syntaxHighlighting(highlight),
       theme,
@@ -369,11 +380,15 @@
 
   onMount(() => {
     if (!host) return;
+    const doc = getInitialText();
+    const undo = getInitialUndo?.();
     view = new EditorView({
       parent: host,
       state: EditorState.create({
-        doc: getInitialText(),
-        extensions: baseExtensions()
+        doc,
+        extensions: baseExtensions(
+          undo ? restoreSourceUndo(undo, doc) : history()
+        )
       })
     });
   });
@@ -381,6 +396,7 @@
   onDestroy(() => {
     // The owner's own teardown runs after this one, with the editor gone.
     flush();
+    onUndoLeft?.(captureUndo());
     view?.destroy();
     view = null;
   });
@@ -466,6 +482,10 @@
     clearTimeout(inputTimer);
     inputTimer = null;
     if (view) onInput(view.state.doc.toString());
+  }
+
+  export function captureUndo(): SourceUndoJSON | null {
+    return view && captureSourceUndo(view.state);
   }
 
   export function focusEnd(): void {
