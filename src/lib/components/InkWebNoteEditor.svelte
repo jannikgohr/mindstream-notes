@@ -2599,8 +2599,6 @@
 
   onMount(async () => {
     const mountStartedAt = performance.now();
-    const undoKey = `ink:${noteId}`;
-    const retainedUndo = takeRetainedUndo<InkUndoHistory>(undoKey);
     const mobile = isMobile();
     mobileToolbar = mobile;
     if (isTauri() && mobile) {
@@ -2658,7 +2656,12 @@
       });
       if (mutation.update) queueSaveUpdates([mutation.update]);
     }
-    const savedUndo = await retainedUndo;
+    const undoKey = `ink:${noteId}`;
+    const savedUndo = await takeRetainedUndo<InkUndoHistory>(
+      undoKey,
+      note,
+      () => !disposed
+    );
     if (disposed) return;
     if (savedUndo) doc.restoreUndoHistory(savedUndo);
     releaseUndo = retainUndoOnUnload(

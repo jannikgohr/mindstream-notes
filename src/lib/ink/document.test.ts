@@ -130,7 +130,7 @@ describe('InkDocument', () => {
       doc.endStroke();
     }
     doc.undoLast();
-    const saved = JSON.parse(JSON.stringify(doc.captureUndoHistory()));
+    const saved = JSON.parse(JSON.stringify(doc.captureUndoHistory()!.history));
 
     const reopened = InkDocument.fromBytes(doc.encode());
     expect(reopened.restoreUndoHistory(saved)).toBe(true);

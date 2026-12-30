@@ -50,6 +50,8 @@ import {
 } from './stroke-transform';
 import { applyRedoOp, applyUndoOp } from './document-undo';
 import { bytesToBase64 } from '$lib/editor/base64';
+import type { UndoCapture } from '$lib/editor/retained-undo';
+import { heldBy } from '$lib/sync/held-state';
 import {
   NO_SMOOTHING,
   smoothStroke,
@@ -916,12 +918,15 @@ export class InkDocument {
    * The undo and redo stacks, kept while the worker unloads the window (see
    * `$lib/editor/retained-undo`). Null when both are empty.
    */
-  captureUndoHistory(): InkUndoHistory | null {
+  captureUndoHistory(): UndoCapture<InkUndoHistory> | null {
     if (this.undo.length + this.redo.length === 0) return null;
     return {
-      stateVector: bytesToBase64(this.encodeStateVector()),
-      undo: [...this.undo],
-      redo: [...this.redo]
+      history: {
+        stateVector: bytesToBase64(this.encodeStateVector()),
+        undo: [...this.undo],
+        redo: [...this.redo]
+      },
+      held: heldBy(this.doc)
     };
   }
 

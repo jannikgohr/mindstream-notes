@@ -7,15 +7,12 @@
  * capture carries this document as well, and a restore loads it before the
  * stored state. An undone deletion re-inserts copies and links each original
  * to its copy in memory only (`Item.redone`), so the capture keeps the links.
- *
- * The capture is taken after the editors saved, so the stored note holds all
- * of it unless sync replaced the note's state since, as when a member is
- * changed to Can view. Its history then belongs to a document that is gone,
- * and loading it would bring the replaced edits back.
  */
 
 import * as Y from 'yjs';
 import { base64ToBytes, bytesToBase64 } from '$lib/editor/base64';
+import type { UndoCapture } from '$lib/editor/retained-undo';
+import { heldBy } from './held-state';
 
 interface StackItemJSON {
   insertions: string;
@@ -37,7 +34,9 @@ const encodeSet = (ds: DeleteSet) =>
 const decodeSet = (text: string) => Y.decodeSnapshot(base64ToBytes(text)).ds;
 
 /** The manager's stacks, or null when both are empty. */
-export function captureYjsUndo(manager: Y.UndoManager): YjsUndoJSON | null {
+export function captureYjsUndo(
+  manager: Y.UndoManager
+): UndoCapture<YjsUndoJSON> | null {
   if (manager.undoStack.length + manager.redoStack.length === 0) return null;
   const stack = (items: typeof manager.undoStack) =>
     items.map((item) => ({
@@ -55,47 +54,35 @@ export function captureYjsUndo(manager: Y.UndoManager): YjsUndoJSON | null {
     }
   }
   return {
-    state: bytesToBase64(Y.encodeStateAsUpdate(manager.doc)),
-    redone,
-    undo: stack(manager.undoStack),
-    redo: stack(manager.redoStack)
+    history: {
+      state: bytesToBase64(Y.encodeStateAsUpdate(manager.doc)),
+      redone,
+      undo: stack(manager.undoStack),
+      redo: stack(manager.redoStack)
+    },
+    held: heldBy(manager.doc)
   };
-}
-
-/** Whether `stored` already holds every insertion and deletion of `update`. */
-export function holds(stored: Uint8Array, update: Uint8Array): boolean {
-  if (stored.length === 0) return false;
-  const doc = new Y.Doc();
-  try {
-    Y.applyUpdate(doc, stored);
-    return Y.snapshotContainsUpdate(Y.snapshot(doc), update);
-  } finally {
-    doc.destroy();
-  }
 }
 
 /**
  * Load the captured document into a new, empty `doc`, before the stored
- * state. Call the returned function with the doc's new undo manager. Null,
- * and nothing loaded, when the stored note no longer holds the capture.
+ * state. Call the returned function with the doc's new undo manager. Null
+ * when the capture cannot be read.
  */
 export function loadRetainedYjsUndo(
   doc: Y.Doc,
-  saved: YjsUndoJSON,
-  stored: Uint8Array
+  saved: YjsUndoJSON
 ): ((manager: Y.UndoManager) => void) | null {
-  let state: Uint8Array;
-  try {
-    state = base64ToBytes(saved.state);
-    if (!holds(stored, state)) return null;
-  } catch (err) {
-    console.warn('[undo] retained document unreadable', err);
-    return null;
-  }
   const gcFilter = doc.gcFilter;
   // Nothing is collected until the manager has said what it keeps.
   doc.gcFilter = () => false;
-  Y.applyUpdate(doc, state);
+  try {
+    Y.applyUpdate(doc, base64ToBytes(saved.state));
+  } catch (err) {
+    console.warn('[undo] retained document unreadable', err);
+    doc.gcFilter = gcFilter;
+    return null;
+  }
   return (manager) => {
     try {
       doc.transact((tr) => {

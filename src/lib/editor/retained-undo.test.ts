@@ -5,14 +5,24 @@ vi.mock('@tauri-apps/api/core', () => ({
   invoke: (...args: unknown[]) => mocks.invoke(...args)
 }));
 
+import * as Y from 'yjs';
+import { heldBy } from '$lib/sync/held-state';
 import {
-  dropStashedUndoForNote,
+  endUndoForNote,
   handOverUndoHistories,
+  KEPT_UNDO_LIMIT,
   onHibernate,
   retainUndoOnUnload,
   stashRetainedUndoForNote,
   takeRetainedUndo
 } from './retained-undo';
+
+const text = new Y.Doc();
+text.getText('body').insert(0, 'text');
+const note = { yrs_state: [...Y.encodeStateAsUpdate(text)] };
+const held = heldBy(text);
+/** An editor of that note with this history. */
+const had = (history: unknown) => () => ({ history, held });
 
 /** A browser tab with its own sessionStorage, and a fresh module graph. */
 function browserTab(onSet: (key: string, value: string) => void) {
@@ -46,7 +56,7 @@ describe('retained undo', () => {
   });
 
   it('replaces the last handoff even when nothing is left to keep', async () => {
-    const release = retainUndoOnUnload('markdown:a', () => ({ done: 1 }));
+    const release = retainUndoOnUnload('markdown:a', had({ done: 1 }));
     await handOverUndoHistories();
     release();
     // That unload was cancelled; the editor has closed since.
@@ -55,26 +65,42 @@ describe('retained undo', () => {
     const handed = mocks.invoke.mock.calls
       .filter(([command]) => command === 'retain_undo_history')
       .map(([, args]) => (args as { history: string }).history);
-    expect(handed).toEqual(['{"markdown:a":{"done":1}}', '{}']);
+    expect(handed.map((text) => JSON.parse(text))).toEqual([
+      { 'markdown:a': { history: { done: 1 }, held } },
+      {}
+    ]);
   });
 
   it("keeps a browser tab's histories for the reload after a discard", async () => {
     let written!: () => void;
     const wrote = new Promise<void>((resolve) => (written = resolve));
-    const items = browserTab(() => written());
+    browserTab(() => written());
     const tab = await import('./retained-undo');
     const stop = tab.retainUndoWhileHidden();
-    tab.retainUndoOnUnload('markdown:a', () => ({ done: 1 }));
+    tab.retainUndoOnUnload('markdown:a', had({ done: 1 }));
     hideTab();
     await wrote;
     stop();
-    expect(items.get('mindstream:undo-history')).toBe(
-      '{"markdown:a":{"done":1}}'
-    );
 
     vi.resetModules();
     const reloaded = await import('./retained-undo');
-    expect(await reloaded.takeRetainedUndo('markdown:a')).toEqual({ done: 1 });
+    expect(await reloaded.takeRetainedUndo('markdown:a', note)).toEqual({
+      done: 1
+    });
+  });
+
+  it('leaves the history to the next editor when one closes while loading', async () => {
+    const items = browserTab(() => {});
+    items.set(
+      'mindstream:undo-history',
+      JSON.stringify({ 'markdown:a': had('kept')() })
+    );
+    const tab = await import('./retained-undo');
+    let open = true;
+    const closed = tab.takeRetainedUndo('markdown:a', note, () => open);
+    open = false;
+    expect(await closed).toBeNull();
+    expect(await tab.takeRetainedUndo('markdown:a', note)).toBe('kept');
   });
 
   it('drops the last handoff when the new one does not fit', async () => {
@@ -84,7 +110,7 @@ describe('retained undo', () => {
     items.set('mindstream:undo-history', '{"markdown:a":{"done":1}}');
     const tab = await import('./retained-undo');
     const stop = tab.retainUndoWhileHidden();
-    tab.retainUndoOnUnload('markdown:a', () => ({ done: 2 }));
+    tab.retainUndoOnUnload('markdown:a', had({ done: 2 }));
     const warned = new Promise<void>((resolve) =>
       vi.spyOn(console, 'warn').mockImplementationOnce(() => resolve())
     );
@@ -98,33 +124,32 @@ describe('retained undo', () => {
     let written!: () => void;
     const wrote = new Promise<void>((resolve) => (written = resolve));
     const items = browserTab((_key, value) => {
-      if (value.length > 100) throw new DOMException('', 'QuotaExceededError');
+      if (value.length > 400) throw new DOMException('', 'QuotaExceededError');
       written();
     });
     const tab = await import('./retained-undo');
     const stop = tab.retainUndoWhileHidden();
-    tab.retainUndoOnUnload('markdown:long', () => ({ done: 'x'.repeat(200) }));
-    tab.retainUndoOnUnload('markdown:a', () => ({ done: 1 }));
-    tab.retainUndoOnUnload('markdown:half', () => ({ done: 'x'.repeat(70) }));
-    tab.retainUndoOnUnload('markdown:b', () => ({ done: 2 }));
+    tab.retainUndoOnUnload('markdown:long', had({ done: 'x'.repeat(900) }));
+    tab.retainUndoOnUnload('markdown:a', had({ done: 1 }));
+    tab.retainUndoOnUnload('markdown:half', had({ done: 'x'.repeat(250) }));
+    tab.retainUndoOnUnload('markdown:b', had({ done: 2 }));
     hideTab();
     await wrote;
     stop();
     expect(JSON.parse(items.get('mindstream:undo-history')!)).toEqual({
-      'markdown:a': { done: 1 },
-      'markdown:b': { done: 2 }
+      'markdown:a': { history: { done: 1 }, held },
+      'markdown:b': { history: { done: 2 }, held }
     });
   });
 
   it('stashes and restores undo history in memory across tab hibernation', async () => {
-    const release = retainUndoOnUnload('markdown:hibernated', () => ({
-      done: 3
-    }));
+    const release = retainUndoOnUnload('markdown:hibernated', had({ done: 3 }));
     stashRetainedUndoForNote('hibernated');
     release();
 
-    expect(await takeRetainedUndo('markdown:hibernated')).toEqual({ done: 3 });
-    expect(await takeRetainedUndo('markdown:hibernated')).toBeNull();
+    const take = () => takeRetainedUndo('markdown:hibernated', note);
+    expect(await take()).toEqual({ done: 3 });
+    expect(await take()).toBeNull();
   });
 
   it("tells only the hibernating note's editors, while they are registered", () => {
@@ -139,12 +164,64 @@ describe('retained undo', () => {
     expect(calls).toEqual(['h1']);
   });
 
-  it('drops stashed undo history when a hibernated tab is closed', async () => {
-    const release = retainUndoOnUnload('pdf:closed', () => ({ done: 4 }));
+  it('drops the history of a note that was replaced', async () => {
+    const release = retainUndoOnUnload('markdown:replaced', had({ done: 5 }));
+    stashRetainedUndoForNote('replaced');
+    release();
+    const other = new Y.Doc();
+    other.getText('body').insert(0, 'text');
+
+    expect(
+      await takeRetainedUndo('markdown:replaced', {
+        yrs_state: [...Y.encodeStateAsUpdate(other)]
+      })
+    ).toBeNull();
+  });
+
+  it('drops the oldest histories over the limit', async () => {
+    const long = 'x'.repeat(KEPT_UNDO_LIMIT * 0.4);
+    for (const id of ['first', 'second', 'third']) {
+      const release = retainUndoOnUnload(`markdown:${id}`, had(long));
+      stashRetainedUndoForNote(id);
+      release();
+    }
+    expect(await takeRetainedUndo('markdown:first', note)).toBeNull();
+    expect(await takeRetainedUndo('markdown:second', note)).toBe(long);
+    expect(await takeRetainedUndo('markdown:third', note)).toBe(long);
+  });
+
+  it('hands over no more than the limit', async () => {
+    const long = 'x'.repeat(KEPT_UNDO_LIMIT * 0.6);
+    const releases = ['first', 'second'].map((id) =>
+      retainUndoOnUnload(`markdown:${id}`, had(long))
+    );
+    await handOverUndoHistories();
+    for (const release of releases) release();
+    const [, { history }] = mocks.invoke.mock.lastCall as [
+      string,
+      { history: string }
+    ];
+    expect(Object.keys(JSON.parse(history))).toEqual(['markdown:second']);
+  });
+
+  it('ends a history when its tab is closed', async () => {
+    const release = retainUndoOnUnload('pdf:closed', had({ done: 4 }));
     stashRetainedUndoForNote('closed');
     release();
-    dropStashedUndoForNote('closed');
+    endUndoForNote('closed');
 
-    expect(await takeRetainedUndo('pdf:closed')).toBeNull();
+    expect(await takeRetainedUndo('pdf:closed', note)).toBeNull();
+  });
+
+  it('ends a history from before a reload when its tab is closed unseen', async () => {
+    const items = browserTab(() => {});
+    items.set(
+      'mindstream:undo-history',
+      JSON.stringify({ 'pdf:unseen': { history: { done: 6 }, held } })
+    );
+    const tab = await import('./retained-undo');
+    tab.endUndoForNote('unseen');
+
+    expect(await tab.takeRetainedUndo('pdf:unseen', note)).toBeNull();
   });
 });

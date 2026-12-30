@@ -5,7 +5,7 @@
  * holds all of it; a replaced note (a conversion, a Can-view downgrade)
  * frees it, so no discarded text comes back.
  */
-import { holds } from '$lib/sync/yjs-undo-snapshot';
+import { heldBy, holds } from '$lib/sync/held-state';
 import type { ScrollAnchor } from './scroll-anchor';
 
 export interface ParkedCore {
@@ -41,7 +41,7 @@ export function takeParkedCore<T extends ParkedCore>(
   parked.delete(noteId);
   let kept = false;
   try {
-    kept = holds(stored, core.encodeUpdate());
+    kept = holds(stored, heldBy(core.encodeUpdate()));
   } catch (err) {
     console.warn('[folio] parked core unreadable', err);
   }
