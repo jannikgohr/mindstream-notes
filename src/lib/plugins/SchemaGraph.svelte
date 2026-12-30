@@ -22,6 +22,7 @@
   import LoadFailed from '$lib/components/LoadFailed.svelte';
   import { Button } from '$lib/components/ui/button';
   import { loadLinksAround, loadNoteLinks } from '$lib/notes/note-relations';
+  import { isMobile } from '$lib/platform';
   import { tUi, tUiCount } from '$lib/settings/i18n.svelte';
   import { loadTree, tree } from '$lib/stores/tree.svelte';
   import { notesUnread, pullProgress } from '$lib/sync/pull-progress.svelte';
@@ -31,6 +32,7 @@
     startLayoutWorker,
     type LayoutPositions
   } from './graph-layout';
+  import { ALL_LINKS, linkShares, type LinkShares } from './graph-detail';
   import {
     createGraphRenderer,
     NODE_ACCENT,
@@ -103,6 +105,9 @@
   // Below this many pixels across, a node is drawn as a square: much cheaper
   // than an arc, and the same at that size.
   const DOT_PX = 3;
+  // The links a slow device draws a frame, by their length in device pixels.
+  // A Galaxy Tab S7 FE keeps 60 fps at this while the layout runs, not at 8e6.
+  const LINK_PIXELS = 5e6;
 
   let canvas = $state<HTMLCanvasElement>();
   let glCanvas = $state<HTMLCanvasElement>();
@@ -143,14 +148,13 @@
   let arrived = 0;
   let batchMs = 16;
   let glided = true;
-  // A device can be too slow to draw every link of a big graph. After a run
-  // of slow frames while the picture moves, it draws fewer of them where
-  // that hides nothing: see `linkDetail`.
-  let heavy = false;
+  // A device can be too slow to draw every link of a big graph. One that is,
+  // after a run of slow frames while the picture moves, draws only some of
+  // them: see `linkDetail`. Phones and tablets do from the start, or each
+  // graph would stutter as it grew until that run was over.
+  let heavy = isMobile();
   let slowFrames = 0;
   let touchedAt = 0;
-  // The area the nodes cover, for how far apart they are on screen.
-  let spread = 0;
   let pairs = new Uint32Array(0);
   // Indexes from the biggest node down, the order labels are drawn in.
   let byRadius = new Uint32Array(0);
@@ -305,47 +309,34 @@
   }
 
   /**
-   * How many links to leave out on a device that can't draw them all. Out
-   * of every `every` links between two nodes on screen one is drawn, and so
-   * for `leaving` and the links with one end on screen, and for `through`
-   * and those that only cross it.
-   *
-   * Nothing is left out that could be followed by eye. While nodes are too
-   * close together to tell apart the links are a haze, and a sample of a
-   * haze reads the same. Once they are apart, every link between two nodes
-   * in view is drawn; one that runs off the screen can't be followed to its
-   * other end, so those stay sampled until few nodes fill the view. The
-   * hovered note's own links are always all drawn.
+   * The links to draw on a device that can't draw them all. Where that
+   * leaves some out there are too many to follow one by eye, and a sample of
+   * a haze reads the same. Zoomed in, they fit the budget and are all drawn.
+   * The hovered note's own links are always all drawn.
    */
-  function linkDetail(): { every: number; leaving: number; through: number } {
-    if (!heavy) return { every: 1, leaving: 1, through: 1 };
-    const apart = camera.k * Math.sqrt(spread / Math.max(active, 1));
-    const every = apart >= 10 ? 1 : apart >= 5 ? 4 : 16;
-    return {
-      every,
-      leaving: apart >= 40 ? 1 : Math.max(every, 4),
-      through: 16
-    };
+  function linkDetail(ratio: number): LinkShares {
+    if (!heavy) return ALL_LINKS;
+    return linkShares(
+      pairs,
+      2 * linksAmong[active],
+      xs,
+      ys,
+      { width, height, ...camera },
+      LINK_PIXELS / ratio
+    );
   }
 
   /** Move what is drawn towards the latest positions; true while under way. */
   function glide(now: number): boolean {
     if (!toX || !toY || glided) return false;
     const t = batchMs ? Math.min((now - arrived) / batchMs, 1) : 1;
-    let [minX, minY, maxX, maxY] = [Infinity, Infinity, -Infinity, -Infinity];
     for (let i = 0; i < xs.length; i++) {
       const x = fromX[i];
       const y = fromY[i];
       const jump = t === 1 || i >= fromActive || Number.isNaN(x);
       xs[i] = jump ? toX[i] : x + (toX[i] - x) * t;
       ys[i] = jump ? toY[i] : y + (toY[i] - y) * t;
-      if (i >= active) continue;
-      if (xs[i] < minX) minX = xs[i];
-      if (xs[i] > maxX) maxX = xs[i];
-      if (ys[i] < minY) minY = ys[i];
-      if (ys[i] > maxY) maxY = ys[i];
     }
-    spread = maxX > minX ? (maxX - minX) * (maxY - minY) : 0;
     renderer?.setPositions(xs, ys);
     glided = t === 1;
     return !glided;
@@ -731,13 +722,13 @@
     if (gliding) schedule();
     fit();
     if (startWanted) startCursor();
-    const detail = linkDetail();
     const css = getComputedStyle(canvas);
     const token = (name: string) => css.getPropertyValue(name).trim();
     const fills = GROUP_COLOURS.map((c) => token(`--named-${c}`));
     const muted = token('--muted-foreground');
     const accent = token('--accent-brand');
     const ratio = canvas.width / Math.max(width, 1);
+    const shares = linkDetail(ratio);
     const { k } = camera;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -746,7 +737,7 @@
       (hovered >= 0 ? 0.15 : 0.6) *
       Math.min(
         1,
-        Math.sqrt((20000 * detail.every) / Math.max(pairs.length / 2, 1))
+        Math.sqrt(20000 / Math.max((pairs.length / 2) * shares.both, 1))
       );
     if (renderer) {
       const palette = new Float32Array(PALETTE_SIZE * 4);
@@ -760,9 +751,7 @@
         k,
         nodes: active,
         linkEnds: 2 * linksAmong[active],
-        linkEvery: detail.every,
-        leavingEvery: detail.leaving,
-        throughEvery: detail.through,
+        shares,
         palette,
         link: rgba(token('--border-strong'), linkAlpha),
         litLinks: litLinks.map((run, relation) => ({
@@ -807,7 +796,7 @@
       ctx.strokeStyle = token('--border-strong');
       ctx.globalAlpha = linkAlpha;
       ctx.beginPath();
-      const step = 2 * detail.every;
+      const step = 2 * Math.max(1, Math.round(1 / shares.both));
       for (let p = 0; p < 2 * linksAmong[active]; p += step) {
         const a = pairs[p];
         const b = pairs[p + 1];
