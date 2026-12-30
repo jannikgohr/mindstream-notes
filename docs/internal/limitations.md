@@ -82,6 +82,12 @@ mark a capture `remote` only when every change since the last one came from a
 peer or a sync merge. Drawing canvases take live peer edits through Excalidraw's own
 scene, which reaches the Yjs doc as a local write, so those count as `local`.
 
+A pull can also remove words that were saved here since the last version, as a
+restore on another device does. No later version would have them, so the saved
+text becomes a `local` version and what came a `remote` one after it
+(`keep_overwritten`). This covers Markdown notes and plugin documents. Drawings,
+handwriting and PDFs go without — _known limitation_.
+
 ### The "Undo restore" affordance is local and ephemeral — _by design_
 
 After a restore, the one-click Undo is held in the per-note bridge store

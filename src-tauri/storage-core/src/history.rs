@@ -13,6 +13,7 @@
 //! (via `similar`), compression, the per-note safety cap, and time-based
 //! retention pruning.
 
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
@@ -22,7 +23,7 @@ use flate2::Compression;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
-use crate::content_stats::{token_delta, word_delta};
+use crate::content_stats::{token_delta, word_delta, word_tokens};
 use crate::db::Db;
 use crate::error::{AppError, AppResult};
 use crate::notes::NoteKind;
@@ -629,23 +630,35 @@ pub enum BeforePull {
         seq: Option<i64>,
     },
     /// Saved here since its last version. The next capture holds both
-    /// sides and counts as this device's.
-    Edited,
+    /// sides and counts as this device's. `text` is what was saved, once
+    /// [`BeforePull::recheck`] has looked, of a note that is text.
+    Edited { text: Option<(NoteKind, String)> },
 }
 
 impl BeforePull {
     /// Look again under the lock the pull applies in: a note saved since
     /// [`before_pull`] is one edited here.
     pub fn recheck(self, conn: &Connection, note_id: &str) -> AppResult<BeforePull> {
-        let BeforePull::Clean { seq, .. } = &self else {
-            return Ok(self);
-        };
-        Ok(if change_seq(conn, note_id)? == *seq {
-            self
-        } else {
-            BeforePull::Edited
+        if let BeforePull::Clean { seq, .. } = &self {
+            if change_seq(conn, note_id)? == *seq {
+                return Ok(self);
+            }
+        }
+        Ok(BeforePull::Edited {
+            text: saved_text(conn, note_id)?,
         })
     }
+}
+
+fn saved_text(conn: &Connection, note_id: &str) -> AppResult<Option<(NoteKind, String)>> {
+    Ok(conn
+        .query_row(
+            "SELECT note_kind, body FROM notes WHERE id = ?1",
+            params![note_id],
+            |r| Ok((r.get::<_, NoteKind>(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .filter(|(kind, _)| kind.is_markdown() || matches!(kind, NoteKind::Plugin(_))))
 }
 
 fn change_seq(conn: &Connection, note_id: &str) -> AppResult<Option<i64>> {
@@ -672,7 +685,7 @@ pub fn before_pull(db: &Db, note_id: &str) -> AppResult<BeforePull> {
             latest: Some(latest),
             seq,
         }),
-        Some(_) => Ok(BeforePull::Edited),
+        Some(_) => Ok(BeforePull::Edited { text: None }),
         None => {
             capture_off_lock(
                 db,
@@ -711,16 +724,105 @@ fn open_remote_step(conn: &Connection, note_id: &str) -> AppResult<Option<(Strin
     .transpose()
 }
 
+fn word_counts(text: &str) -> HashMap<&str, usize> {
+    let mut counts = HashMap::new();
+    for word in word_tokens(text) {
+        *counts.entry(word).or_default() += 1;
+    }
+    counts
+}
+
+/// The words `text` has more of than `other`.
+fn words_missing<'t>(text: &HashMap<&'t str, usize>, other: &str) -> HashSet<&'t str> {
+    let other = word_counts(other);
+    text.iter()
+        .filter(|(word, count)| other.get(*word).is_none_or(|has| has < count))
+        .map(|(word, _)| *word)
+        .collect()
+}
+
+/// Keep `text`, saved here since the note's last version, as a version when
+/// the pull took words of it away that the last version lacks. Such a pull is
+/// a restore on another device or somebody deleting what was just written,
+/// and no version made later has those words. Returns whether there is one.
+///
+/// It goes in place of a remote version made less than a step ago
+/// ([`REMOTE_STEP_MS`]): two people without a live room can overwrite each
+/// other at every pull, and two versions each time would push the older ones
+/// out twice as fast.
+fn keep_overwritten(
+    conn: &Connection,
+    note_id: &str,
+    note_kind: NoteKind,
+    text: &str,
+) -> AppResult<bool> {
+    let Some((_, now)) = saved_text(conn, note_id)? else {
+        return Ok(false);
+    };
+    if now == text {
+        return Ok(false);
+    }
+    let words = word_counts(text);
+    let gone = words_missing(&words, &now);
+    if gone.is_empty() {
+        return Ok(false);
+    }
+    let latest = latest_version_blob(conn, note_id)?
+        .as_deref()
+        .map(decompress_snapshot)
+        .transpose()?;
+    if words_missing(&words, latest.as_deref().unwrap_or_default()).is_disjoint(&gone) {
+        return Ok(false);
+    }
+    let (replaced, latest) = match open_remote_step(conn, note_id)? {
+        Some((id, _, before)) => (Some(id), Some(before)),
+        None => (None, latest),
+    };
+    let version = prepare_version(
+        latest,
+        note_id,
+        note_kind,
+        VersionAction::Edited,
+        VersionOrigin::Local,
+        None,
+        text,
+    )?
+    .map(|version| match replaced {
+        Some(id) => PreparedVersion {
+            id,
+            replaces: true,
+            ..version
+        },
+        None => version,
+    });
+    if let Some(version) = version {
+        insert_prepared(conn, version)?;
+    }
+    Ok(true)
+}
+
 /// Record what a pull changed in a note as a remote version. Runs in the
 /// pull's transaction, under the lock: a commit of its own would wait on
 /// the disk once more for every pulled note.
+///
+/// A note edited here gets none, unless the pull overwrote some of that text
+/// ([`keep_overwritten`]).
 pub fn after_pull(
     conn: &Connection,
     note_id: &str,
     before: BeforePull,
 ) -> AppResult<Option<VersionSummary>> {
-    let BeforePull::Clean { latest: prev, .. } = before else {
-        return Ok(None);
+    let prev = match before {
+        BeforePull::Clean { latest, .. } => latest,
+        BeforePull::Edited { text: None } => return Ok(None),
+        BeforePull::Edited {
+            text: Some((note_kind, text)),
+        } => {
+            if !keep_overwritten(conn, note_id, note_kind, &text)? {
+                return Ok(None);
+            }
+            Some(text)
+        }
     };
     let Some((note_kind, saved)) = saved_raw(conn, note_id)?.map(snapshot_of).transpose()? else {
         return Ok(None);
@@ -823,6 +925,124 @@ mod tests {
         .unwrap();
         pull("here and there");
         assert_eq!(versions().len(), 5);
+    }
+
+    /// A note with the version `kept`, saved since as `saved`.
+    fn edited_note(kind: &str, kept: &str, saved: &str) -> Db {
+        let db = open_memory_for_tests();
+        db.with_conn(|c| {
+            c.execute(
+                "INSERT INTO notes (id, title, note_kind, body, created, modified)
+                 VALUES ('n', 'N', ?1, ?2, 1, 1)",
+                [kind, saved],
+            )?;
+            let kind = kind.parse::<NoteKind>().unwrap();
+            capture(c, "n", kind, "edited", None, kept)?;
+            Ok(())
+        })
+        .unwrap();
+        db
+    }
+
+    fn pull(db: &Db, body: &str) {
+        let before = before_pull(db, "n").unwrap();
+        db.with_conn(|c| {
+            let before = before.recheck(c, "n")?;
+            c.execute("UPDATE notes SET body = ?1 WHERE id = 'n'", [body])?;
+            after_pull(c, "n", before)
+        })
+        .unwrap();
+    }
+
+    fn versions(db: &Db) -> Vec<(VersionOrigin, String)> {
+        db.with_conn(|c| {
+            list(c, "n")?
+                .into_iter()
+                .map(|v| Ok((v.origin, load(c, &v.id)?.body)))
+                .collect()
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn only_words_no_version_has_make_a_pull_keep_the_text() {
+        let typst = "plugin.com.mindstream.typst.document";
+        for (kind, kept, saved, pulled, keeps) in [
+            ("markdown", "old", "old new", "old", true),
+            ("markdown", "old", "old new", "", true),
+            ("markdown", "old", "old `code`", "old", true),
+            ("markdown", "one", "one one", "one", true),
+            (typst, "= A", "= A mine", "= A", true),
+            // The last version has it.
+            ("markdown", "old more", "old more new", "old new", false),
+            // Nothing is gone, only moved or added to.
+            ("markdown", "old", "new old", "old new", false),
+            ("markdown", "old", "old new", "**old** new more", false),
+        ] {
+            let db = edited_note(kind, kept, saved);
+            pull(&db, pulled);
+            let mut expected = vec![(VersionOrigin::Local, kept.to_string())];
+            if keeps {
+                expected.insert(0, (VersionOrigin::Local, saved.to_string()));
+                expected.insert(0, (VersionOrigin::Remote, pulled.to_string()));
+            }
+            assert_eq!(versions(&db), expected, "{kept:?}, {saved:?}, {pulled:?}");
+        }
+    }
+
+    fn save(db: &Db, body: &str) {
+        db.with_conn(|c| Ok(c.execute("UPDATE notes SET body = ?1 WHERE id = 'n'", [body])?))
+            .unwrap();
+    }
+
+    /// Two people without a live room, one of whom writes over what the other
+    /// just wrote at every pull.
+    #[test]
+    fn text_overwritten_pull_after_pull_leaves_the_older_versions_their_room() {
+        let db = edited_note("markdown", "start", "start");
+        let mut expected = vec![(VersionOrigin::Local, "start".to_string())];
+        for i in 0..30 {
+            save(&db, &format!("start mine{i}"));
+            pull(&db, "start");
+            expected.insert(0, (VersionOrigin::Local, format!("start mine{i}")));
+        }
+        expected.insert(0, (VersionOrigin::Remote, "start".to_string()));
+        assert_eq!(versions(&db), expected);
+    }
+
+    /// Written here again, right after another device had it and took it back.
+    #[test]
+    fn text_a_recent_version_holds_stays_when_a_pull_overwrites_it() {
+        let db = edited_note("markdown", "alpha", "alpha");
+        pull(&db, "bravo");
+        pull(&db, "alpha");
+        save(&db, "bravo");
+        pull(&db, "charlie");
+        assert_eq!(
+            versions(&db),
+            [
+                (VersionOrigin::Remote, "charlie".to_string()),
+                (VersionOrigin::Remote, "bravo".to_string()),
+                (VersionOrigin::Local, "alpha".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn what_came_after_an_overwriting_pull_is_not_taken_for_an_edit_made_here() {
+        let db = edited_note("markdown", "start", "start");
+        pull(&db, "start theirs");
+        save(&db, "start mine");
+        pull(&db, "start other");
+        pull(&db, "start last");
+        assert_eq!(
+            versions(&db),
+            [
+                (VersionOrigin::Remote, "start last".to_string()),
+                (VersionOrigin::Local, "start mine".to_string()),
+                (VersionOrigin::Local, "start".to_string()),
+            ]
+        );
     }
 
     /// A picture that only the replaced version named is swept, and a full

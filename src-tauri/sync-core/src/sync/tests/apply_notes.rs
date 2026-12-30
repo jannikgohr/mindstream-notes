@@ -1690,6 +1690,69 @@ fn a_pull_merged_into_an_unpushed_edit_shows_as_a_remote_version() {
     );
 }
 
+fn save_here(db: &Db, state: &[u8]) {
+    let body = yrs_doc::markdown_body(state).unwrap();
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE notes SET body = ?1, yrs_state = ?2 WHERE id = 'note_x'",
+            params![body, state],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+fn versions_of(db: &Db) -> Vec<(VersionOrigin, String)> {
+    db.with_conn(|c| {
+        crate::history::list(c, "note_x")?
+            .into_iter()
+            .map(|v| Ok((v.origin, crate::history::load(c, &v.id)?.body)))
+            .collect()
+    })
+    .unwrap()
+}
+
+/// Another device restored an older version of the note. What was written
+/// here since the last version stays in this device's history, also when it
+/// was saved while the pull was under way.
+#[test]
+fn a_pull_that_removes_text_written_here_keeps_it_in_history() {
+    let base = yrs_doc::editor_state_for_tests("Draft");
+    let mine = yrs_doc::append_editor_block_for_tests(&base, 501, "Mine", None);
+    let restored = yrs_doc::remove_editor_blocks_for_tests(&mine, 502, "Mine");
+    for during in [false, true] {
+        let db = open_memory_for_tests();
+        pull_with_history(&db, &base, "Draft\n", "etag_1");
+        if during {
+            let mine = mine.clone();
+            crate::db::cut_in::after(2, move |c| {
+                let body = yrs_doc::markdown_body(&mine).unwrap();
+                c.execute(
+                    "UPDATE notes SET body = ?1, yrs_state = ?2 WHERE id = 'note_x'",
+                    params![body, mine],
+                )
+                .unwrap();
+            });
+        } else {
+            save_here(&db, &mine);
+        }
+        // The first version came with a pull of its own, long ago.
+        db.with_conn(|c| Ok(c.execute("UPDATE note_versions SET created = 1", [])?))
+            .unwrap();
+
+        pull_with_history(&db, &restored, "Draft\n", "etag_2");
+        assert_eq!(
+            versions_of(&db),
+            [
+                (VersionOrigin::Remote, "Draft\n".into()),
+                (VersionOrigin::Local, "Draft\n\nMine\n".into()),
+                (VersionOrigin::Remote, "Draft\n".into()),
+            ],
+            "saved during the pull: {during}"
+        );
+    }
+}
+
 /// A save that lands while the pull fetches is this device's edit, not the
 /// pull's.
 #[test]

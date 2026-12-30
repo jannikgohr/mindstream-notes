@@ -146,7 +146,7 @@ fn write_claimed(
                 // same commit, which is no edit made here. On its own the
                 // note is looked at again.
                 if !alone
-                    && matches!(before, Some(BeforePull::Edited))
+                    && matches!(before, Some(BeforePull::Edited { .. }))
                     && (clean || crate::assets::note_space(c, &payload.id)?.is_none())
                 {
                     return Err(AppError::InvalidArg(format!(
