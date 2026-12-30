@@ -436,6 +436,7 @@
   // --- Saving ---------------------------------------------------------------
 
   const saveScheduler = createSaveScheduler({
+    noteId: () => noteId,
     canSave: () => !isReadOnly && session !== null,
     checkpoint: () => {
       if (session && !isReadOnly)
@@ -684,7 +685,7 @@
       unregisterHistory = registerNoteHistory(noteId, {
         restoreSnapshot: (markdown) => {
           // Folio replaces while read-only too, as an update from a peer.
-          if (isReadOnly) return;
+          if (isReadOnly) throw new Error(tUi('history.restoreReadOnly'));
           suppressHistory = true;
           try {
             active.replaceMarkdown(markdown);
