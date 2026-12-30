@@ -64,6 +64,7 @@ export interface BrowserCommands {
    *  content this version does not know. */
   render_markdown_state: Operation<{ state: number[] }, string | null>;
   trash_note: Operation<Id, void>;
+  convert_note: Operation<{ id: string; folio: boolean }, Note>;
   restore_note: Operation<Id, void>;
   purge_note: Operation<Id, void>;
   set_note_favourite: Operation<{ id: string; favourite: boolean }, void>;
@@ -235,6 +236,7 @@ const commands = {
   save_note: true,
   render_markdown_state: true,
   trash_note: true,
+  convert_note: true,
   restore_note: true,
   purge_note: true,
   set_note_favourite: true,

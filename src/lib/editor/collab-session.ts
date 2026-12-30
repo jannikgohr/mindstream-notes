@@ -15,12 +15,15 @@ const FIRST_TICKET_MAX_AGE_MS = 15_000;
  * room. The ticket that came along serves the first connection; every later
  * one asks for its own, because a ticket is good for one socket.
  */
-export function roomConnection(room: RoomInfo): RoomConnection {
+export function roomConnection(
+  room: RoomInfo,
+  keyBytes: Uint8Array = base64ToBytes(room.key_b64)
+): RoomConnection {
   let first: string | null = room.ticket;
   const issued = Date.now();
   return {
     url: room.url,
-    keyBytes: base64ToBytes(room.key_b64),
+    keyBytes,
     getTicket: async () => {
       const ticket = first;
       first = null;
@@ -42,6 +45,8 @@ export function createCollabSession<
   onProvider?: (provider: Provider | null) => void;
   onConfigured?: (configured: boolean) => void;
   onStatusChange?: (online: boolean) => void;
+  /** The key this editor's room uses, made from the note's. */
+  roomKey?: (noteKey: Uint8Array) => Promise<Uint8Array>;
 }) {
   let generation = 0;
   let destroyed = false;
@@ -65,8 +70,10 @@ export function createCollabSession<
     try {
       const room = await noteRoomInfo(context.noteId);
       if (!current() || !room) return;
+      const key = await options.roomKey?.(base64ToBytes(room.key_b64));
+      if (!current()) return;
       provider = options.create(context.value, {
-        ...roomConnection(room),
+        ...roomConnection(room, key),
         onStatusChange: (online) => {
           if (current()) options.onStatusChange?.(online);
         }

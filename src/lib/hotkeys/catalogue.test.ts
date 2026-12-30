@@ -32,7 +32,7 @@ import {
   isGlobalShortcutCommand,
   isGlobalShortcutOnlyCommand
 } from './catalogue';
-import { MARKDOWN_ACTIONS } from './markdown-actions';
+import { FOLIO_ONLY_COMMANDS, MARKDOWN_ACTIONS } from './markdown-actions';
 import { parseBinding } from './parse';
 import { commandsCanCollide } from './store.svelte';
 
@@ -44,7 +44,8 @@ describe('catalogue consistency', () => {
     const missing: string[] = [];
     for (const cmd of HOTKEY_COMMANDS) {
       if (cmd.scope !== 'editor' || cmd.editorKind !== 'markdown') continue;
-      if (!(cmd.id in MARKDOWN_ACTIONS)) missing.push(cmd.id);
+      if (!(cmd.id in MARKDOWN_ACTIONS) && !FOLIO_ONLY_COMMANDS.has(cmd.id))
+        missing.push(cmd.id);
     }
     expect(missing).toEqual([]);
   });

@@ -211,6 +211,9 @@ pub fn save_onboarding_step<R: tauri::Runtime>(
 pub struct InitialNote {
     title: String,
     body: String,
+    /// The vault makes its Markdown notes in Folio.
+    #[serde(default)]
+    folio: bool,
 }
 
 #[derive(Serialize)]
@@ -285,6 +288,7 @@ fn finish(
                         note_kind: None,
                         tags: Vec::new(),
                         plugin_data: None,
+                        folio: note.folio,
                     },
                     None,
                 )?;
@@ -393,6 +397,7 @@ mod tests {
             Some(InitialNote {
                 title: "Welcome".into(),
                 body: "# My notes".into(),
+                folio: true,
             }),
             Vec::new(),
         )
@@ -400,6 +405,10 @@ mod tests {
         let retry = finish(&root, "default", &db, progress.id, false, None, Vec::new()).unwrap();
         assert_eq!(first.note_id, retry.note_id);
         assert_eq!(retry.progress.status, Status::Completed);
+        let note = db
+            .with_conn(|conn| crate::notes::load(conn, first.note_id.as_deref().unwrap()))
+            .unwrap();
+        assert!(note.summary.folio);
         assert!(finish(&root, "other", &db, progress.id, false, None, Vec::new()).is_err());
         db.with_conn(|conn| {
             let count: u32 = conn.query_row("SELECT COUNT(*) FROM notes", [], |row| row.get(0))?;
@@ -438,6 +447,7 @@ mod tests {
             Some(InitialNote {
                 title: "Mine".into(),
                 body: String::new(),
+                folio: false,
             }),
             vec![demo("welcome")],
         );

@@ -42,8 +42,9 @@
   interface Props {
     noteId: string;
     noteKind: NoteKind;
+    folio?: boolean;
   }
-  let { noteId, noteKind }: Props = $props();
+  let { noteId, noteKind, folio = false }: Props = $props();
 
   let versions = $state<VersionSummary[]>([]);
   // The note `versions` belongs to.
@@ -642,6 +643,7 @@
     oldMarkdown={modal.body}
     currentMarkdown={modal.current}
     renewed={modal.renewed}
+    {folio}
     {restoring}
     onClose={() => (modal = null)}
     onRestore={() => void modalRestore()}

@@ -351,6 +351,7 @@
     "fileTree.error": "Couldn't load notes",
     "fileTree.createFailed": "Couldn't create “{name}”: {error}",
     "fileTree.renameFailed": "Couldn't rename to “{name}”: {error}",
+    "fileTree.convertFailed": "Couldn't convert “{name}”: {error}",
     "fileTree.favouriteFailed": "“{name}” was created, but couldn't be added to your favourites: {error}",
     "fileTree.emptyRoot": "No notes yet. Right-click here to create one.",
     "fileTree.empty.favourites": "Point at a note and click its star to add it to your favourites.",
@@ -928,6 +929,13 @@
     "hotkeys.command.editor.markdown.table": "Table",
     "hotkeys.command.editor.markdown.math": "Math",
     "hotkeys.command.editor.markdown.mermaidDiagram": "Mermaid diagram",
+    "hotkeys.command.editor.markdown.strikethrough": "Strikethrough",
+    "hotkeys.command.editor.markdown.inlineCode": "Inline code",
+    "hotkeys.command.editor.markdown.link": "Link",
+    "hotkeys.command.editor.markdown.exitBlock": "Leave block",
+    "hotkeys.command.editor.markdown.insertAbove": "New paragraph above",
+    "hotkeys.command.editor.markdown.moveBlockUp": "Move block up",
+    "hotkeys.command.editor.markdown.moveBlockDown": "Move block down",
     "hotkeys.command.editor.ink.pen": "Pen",
     "hotkeys.command.editor.ink.eraser": "Eraser",
     "hotkeys.command.editor.ink.lasso": "Lasso select",
@@ -1449,6 +1457,8 @@
     "fileTree.menu.openBelow": "Open below",
     "fileTree.menu.openNewWindow": "Open in new window",
     "fileTree.menu.export": "Export",
+    "fileTree.menu.convertToFolio": "Convert to Folio note",
+    "fileTree.menu.convertToClassic": "Convert to classic note",
     "fileTree.menu.rename": "Rename…",
     "fileTree.menu.renameFolder": "Rename folder…",
     "fileTree.menu.moveToRoot": "Move to root",
@@ -2016,6 +2026,10 @@
     "editor.desktopToolbar": {
       "label": "Show formatting toolbar",
       "description": "Adds an icon toolbar above each note for quick formatting."
+    },
+    "editor.folio": {
+      "label": "Folio editor for new notes (experimental)",
+      "description": "New Markdown notes in this vault open in the Folio editor. Older apps show them read-only."
     },
     "editor.math": {
       "label": "KaTeX math"

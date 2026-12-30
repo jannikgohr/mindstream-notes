@@ -24,6 +24,7 @@ vi.mock('./note-editor/lazy-components', async (importOriginal) => {
   };
 });
 
+import { FOLIO_EDITOR } from './note-editor/lazy-components';
 import NoteKindRenderer from './NoteKindRenderer.svelte';
 import { tree } from '$lib/stores/tree.svelte';
 import type { NoteSummary } from '$lib/api';
@@ -101,6 +102,15 @@ describe('NoteKindRenderer', () => {
     tree.notesById = { n1: summary(false) };
     flushSync();
     expect(loadNoteKindComponent).toHaveBeenLastCalledWith('freeform');
+  });
+
+  it('opens a Folio note a caller loaded in Folio before the tree has it', () => {
+    render(NoteKindRenderer, {
+      noteId: 'n1',
+      noteKind: 'markdown',
+      folio: true
+    });
+    expect(loadNoteKindComponent).toHaveBeenLastCalledWith(FOLIO_EDITOR);
   });
 
   it('keeps a markdown editor mounted when the plugin registry refreshes', () => {

@@ -139,7 +139,7 @@ const LOCKFILES = {
 const PINNED = {
   npm: {
     '@excalidraw/excalidraw': ['0.18.1'],
-    katex: ['0.16.47', '0.18.4'],
+    katex: ['0.16.47', '0.18.4', '0.19.1'],
     pdfmake: ['0.3.12'],
     '@pdf-lib/standard-fonts': ['1.0.0'],
     pica: ['7.1.1']
@@ -357,8 +357,11 @@ function spdxCopyright(dir) {
   return match ? `Copyright ${match[1].replace(/^copyright\s+/i, '')}` : null;
 }
 
-/** Ours, not a dependency: a path crate outside a vendor/ folder. */
+/** Ours, not a dependency: a path crate outside a vendor/ folder, or a
+ *  crate from the Folio repository. */
 function own(krate) {
+  if (krate.source?.startsWith('git+https://github.com/jannikgohr/folio?'))
+    return true;
   return (
     krate.source === null &&
     !relative(ROOT, krate.manifest_path).split(sep).includes('vendor')
@@ -600,12 +603,16 @@ function prebuiltPackages(bundled) {
   return found;
 }
 
+// Ours, not a dependency: built from the Folio repository, like the Folio
+// crates that `own` leaves out. Folio's own dependencies are listed.
+const OWN_PACKAGES = new Set(['folio-codemirror']);
+
 function npmPackages(collected) {
   const refused = [];
   const entries = [
     ...collected.packages,
     ...prebuiltPackages(collected.packages)
-  ];
+  ].filter((entry) => !OWN_PACKAGES.has(entry.name));
   const packages = entries.map((entry) => {
     const source = SOURCE_NOTICES[entry.name];
     let notice = entry.noticeText;

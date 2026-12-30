@@ -1,5 +1,11 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
+import initFolio from 'folio-codemirror/wasm';
+import {
+  createFolioSession,
+  type FolioSession
+} from '$lib/editor/folio/session';
 import { Awareness, applyAwarenessUpdate } from 'y-protocols/awareness';
 import {
   CollabProvider,
@@ -249,6 +255,113 @@ describe('live Yjs co-editing', () => {
     await settle();
     expect(reader.text()).toBe('intact still');
     forged.destroy();
+  });
+});
+
+/** A device with a Folio note open, from the note's stored state. */
+async function folioDevice(
+  username: string,
+  accessLevel: number,
+  state: Uint8Array
+) {
+  const parent = document.createElement('div');
+  document.body.append(parent);
+  const awareness = new Awareness(new Y.Doc());
+  awareness.setLocalStateField('user', { name: username, color: '#c0392b' });
+  const session: FolioSession = await createFolioSession({
+    parent,
+    state,
+    markdown: 'Hello there.\n',
+    awareness
+  });
+  cleanup.push(() => {
+    session.destroy();
+    awareness.destroy();
+    parent.remove();
+  });
+  return {
+    session,
+    parent,
+    /** The note is closed; the device stays in the room. */
+    close: () => session.destroy(),
+    open() {
+      const provider = new CollabProvider({
+        doc: session,
+        awareness,
+        url: 'ws://server/api/v1/room/',
+        keyBytes: KEY,
+        getTicket: async () => server.ticket(username, accessLevel)
+      });
+      cleanup.push(() => provider.destroy());
+    }
+  };
+}
+
+describe('live co-editing of a Folio note', () => {
+  beforeEach(async () => {
+    // The test environment can't fetch the core from its own URL. Once it
+    // is in, `createFolio` takes it as it is.
+    await initFolio({
+      module_or_path: readFileSync(
+        'node_modules/folio-codemirror/wasm/folio_web_bg.wasm'
+      )
+    });
+  });
+
+  it('carries typing and deletions both ways', async () => {
+    const ann = await folioDevice('ann', ADMIN, new Uint8Array());
+    const bob = await folioDevice('bob', READ_WRITE, new Uint8Array());
+    ann.open();
+    bob.open();
+    await settle();
+
+    bob.session.replaceMarkdown('Hello there, Ann.\n');
+    await settle();
+    expect(ann.session.markdown()).toBe('Hello there, Ann.\n');
+
+    // A change that only deletes sends an update too.
+    ann.session.replaceMarkdown('Hello.\n');
+    await settle();
+    expect(bob.session.markdown()).toBe('Hello.\n');
+  });
+
+  it("shows a writer's caret to the others, until it leaves the note", async () => {
+    const ann = await folioDevice('ann', ADMIN, new Uint8Array());
+    const bob = await folioDevice('bob', READ_ONLY, new Uint8Array());
+    ann.open();
+    bob.open();
+    await settle();
+
+    // happy-dom fires no focus event, so the caret is placed again once
+    // the editor has the focus, as a click would.
+    ann.session.focus('end');
+    ann.session.focus('start');
+    await settle();
+    const caret = () =>
+      bob.parent.querySelector<HTMLElement>('.cm-folio-peer-name')?.textContent;
+    expect(caret()).toBe('ann');
+
+    ann.close();
+    await settle();
+    expect(caret()).toBeUndefined();
+  });
+
+  it('merges what both wrote while apart, without doubling the note', async () => {
+    // Both seeded the same body on their own, as two devices do.
+    const ann = await folioDevice('ann', ADMIN, new Uint8Array());
+    const bob = await folioDevice('bob', READ_WRITE, new Uint8Array());
+    ann.session.replaceMarkdown('Hello there.\n\nFrom Ann.\n');
+    bob.session.replaceMarkdown('From Bob.\n\nHello there.\n');
+    ann.open();
+    await settle();
+    bob.open();
+    await settle();
+
+    const merged = ann.session.markdown();
+    expect(bob.session.markdown()).toBe(merged);
+    expect(merged.match(/Hello there\./g)).toHaveLength(1);
+    expect(merged).toContain('From Ann.');
+    expect(merged).toContain('From Bob.');
   });
 });
 

@@ -40,6 +40,7 @@ impl Fixture {
                 note_kind: None,
                 tags: Vec::new(),
                 plugin_data: None,
+                folio: false,
             },
         )
         .unwrap();
@@ -487,6 +488,7 @@ fn a_backup_made_during_a_write_restores_a_whole_vault() {
                 note_kind: None,
                 tags: vec!["during".into()],
                 plugin_data: None,
+                folio: false,
             },
         )
     };
@@ -600,6 +602,7 @@ fn produce_native_restore_fixture() {
             note_kind: None,
             tags: Vec::new(),
             plugin_data: None,
+            folio: false,
         },
     )
     .unwrap();

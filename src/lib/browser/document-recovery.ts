@@ -10,14 +10,24 @@ import {
 import { removeLog, UpdateLog } from './recovery-log';
 import { recoveryStatus } from './recovery-status.svelte';
 
-const watched = new WeakMap<Y.Doc, string>();
+/** Folio's document. Its updates are Yjs updates too. */
+interface FolioDoc {
+  on(event: 'update', listener: (update: Uint8Array) => void): void;
+  encodeUpdate(): Uint8Array;
+}
+export type RecordedDoc = Y.Doc | FolioDoc;
+
+const encodeDoc = (doc: RecordedDoc) =>
+  doc instanceof Y.Doc ? Y.encodeStateAsUpdate(doc) : doc.encodeUpdate();
+
+const watched = new WeakMap<RecordedDoc, string>();
 
 /** From here on, add each update of `doc` to its note's draft as it happens. */
-function watch(doc: Y.Doc, id: string): void {
+function watch(doc: RecordedDoc, id: string): void {
   const known = watched.has(doc);
   watched.set(doc, id);
   if (known) return;
-  doc.on('update', (update: Uint8Array) => {
+  const record = (update: Uint8Array) => {
     const id = watched.get(doc)!;
     const journal = journals.get(id);
     if (!journal?.docs.has(doc)) return;
@@ -29,7 +39,9 @@ function watch(doc: Y.Doc, id: string): void {
       journals.delete(id);
       recoveryStatus.unavailable = true;
     }
-  });
+  };
+  if (doc instanceof Y.Doc) doc.on('update', record);
+  else doc.on('update', record);
 }
 
 /**
@@ -40,7 +52,7 @@ function watch(doc: Y.Doc, id: string): void {
  */
 export function checkpointBrowserDocument(
   id: string,
-  doc: Y.Doc,
+  doc: RecordedDoc,
   text?: DraftText
 ): void {
   if (!recoveryEnabled()) return;
@@ -51,12 +63,12 @@ export function checkpointBrowserDocument(
   try {
     writeDraft(id, (stored) => {
       let journal = journals.get(id);
-      if (!journal || journal.log.id !== stored) {
+      if (!journal || journal.log.id !== stored || !sameKind(journal, doc)) {
         journals.delete(id);
         journal = started = start([doc]);
         journals.set(id, journal);
       } else if (!journal.docs.has(doc)) {
-        journal.log.append(Y.encodeStateAsUpdate(doc));
+        journal.log.append(encodeDoc(doc));
         journal.docs.add(doc);
       }
       journal.edits += 1;
@@ -84,8 +96,16 @@ export function checkpointBrowserDocument(
   }
 }
 
-function start(docs: Y.Doc[]): Journal {
-  const [first, ...others] = docs.map((doc) => Y.encodeStateAsUpdate(doc));
+/** Whether `doc` is of the editor `journal` records. After a conversion the
+ * other editor's document starts a log of its own: replayed together, the
+ * two would make a document neither editor shows all of. */
+function sameKind(journal: Journal, doc: RecordedDoc): boolean {
+  const classic = doc instanceof Y.Doc;
+  return [...journal.docs].every((other) => other instanceof Y.Doc === classic);
+}
+
+function start(docs: RecordedDoc[]): Journal {
+  const [first, ...others] = docs.map(encodeDoc);
   const log = new UpdateLog(first);
   try {
     for (const state of others) log.append(state);

@@ -166,6 +166,7 @@ mod tests {
                     note_kind: Some(crate::notes::NoteKind::Ink),
                     tags: Vec::new(),
                     plugin_data: None,
+                    folio: false,
                 },
             )?;
             let stored =

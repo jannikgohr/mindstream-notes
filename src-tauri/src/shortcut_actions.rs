@@ -131,7 +131,7 @@ fn perform(app: &AppHandle, input: Input) -> AppResult<Value> {
     let note_id = match template(&input) {
         Some(template) => Some(
             app.state::<crate::db::Db>()
-                .with_conn(|conn| create_note(conn, template))?,
+                .with_conn(|conn| create_note(conn, template, &vault))?,
         ),
         None => None,
     };
@@ -238,7 +238,11 @@ fn sticky_note_body(text: &str) -> String {
     format!("{fence}plain-text\n{text}\n{fence}\n")
 }
 
-fn create_note(conn: &rusqlite::Connection, (title, body, kind): Template) -> AppResult<String> {
+fn create_note(
+    conn: &rusqlite::Connection,
+    (title, body, kind): Template,
+    vault: &std::path::Path,
+) -> AppResult<String> {
     let note = crate::notes::create(
         conn,
         crate::notes::CreateNote {
@@ -248,6 +252,7 @@ fn create_note(conn: &rusqlite::Connection, (title, body, kind): Template) -> Ap
             note_kind: Some(kind),
             tags: Vec::new(),
             plugin_data: None,
+            folio: crate::ui_settings::folio_notes(vault),
         },
     )?;
     Ok(note.summary.id)
@@ -331,6 +336,13 @@ mod tests {
         use crate::notes::NoteKind;
         assert!(template(&Input::Shortcut(GlobalShortcutCommandId::ShowApp, None)).is_none());
         let db = crate::db::open_memory_for_tests();
+        let vault = std::env::temp_dir().join(format!("ms-capture-folio-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&vault).unwrap();
+        std::fs::write(
+            vault.join("content-settings.json"),
+            r#"{"version":1,"revision":1,"values":{"editor.folio":true}}"#,
+        )
+        .unwrap();
         for (input, title, kind) in [
             (
                 Input::Shortcut(GlobalShortcutCommandId::NewMarkdownNote, None),
@@ -369,33 +381,49 @@ mod tests {
             ),
         ] {
             let id = db
-                .with_conn(|conn| create_note(conn, template(&input).unwrap()))
+                .with_conn(|conn| create_note(conn, template(&input).unwrap(), &vault))
                 .unwrap();
             let note = db.with_conn(|conn| crate::notes::load(conn, &id)).unwrap();
             assert_eq!(note.summary.title, title);
             assert_eq!(note.summary.note_kind, kind);
+            // The vault makes its Markdown notes in Folio.
+            assert_eq!(note.summary.folio, kind == NoteKind::Markdown);
             assert_eq!(
                 note.body.starts_with("```mermaid"),
                 input == Input::Tray(TrayCommand::Diagram)
             );
         }
+        std::fs::remove_dir_all(&vault).unwrap();
     }
 
     #[test]
     fn a_converted_sticky_note_is_a_plain_text_block() {
         let db = crate::db::open_memory_for_tests();
-        for (text, body) in [
-            ("A=1\n\nB=*2*", "```plain-text\nA=1\n\nB=*2*\n```\n"),
-            ("````\nx\n```", "`````plain-text\n````\nx\n```\n`````\n"),
-        ] {
-            let input = Input::StickyNote(text.into());
-            let id = db
-                .with_conn(|conn| create_note(conn, template(&input).unwrap()))
+        let vault = std::env::temp_dir().join(format!("ms-sticky-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&vault).unwrap();
+        for folio in [false, true] {
+            if folio {
+                std::fs::write(
+                    vault.join("content-settings.json"),
+                    r#"{"version":1,"revision":1,"values":{"editor.folio":true}}"#,
+                )
                 .unwrap();
-            let note = db.with_conn(|conn| crate::notes::load(conn, &id)).unwrap();
-            assert_eq!(note.body, body);
-            assert_eq!(note.summary.title, "Untitled");
+            }
+            for (text, body) in [
+                ("A=1\n\nB=*2*", "```plain-text\nA=1\n\nB=*2*\n```\n"),
+                ("````\nx\n```", "`````plain-text\n````\nx\n```\n`````\n"),
+            ] {
+                let input = Input::StickyNote(text.into());
+                let id = db
+                    .with_conn(|conn| create_note(conn, template(&input).unwrap(), &vault))
+                    .unwrap();
+                let note = db.with_conn(|conn| crate::notes::load(conn, &id)).unwrap();
+                assert_eq!(note.body, body, "folio: {folio}");
+                assert_eq!(note.summary.title, "Untitled");
+                assert_eq!(note.summary.folio, folio);
+            }
         }
+        std::fs::remove_dir_all(&vault).unwrap();
     }
 
     #[test]

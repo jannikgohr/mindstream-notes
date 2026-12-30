@@ -2,8 +2,12 @@ import { cleanup, render } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { computePosition } from '@floating-ui/dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import FolioCompletionMenu from './FolioCompletionMenu.svelte';
 import UserMentionMenu from './UserMentionMenu.svelte';
-import { createUserMentionBridge } from '$lib/editor/plugins/user-mention-bridge.svelte';
+import {
+  createUserMentionBridge,
+  type MentionUser
+} from '$lib/editor/plugins/user-mention-bridge.svelte';
 
 // computePosition calls stay pending until a test lands them, so each test
 // picks the order in which repositions finish.
@@ -17,7 +21,8 @@ vi.mock('@floating-ui/dom', () => ({
   shift: vi.fn(),
   size: vi.fn()
 }));
-vi.mock('$lib/settings/i18n.svelte', () => ({
+vi.mock('$lib/settings/i18n.svelte', async (original) => ({
+  ...(await original<typeof import('$lib/settings/i18n.svelte')>()),
   tUi: (key: string) => key,
   tUiFormat: (key: string) => key
 }));
@@ -41,16 +46,18 @@ afterEach(() => {
   cleanup();
 });
 
+const NOBODY = [
+  ['the people are not here yet', null, 'loading'],
+  ['nobody else can open the note', [], 'empty'],
+  [
+    'nobody has that name',
+    [{ username: 'ada', accessLevel: null, isSelf: true }],
+    'noMatch'
+  ]
+] as const satisfies [string, MentionUser[] | null, string][];
+
 describe('nobody to offer', () => {
-  it.each([
-    ['the people are not here yet', null, 'loading'],
-    ['nobody else can open the note', [], 'empty'],
-    [
-      'nobody has that name',
-      [{ username: 'ada', accessLevel: null, isSelf: true }],
-      'noMatch'
-    ]
-  ])('says that %s', async (_, users, key) => {
+  it.each(NOBODY)('says that %s', async (_, users, key) => {
     const bridge = createUserMentionBridge();
     render(UserMentionMenu, { bridge });
     bridge.state.users = users;
@@ -59,6 +66,23 @@ describe('nobody to offer', () => {
     bridge.state.open = true;
     await tick();
     expect(menu()?.textContent?.trim()).toBe(`editor.userMention.menu.${key}`);
+  });
+
+  it.each(NOBODY)('says in a Folio note that %s', (_, users, key) => {
+    render(FolioCompletionMenu, {
+      menu: {
+        kind: 'mention',
+        query: 'zoe',
+        items: [],
+        highlight: 0,
+        anchor: caret
+      },
+      actions: { pick: vi.fn(), highlight: vi.fn(), dismiss: vi.fn() },
+      people: users?.length ?? null
+    });
+    expect(
+      document.querySelector('[role="listbox"]')?.textContent?.trim()
+    ).toBe(`editor.userMention.menu.${key}`);
   });
 });
 

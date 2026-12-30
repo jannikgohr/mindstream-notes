@@ -119,7 +119,10 @@
     isReplayedFileDrop,
     replayFileDrop
   } from '$lib/file-drop';
-  import { MARKDOWN_ACTIONS } from '$lib/hotkeys/markdown-actions';
+  import {
+    FOLIO_ONLY_COMMANDS,
+    MARKDOWN_ACTIONS
+  } from '$lib/hotkeys/markdown-actions';
   import { Selection as ProseSelection } from '@milkdown/kit/prose/state';
   import { isEditorEndClick } from '$lib/editor/end-click';
   import { trimTrailing } from '$lib/editor/trim-trailing';
@@ -519,7 +522,10 @@
       // wipe the doc, broadcasting the wipe to peers via collab. So we
       // only fall back to applyTemplate when the fragment is truly empty.
       let hydratedFragment = false;
-      if (note.yrs_state.length > 0 && !note.newer_version) {
+      // Converted to a Folio note before this window's tree heard of it:
+      // shown like a newer note until NoteKindRenderer opens it in Folio.
+      const foreign = note.newer_version || note.folio;
+      if (note.yrs_state.length > 0 && !foreign) {
         try {
           Y.applyUpdate(localYDoc, new Uint8Array(note.yrs_state));
           hydratedFragment = localYDoc.getXmlFragment('prosemirror').length > 0;
@@ -582,7 +588,7 @@
           found.nodes.every((name) => name === MATH_NODE);
       };
       // A note of a newer version is not read at all, only its body shown.
-      const foundOnOpen = note.newer_version
+      const foundOnOpen = foreign
         ? { nodes: [], marks: [], attributes: [] }
         : findUnknownContent(localYDoc.getXmlFragment(EDITOR_FRAGMENT), schema);
       if (foundOnOpen) noteUnknownContent(foundOnOpen);
@@ -635,7 +641,10 @@
             // expected to land here unhandled until markdown wires them
             // up — return `false` quietly so the keystroke falls through.
             if (!action) {
-              if (id.startsWith('editor.markdown.')) {
+              if (
+                id.startsWith('editor.markdown.') &&
+                !FOLIO_ONLY_COMMANDS.has(id)
+              ) {
                 console.warn('[NoteEditor] unknown markdown command', id);
               }
               return false;
@@ -1067,6 +1076,10 @@
           showNewerVersion(fresh.body);
           return;
         }
+        // Converted to a Folio note elsewhere. Its state is not this editor's
+        // document; the tree's next load opens it in Folio, and an edit not
+        // yet saved here is kept as a copy.
+        if (fresh.folio) return;
         if (fresh.id === storedRevision.id) {
           storedRevision = { id: fresh.id, revision: fresh.revision };
         }

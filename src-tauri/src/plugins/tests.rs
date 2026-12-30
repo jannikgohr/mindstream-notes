@@ -633,6 +633,7 @@ fn a_plugin_keeps_data_on_a_note_until_it_is_removed_on_purpose() {
                     note_kind: None,
                     tags: Vec::new(),
                     plugin_data: None,
+                    folio: false,
                 },
             )?;
             Ok(note.summary.id)
@@ -703,6 +704,7 @@ fn note_data_stored_before_a_failed_write_is_still_reported() {
                 note_kind: None,
                 tags: Vec::new(),
                 plugin_data: None,
+                folio: false,
             };
             create_as(c, id.into(), input, None)?;
         }
@@ -1198,6 +1200,7 @@ fn note_snapshot_builds_folder_paths_and_metadata() {
                     note_kind: Some("markdown".into()),
                     tags: Vec::new(),
                     plugin_data: None,
+                    folio: false,
                 },
             )?
             .summary

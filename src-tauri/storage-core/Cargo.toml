@@ -36,6 +36,9 @@ flate2 = "1"
 base64 = "0.22"
 unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4", "js"] }
+folio-model = { git = "https://github.com/jannikgohr/folio", tag = "v0.1.0" }
+folio-markdown = { git = "https://github.com/jannikgohr/folio", tag = "v0.1.0" }
+folio-editor = { git = "https://github.com/jannikgohr/folio", tag = "v0.1.0" }
 
 [dev-dependencies]
 rusqlite = { version = "=0.39.0", features = ["trace"] }

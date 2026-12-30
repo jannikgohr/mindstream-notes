@@ -3,9 +3,8 @@ import { browserTestVaultId } from './testing';
 import { browserRecoveryNamespace } from './vaults';
 import { vaultNamespace } from './namespace';
 import { recoveryStatus } from './recovery-status.svelte';
-import type { Doc } from 'yjs';
 import type { BrowserStorageClient } from './client';
-import type { replayUpdates } from './document-recovery';
+import type { RecordedDoc, replayUpdates } from './document-recovery';
 import type { UpdateNoteInput, Note } from '../api/notes';
 import { base64ToBytes, bytesToBase64 } from '../editor/base64';
 import {
@@ -35,7 +34,7 @@ type DraftRecord = DraftContent & {
 export interface Journal {
   log: UpdateLog;
   /** Two editors can hold the same note, each with its own document. */
-  docs: Set<Doc>;
+  docs: Set<RecordedDoc>;
   /** Counts the edits, so a save knows whether another came after it. */
   edits: number;
 }

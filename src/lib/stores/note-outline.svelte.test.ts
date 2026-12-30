@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   noteOutline,
+  registerFolioOutline,
   registerNoteOutline,
   scrollToNoteHeading
 } from './note-outline.svelte';
@@ -73,5 +74,31 @@ describe('note outline', () => {
     expect(noteOutline.byNote.same).toEqual([{ title: 'New', level: 1 }]);
     closeOld();
     expect(noteOutline.byNote.same).toEqual([{ title: 'New', level: 1 }]);
+  });
+
+  it("follows a Folio note's headings and reveals one by its place", () => {
+    let headings = [
+      { level: 1, text: 'Title', from: 0 },
+      { level: 2, text: ' ', from: 7 },
+      { level: 2, text: 'Part', from: 9 }
+    ];
+    const reveal = vi.fn();
+    const outline = registerFolioOutline('folio', {
+      headings: () => headings,
+      reveal
+    });
+    cleanups.push(outline.unregister);
+    expect(noteOutline.byNote.folio).toEqual([
+      { title: 'Title', level: 1 },
+      { title: 'Part', level: 2 }
+    ]);
+    scrollToNoteHeading('folio', 1);
+    expect(reveal).toHaveBeenCalledWith(9);
+
+    headings = [{ level: 3, text: 'Moved', from: 4 }];
+    outline.update();
+    expect(noteOutline.byNote.folio).toEqual([{ title: 'Moved', level: 3 }]);
+    scrollToNoteHeading('folio', 0);
+    expect(reveal).toHaveBeenLastCalledWith(4);
   });
 });

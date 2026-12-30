@@ -29,9 +29,11 @@ export interface OnboardingProgress {
 export interface InitialNote {
   title: string;
   body: string;
+  /** The vault makes its Markdown notes in Folio. */
+  folio?: boolean;
 }
 /** A demo note as the editor rendered it, see $lib/onboarding/demo-notes. */
-export interface DemoNote extends InitialNote {
+export interface DemoNote extends Omit<InitialNote, 'folio'> {
   /** `note_<uuid>`, made up front so that demo notes can link to each other. */
   id: string;
   /** The editor document the note starts from. */

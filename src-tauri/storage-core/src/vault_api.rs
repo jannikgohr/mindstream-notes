@@ -39,6 +39,10 @@ pub enum VaultRequest {
     RenderMarkdownState {
         state: Vec<u8>,
     },
+    ConvertNote {
+        id: String,
+        folio: bool,
+    },
     TrashNote {
         id: String,
     },
@@ -365,6 +369,7 @@ pub fn dispatch_json(conn: &mut Connection, request: VaultRequest) -> AppResult<
         }),
         SaveNote { input } => result(notes::save(conn, input)?),
         RenderMarkdownState { state } => result(crate::yrs_doc::markdown_body(&state)),
+        ConvertNote { id, folio } => result(notes::convert(conn, &id, folio)?),
         TrashNote { id } => result(notes::trash(conn, &id)?),
         RestoreNote { id } => result(notes::restore(conn, &id)?),
         PurgeNote { id } => result(notes::purge(conn, &id)?),
