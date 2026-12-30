@@ -252,3 +252,125 @@ fn a_folder_that_goes_elsewhere_while_it_waits() {
         assert_eq!(setup.member.holds(), expected, "{case}");
     }
 }
+
+fn versions(device: &Device) -> Vec<String> {
+    device
+        .db
+        .with_conn(|c| {
+            let mut stmt = c.prepare("SELECT id FROM note_versions WHERE note_id = 'N'")?;
+            let rows = stmt.query_map([], |r| r.get(0))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .unwrap()
+}
+
+/// Give the note N a version, which goes with the row.
+fn add_version(device: &Device) -> Vec<String> {
+    device
+        .db
+        .with_conn(|c| {
+            mindstream_storage_core::history::capture(c, "N", "markdown", "edited", None, "body")
+        })
+        .unwrap();
+    versions(device)
+}
+
+/// Another device files a new note into the folder right before the folder's
+/// move is sent, and a new subfolder with a note, so that the move leaves them
+/// where they were. The device that made them keeps them, at the top as
+/// everywhere else, and keeps the history of what went along.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn what_is_filed_into_a_folder_as_it_moves_stays() {
+    let setup = setup(false);
+    let kept = add_version(&setup.there);
+    put(&setup.here, folder("F"), Some("T"));
+    let there = setup.there.clone();
+    before_next_move(move || {
+        there.add_note("late", "F");
+        there.add_folder("Late", Some("F"));
+        there.add_note("deep", "Late");
+        there.sync();
+        there.sync();
+    });
+    setup.here.sync();
+    setup.settle();
+    let left = ["Late", "Late/deep", "P"];
+    let paths: Vec<&str> = left.into_iter().chain(MOVED).chain(["late"]).collect();
+    assert_eq!(setup.there.holds(), paths);
+    assert_eq!(setup.member.holds(), MOVED);
+    assert_eq!(versions(&setup.there), kept);
+}
+
+/// The same with a member's note, while the owner takes the folder out of the
+/// share. It stays in the share, where the member can see it, also when the
+/// member has renamed the folder and not sent that.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn what_a_member_files_into_a_folder_as_it_leaves_the_share_stays_there() {
+    for renamed in [false, true] {
+        a_member_files_a_note_as_the_folder_leaves(renamed);
+    }
+}
+
+fn a_member_files_a_note_as_the_folder_leaves(renamed: bool) {
+    let setup = setup(false);
+    put(&setup.here, folder("F"), Some("T"));
+    setup.settle();
+    assert_eq!(setup.member.holds(), MOVED);
+    let (member, here) = (Rc::new(setup.member), &setup.here);
+    put(here, folder("F"), None);
+    let device = member.clone();
+    before_next_move(move || {
+        device.add_note("late", "F");
+        device.change("UPDATE notes SET space_id = (SELECT id FROM spaces WHERE kind = 'shared') WHERE id = 'late'");
+        device.sync();
+        device.sync();
+        if renamed {
+            rename(&device, "F");
+        }
+    });
+    for _ in 0..3 {
+        here.sync();
+        setup.there.sync();
+        member.sync();
+    }
+    assert_eq!(member.holds(), ["T", "T/E", "T/O", "T/late"]);
+    let owner = ["F", "F/N", "F/S", "F/S/M", "P", "T", "T/E", "T/O", "T/late"];
+    assert_eq!(here.holds(), owner);
+    assert_eq!(setup.there.holds(), owner);
+}
+
+/// The share the folder went to cannot be pulled for a sync. What is in the
+/// folder waits outside of it, and is in it once after the next sync, which
+/// has nothing to send.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_moved_folder_whose_share_is_pulled_later_gets_everything_back() {
+    let setup = setup(false);
+    put(&setup.here, folder("F"), Some("T"));
+    setup.here.sync();
+    let scope: String = setup
+        .here
+        .db
+        .with_conn(|c| {
+            Ok(
+                c.query_row("SELECT space_id FROM notes WHERE id = 'N'", [], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+    let kept = add_version(&setup.there);
+    fail_pulls_of(Some(&scope));
+    setup.there.sync();
+    fail_pulls_of(None);
+    let paths: Vec<&str> = ["P"].into_iter().chain(MOVED).collect();
+    let report = setup.there.sync().report;
+    assert_eq!((report.notes_pushed, report.folders_pushed), (0, 0));
+    assert_eq!(versions(&setup.there), kept);
+    assert_eq!(setup.there.holds(), paths);
+    setup.settle();
+    assert_eq!(setup.there.holds(), paths);
+    assert_eq!(setup.member.holds(), MOVED);
+}

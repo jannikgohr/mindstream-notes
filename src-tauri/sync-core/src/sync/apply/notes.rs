@@ -531,6 +531,8 @@ fn apply_at(
             Some(local) if !local.yrs_state.is_empty() && mergeable => {
                 !yrs_doc::contains_state(&payload.yrs_state, &local.yrs_state)
             }
+            // No editor has opened it, so its body is all its text.
+            Some(local) if local.yrs_state.is_empty() => local.body != payload.body,
             _ => true,
         };
         // A row this device sent whose CRDT still holds more than the
