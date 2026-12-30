@@ -227,7 +227,20 @@ stop the server if it came up by itself, run the line with only `postgres`
 running, then start the server.
 
 Notes written after the backup stay on the devices that have them. The restored
-server does not get them by itself.
+server does not get them by itself. When somebody changes such a note, that
+device can't send anything any more. Its sync stops with "the server does not
+have it". This can happen after a restore from any backup that is older than the
+last sync of a device. To get the device going again:
+
+1. Make a new note and copy the text into it, without the pictures. Save those
+   to files. If the folder of the note is newer than the backup too, make a new
+   folder for the new note.
+2. Delete the old note for good. Moving it to the trash is not enough. Do the
+   same on the other devices, which still have the old note.
+3. Sync, then add the pictures to the new note.
+
+If you have copied the pictures along with the text, the sync goes on stopping.
+Delete the new note for good as well and start again.
 
 ## Stopping and restarting
 
