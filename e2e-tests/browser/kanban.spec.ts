@@ -8,6 +8,13 @@ test.beforeEach(async ({ page }) => {
   ).toBeVisible();
 });
 
+async function newBoard(page: Page) {
+  await clickFileTreeCreateAction(page, 'New Kanban board');
+  const draft = page.getByRole('textbox', { name: 'New note' });
+  await draft.fill(`Board ${Date.now()}`);
+  await draft.press('Enter');
+}
+
 /**
  * Adds a card and waits for its editor. The editor focuses its title a moment
  * after it opens, and Escape closes it only when the focus is inside.
@@ -144,4 +151,21 @@ test('asks before deleting a list with a card added just before', async ({
   await expect(dialog).toContainText('and its 1 card?');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(lists).toHaveCount(3);
+});
+
+test('counts a card added since the board opened in the search', async ({
+  page
+}) => {
+  await newBoard(page);
+  await addCard(page);
+  await page.keyboard.type('Buy milk');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.wx-card')).toContainText('Buy milk');
+
+  await page.keyboard.press('Control+F');
+  const search = page.getByPlaceholder('Search Kanban cards');
+  await search.fill('milk');
+  await expect(page.getByText('1/1', { exact: true })).toBeVisible();
+  await search.fill('bread');
+  await expect(page.getByText('0/1', { exact: true })).toBeVisible();
 });

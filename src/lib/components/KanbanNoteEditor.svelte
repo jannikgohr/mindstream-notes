@@ -400,11 +400,16 @@
     })),
     priorities: priorityOptions
   });
-  const searchMatchCount = $derived.by(
-    () =>
-      board.cards.filter((card) =>
-        matchesKanbanSearchFilters(card, searchFilters, searchLookups)
-      ).length
+  /** Counts the changes to the doc, which `board` does not show all of. */
+  let docChanges = $state(0);
+  const searchedCards = $derived.by(() => {
+    void docChanges;
+    return yDoc ? readBoardFromYDoc(yDoc).cards : [];
+  });
+  const searchMatchCount = $derived(
+    searchedCards.filter((card) =>
+      matchesKanbanSearchFilters(card, searchFilters, searchLookups)
+    ).length
   );
 
   function updateUndoState(): void {
@@ -1361,6 +1366,7 @@
       // doc; local reconciles carry KANBAN_LOCAL_ORIGIN and are ignored so the
       // widget keeps its own optimistic state mid-interaction.
       stopObserve = observeBoard(localYDoc, (events) => {
+        docChanges += 1;
         if (isLocalOnly(events)) return;
         board = readBoardFromYDoc(localYDoc);
       });
@@ -1579,7 +1585,7 @@
                     labels={board.labels ?? []}
                     users={userOptions}
                     matchCount={searchMatchCount}
-                    totalCount={board.cards.length}
+                    totalCount={searchedCards.length}
                     onChange={updateKanbanSearch}
                     onClose={closeKanbanSearch}
                   />
