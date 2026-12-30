@@ -51,6 +51,8 @@ export const PLUGIN_WORKER_IDLE_MS = 60_000;
 interface Running {
   worker: Worker;
   pending: Map<number, Pending>;
+  /** The notes it was last sent, which the next call need not send again. */
+  notes?: HostCall['notes'];
   /** Its native tool crashed: end it once it has nothing left to do. */
   retire?: boolean;
   idleTimer?: ReturnType<typeof setTimeout>;
@@ -177,7 +179,7 @@ export async function runBundledPluginWithEffects(
     id,
     exportName,
     input: JSON.stringify(input),
-    call
+    call: call.notes === running.notes ? { ...call, notes: undefined } : call
   };
   const timeout = bundledTimeoutMs(call.pluginId);
   const result = await new Promise<{ output: string; effects: HostEffects }>(
@@ -224,6 +226,7 @@ export async function runBundledPluginWithEffects(
       };
       pending.set(id, entry);
       worker.postMessage(request);
+      running.notes = call.notes;
     }
   );
   return { output: JSON.parse(result.output), effects: result.effects };

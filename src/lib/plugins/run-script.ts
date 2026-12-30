@@ -95,9 +95,23 @@ function folderPath(folderId: string | null): string {
   return parts.reverse().join(' / ');
 }
 
-/** The `notes.*` snapshot `note_snapshot` takes in the backend, from `active_notes`. */
+/** The last snapshot, and the `tree.revision` it was taken at. */
+let snapshot: { revision: number; notes: HostNote[] } | undefined;
+
+/**
+ * The `notes.*` snapshot `note_snapshot` takes in the backend, from
+ * `active_notes`. The same array until the tree changes, which tells the
+ * plugin runner that a Worker has it already.
+ */
 function browserNotes(pluginId: string): HostNote[] {
   if (!granted(pluginId, 'notes.read')) return [];
+  const { revision } = tree;
+  if (snapshot?.revision !== revision)
+    snapshot = { revision, notes: takeSnapshot() };
+  return snapshot.notes;
+}
+
+function takeSnapshot(): HostNote[] {
   // Worked out once per folder: a vault has far fewer folders than notes.
   const paths = new Map<string | null, string>();
   const pathOf = (id: string | null) => {

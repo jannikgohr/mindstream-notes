@@ -385,7 +385,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         folder_path: String::new(),
                         created: String::new(),
                         modified: String::new(),
-                    }],
+                    }]
+                    .into(),
                     data_root: Some(data),
                     ..setup.clone()
                 },
@@ -394,7 +395,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             )?,
         );
     }
-    let notes = (0..500)
+    let notes: Vec<_> = (0..500)
         .map(|i| NoteMeta {
             id: format!("n{i}"),
             title: format!("Template {i:03}"),
@@ -415,7 +416,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             json!({"settings": {"source-tag": "template"}}),
             CallSetup {
                 permissions: vec!["notes.read".into(), "notes.create".into()],
-                notes,
+                notes: notes.into(),
                 ..setup.clone()
             },
             &cache,

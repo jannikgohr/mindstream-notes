@@ -89,7 +89,7 @@ fn call(
             granted: plugin.manifest.permission_strings(),
             export: export.into(),
             input,
-            notes: Vec::new(),
+            notes: Default::default(),
             data_root: None,
             cancel: runtime::cancel::CancelToken::new(),
             ink,

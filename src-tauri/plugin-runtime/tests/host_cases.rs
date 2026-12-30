@@ -135,7 +135,7 @@ fn query_days() {
 #[test]
 fn query_order() {
     let expect = cases().newest_first;
-    let notes = expect
+    let notes: Vec<_> = expect
         .iter()
         .rev()
         .map(|note| NoteMeta {
@@ -150,7 +150,7 @@ fn query_order() {
         })
         .collect();
     let host = host(CallSetup {
-        notes,
+        notes: notes.into(),
         ..CallSetup::default()
     });
     let found = host.notes_query(&NoteQuery::default()).unwrap();

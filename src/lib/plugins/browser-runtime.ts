@@ -43,7 +43,8 @@ export type PluginRequest =
       exportName: string;
       /** The input as JSON, which the component takes as is. */
       input: string;
-      call: HostCall;
+      /** Without `notes` when they are those of the plugin's last call. */
+      call: Omit<HostCall, 'notes'> & Partial<Pick<HostCall, 'notes'>>;
     }
   // The storage changes of a call the page ended, to write before the next.
   | {
@@ -105,7 +106,8 @@ function toolTimeoutMs(requested: number | undefined, ceiling: number): number {
 }
 
 async function invoke(
-  { id, exportName, input, call }: Extract<PluginRequest, { call: HostCall }>,
+  { id, exportName, input }: Extract<PluginRequest, { input: string }>,
+  call: HostCall,
   post: (response: PluginResponse) => void,
   effects: HostEffects
 ) {
@@ -174,6 +176,16 @@ async function invoke(
 const acks = new Map<number, () => void>();
 let queue = Promise.resolve();
 
+/** The notes each plugin was last sent. */
+const lastNotes = new Map<string, HostCall['notes']>();
+
+function withNotes(
+  call: Extract<PluginRequest, { input: string }>['call']
+): HostCall {
+  if (call.notes) lastNotes.set(call.pluginId, call.notes);
+  return { ...call, notes: lastNotes.get(call.pluginId) ?? [] };
+}
+
 /**
  * Run one export of a bundled plugin and `post` its JSON result. Requests run
  * one at a time, so a call's `started` waits until the call before it is done
@@ -188,6 +200,8 @@ export function handlePluginRequest(
     acks.delete(request.id);
     return Promise.resolve();
   }
+  // Read as requests arrive: the queue may hold calls with newer notes.
+  const call = 'call' in request ? withNotes(request.call) : undefined;
   queue = queue.then(async () => {
     const effects: HostEffects = { jobs: [], texts: [] };
     try {
@@ -196,7 +210,7 @@ export function handlePluginRequest(
         await savePluginFiles(dataDirectory, pluginId, changes);
         return post({ id: request.id, output: 'null', effects });
       }
-      const output = await invoke(request, post, effects);
+      const output = await invoke(request, call!, post, effects);
       post({ id: request.id, output, effects });
     } catch (error) {
       post({ id: request.id, error: failure(error) });

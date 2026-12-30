@@ -265,7 +265,7 @@ pub struct CallSetup {
     /// manifest on disk.
     pub permissions: Vec<String>,
     /// Snapshot behind `notes.*`. Empty unless `notes.read` was granted.
-    pub notes: Vec<NoteMeta>,
+    pub notes: Arc<Vec<NoteMeta>>,
     /// Every declared native tool by manifest id, resolved to its binary.
     /// `None` is declared but not found, which is always the case on mobile.
     pub native_tools: HashMap<String, Option<PathBuf>>,
@@ -351,7 +351,7 @@ impl HostContext {
         Self {
             plugin_id: setup.plugin_id,
             permissions: setup.permissions.into_iter().collect(),
-            notes: Arc::new(setup.notes),
+            notes: setup.notes,
             native_tools: Arc::new(setup.native_tools),
             data_root: setup.data_root,
             budget: ExecutionBudget::start(limits.timeout, native_allowance),
@@ -1328,7 +1328,7 @@ mod tests {
         let host = HostContext::new(
             CallSetup {
                 permissions: vec![PERM_NOTES_READ.into()],
-                notes: vec![note("a", "Alpha"), note("b", "Beta")],
+                notes: Arc::new(vec![note("a", "Alpha"), note("b", "Beta")]),
                 ..CallSetup::default()
             },
             limits::WASM.resolve(None, None),
@@ -1356,7 +1356,8 @@ mod tests {
                     dated("edited", None, "2026-10-01", "2026-11-20"),
                     dated("daily", Some("journal"), "2026-11-19", "2026-11-19"),
                     dated("bad", None, "yesterday", "2026-11-19"),
-                ],
+                ]
+                .into(),
                 ..CallSetup::default()
             },
             limits::WASM.resolve(None, None),

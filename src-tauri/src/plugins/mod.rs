@@ -21,6 +21,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use chrono::Utc;
 use mindstream_plugin_runtime as runtime;
@@ -894,7 +895,7 @@ pub struct ScriptCall {
     pub granted: Vec<String>,
     pub export: String,
     pub input: serde_json::Value,
-    pub notes: Vec<runtime::host::NoteMeta>,
+    pub notes: Arc<Vec<runtime::host::NoteMeta>>,
     pub data_root: Option<PathBuf>,
     pub cancel: runtime::cancel::CancelToken,
     /// Snapshot behind `ink.*`, for a call about one ink note.
@@ -1261,12 +1262,10 @@ pub(crate) async fn run_export_about(
     let (notes, folders, note_data, note_index, ink, active_recognizer, eff) =
         db.with_conn(|c| {
             let (notes, folders) = if granted.iter().any(|p| p == "notes.read") {
-                let collections = crate::collections::list(c)?;
-                let notes = note_snapshot_with_collections(c, &collections)?;
-                let folders = folders_json(&collections);
-                (notes, folders)
+                let snapshot = app.state::<snapshot::Snapshots>().take(c)?;
+                (snapshot.notes, snapshot.folders.to_vec())
             } else {
-                (Vec::new(), Vec::new())
+                Default::default()
             };
             let note_data = match &subject {
                 Some((note_id, _))

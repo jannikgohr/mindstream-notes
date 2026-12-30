@@ -667,6 +667,7 @@ pub fn run() {
             // restored `data.trashRetentionDays` value.
             app.manage(data::TrashRetentionScheduler::new());
             data::spawn_retention_sweep(app.handle().clone());
+            app.manage(plugins::snapshot::Snapshots::default());
             plugins::events::spawn(app.handle().clone());
             plugins::jobs::spawn(app.handle().clone());
 

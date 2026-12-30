@@ -49,7 +49,7 @@ fn call(granted: &[&str], export: &str, input: serde_json::Value) -> ScriptCall 
         granted: granted.iter().map(|p| p.to_string()).collect(),
         export: export.into(),
         input,
-        notes: Vec::new(),
+        notes: Default::default(),
         data_root: None,
         cancel: runtime::cancel::CancelToken::new(),
         ink: None,
@@ -736,7 +736,7 @@ fn run_plugin_script_executes_a_wasm_component() {
         "menu",
         serde_json::json!({ "settings": { "tag": "tpl" } }),
     );
-    menu.notes = vec![runtime::host::NoteMeta {
+    menu.notes = Arc::new(vec![runtime::host::NoteMeta {
         id: "n1".into(),
         title: "Daily".into(),
         tags: vec!["tpl".into()],
@@ -745,7 +745,7 @@ fn run_plugin_script_executes_a_wasm_component() {
         folder_path: String::new(),
         created: "2026-07-26T00:00:00Z".into(),
         modified: "2026-07-26T00:00:00Z".into(),
-    }];
+    }]);
     menu.verified_entry = plugin.entry_bytes.clone();
     let out = run_plugin_script(&plugin.files, &plugin.manifest, menu).unwrap();
     assert_eq!(out["effect"], "openMenu");
@@ -1219,6 +1219,41 @@ fn note_snapshot_builds_folder_paths_and_metadata() {
     // The folder path is the nested folder names joined root-first.
     assert_eq!(meta.folder_path, "Outer / Inner");
     assert_eq!(meta.folder_id.as_deref(), Some(inner_id.as_str()));
+}
+
+#[test]
+fn a_snapshot_is_kept_until_something_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mindstream.db");
+    let db = crate::db::Db::open(&path).unwrap();
+    let elsewhere = crate::db::Db::open(&path).unwrap();
+    let snapshots = snapshot::Snapshots::default();
+    let take = || db.with_conn(|c| snapshots.take(c)).unwrap();
+    let execute = |sql: &str| db.with_conn(|c| Ok(c.execute(sql, [])?)).unwrap();
+    execute("INSERT INTO collections (id, name, created, modified) VALUES ('f', 'Folder', 1, 1)");
+    execute(
+        "INSERT INTO notes (id, title, body, parent_collection_id, created, modified)
+         VALUES ('n', 'Note', '', 'f', 1, 1)",
+    );
+
+    let first = take();
+    assert_eq!(first.notes[0].folder_path, "Folder");
+    assert!(Arc::ptr_eq(&first.notes, &take().notes));
+
+    execute("UPDATE collections SET name = 'Renamed'");
+    assert_eq!(take().notes[0].folder_path, "Renamed");
+    assert_eq!(take().folders[0]["name"], "Renamed");
+
+    execute("INSERT INTO note_tags (note_id, tag) VALUES ('n', 'tagged')");
+    assert_eq!(take().notes[0].tags, ["tagged"]);
+
+    elsewhere
+        .with_conn(|c| Ok(c.execute("UPDATE notes SET title = 'Pulled'", [])?))
+        .unwrap();
+    assert_eq!(take().notes[0].title, "Pulled");
+
+    execute("UPDATE notes SET trashed_at = 1");
+    assert!(take().notes.is_empty());
 }
 
 #[test]

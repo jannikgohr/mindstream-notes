@@ -80,11 +80,13 @@ function note(id: string, title: string, extra: Record<string, unknown> = {}) {
 }
 
 const posted: PluginResponse[] = [];
+const requests: PluginRequest[] = [];
 
 /** Runs the Worker's handler in-process, behind the clone a real one applies. */
 class InlineWorker {
   onmessage: ((event: { data: PluginResponse }) => void) | null = null;
   postMessage(request: PluginRequest) {
+    requests.push(request);
     void handlePluginRequest(structuredClone(request), (data) => {
       posted.push(data);
       this.onmessage?.({ data: structuredClone(data) });
@@ -119,6 +121,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   posted.length = 0;
+  requests.length = 0;
   resetPluginRunner();
   vi.unstubAllGlobals();
   resetPluginRegistry();
@@ -148,6 +151,40 @@ it("starts a call's deadline only after the call before it is done", async () =>
     'ended',
     'output'
   ]);
+});
+
+it('sends the notes again only after one changed', async () => {
+  settings[`plugins.${TEMPLATES}.source-folder`] = 'root';
+  settings[`plugins.${TEMPLATES}.source-tag`] = 'template';
+  const labels = async () => {
+    requests.length = 0;
+    const menu = (await runPluginScript(TEMPLATES, 'newFromTemplate', {})) as {
+      items: { label: string }[];
+    };
+    const sent = requests.flatMap((r) => ('call' in r ? [r.call.notes] : []));
+    return {
+      labels: menu.items.map((item) => item.label),
+      sent: sent.map((notes) => notes?.length)
+    };
+  };
+  expect(await labels()).toEqual({ labels: ['Alpha', 'Zulu'], sent: [3] });
+  expect(await labels()).toEqual({
+    labels: ['Alpha', 'Zulu'],
+    sent: [undefined]
+  });
+
+  liveTree.patchNote('a', note('a', 'Beta', { tags: ['template'] }) as never);
+  expect(await labels()).toEqual({ labels: ['Beta', 'Zulu'], sent: [3] });
+
+  liveTree.patchCollection('child', {
+    ...liveTree.collectionsById.child,
+    parent_collection_id: null
+  });
+  expect(await labels()).toEqual({ labels: ['Beta'], sent: [3] });
+
+  // A new Worker has no notes yet.
+  resetPluginRunner();
+  expect(await labels()).toEqual({ labels: ['Beta'], sent: [3] });
 });
 
 describe('Templates', () => {
