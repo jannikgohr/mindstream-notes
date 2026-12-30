@@ -105,40 +105,66 @@ export class NativeDevice {
   }
 }
 
+/** The app's vault worker. `ended` once the app has terminated it. */
+type VaultWorker = Worker & { ended?: true };
+type VaultWindow = Window & { vaultWorker: VaultWorker };
+
 /** Keep a handle on the app's vault worker, to read what it saved. */
 export async function observeStorage(page: Page) {
   await page.addInitScript(() => {
     const NativeWorker = window.Worker;
     window.Worker = class extends NativeWorker {
+      ended?: true;
       postMessage(message: unknown, options?: StructuredSerializeOptions) {
         const raw = message as { method?: string; args?: { scope?: string } };
-        if (raw.method === 'open' && raw.args?.scope === 'vault')
-          (window as unknown as { vaultWorker: Worker }).vaultWorker = this;
         super.postMessage(message, options);
+        if (raw.method === 'open' && raw.args?.scope === 'vault') {
+          (window as unknown as VaultWindow).vaultWorker = this;
+          window.dispatchEvent(new Event('vault-worker'));
+        }
+      }
+      terminate() {
+        super.terminate();
+        this.ended = true;
+        this.dispatchEvent(new Event('ended'));
       }
     };
   });
 }
 
+/** Ask the vault worker the app uses. One that the app ends before it answers
+ *  never will, so the question goes to the worker that replaces it. That is
+ *  why only commands that read may be asked. */
 async function askVault<T>(
   page: Page,
-  command: string,
+  command: 'list_notes' | 'load_note',
   args: unknown
 ): Promise<T> {
   return page.evaluate(
     ({ command, args }) => {
-      const worker = (window as unknown as { vaultWorker: Worker }).vaultWorker;
-      return new Promise<unknown>((resolve, reject) => {
-        const id = Math.floor(Math.random() * 1_000_000_000) + 10_000;
-        const receive = (event: MessageEvent) => {
-          if (event.data.id !== id) return;
-          worker.removeEventListener('message', receive);
-          if (event.data.ok) resolve(event.data.result);
-          else reject(new Error(JSON.stringify(event.data.error)));
-        };
-        worker.addEventListener('message', receive);
-        worker.postMessage({ id, method: 'invoke', args: { command, args } });
-      });
+      const replacement = () =>
+        new Promise((resolve) =>
+          window.addEventListener('vault-worker', resolve, { once: true })
+        ).then(ask);
+      const ask = (): Promise<unknown> => {
+        const worker = (window as unknown as VaultWindow).vaultWorker;
+        if (worker.ended) return replacement();
+        return new Promise((resolve, reject) => {
+          const id = Math.floor(Math.random() * 1_000_000_000) + 10_000;
+          const ended = () => resolve(replacement());
+          const receive = (event: MessageEvent) => {
+            if (event.data.id !== id) return;
+            worker.removeEventListener('message', receive);
+            worker.removeEventListener('ended', ended);
+            if (event.data.ok) resolve(event.data.result);
+            else reject(new Error(JSON.stringify(event.data.error)));
+          };
+          worker.addEventListener('message', receive);
+          worker.addEventListener('ended', ended);
+          worker.postMessage({ id, method: 'invoke', args: { command, args } });
+        });
+      };
+      return ask();
     },
     { command, args }
   ) as Promise<T>;
