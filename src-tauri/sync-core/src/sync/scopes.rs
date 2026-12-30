@@ -390,9 +390,10 @@ async fn pull_one_scope(
 
 /// Whether the share `scope` can be shown while it is pulled. The first pull
 /// of one somebody else shares says before its rows come whose it is, or it
-/// would show as a folder of this account's own. One this account shares is
-/// shown once it is all here: from then on the clean-up of the trash may
-/// delete from it.
+/// would show as a folder of this account's own. One that is read-only now
+/// says so before the pull too, which would write over an edit saved during
+/// it. One this account shares is shown once it is all here: from then on the
+/// clean-up of the trash may delete from it.
 fn shows_while_pulled(
     conn: &Connection,
     scope: &str,
@@ -405,7 +406,8 @@ fn shows_while_pulled(
         return Ok(conn.query_row(known, params![scope], |r| r.get(0))?);
     }
     conn.execute(
-        "UPDATE spaces SET owner = ?2, role = ?3 WHERE id = ?1 AND role IS NULL",
+        "UPDATE spaces SET owner = ?2, role = ?3
+          WHERE id = ?1 AND (role IS NULL OR ?3 = 'read_only')",
         params![
             scope,
             owner,

@@ -185,6 +185,64 @@ fn a_downgrade_to_can_view_keeps_the_member_s_unsent_edit() {
     assert_eq!(kept, [("N (unsynced, from top)".into(), "member".into())]);
 }
 
+/// The same downgrade, and the edit is saved while the pull of the owner's
+/// next version is on its way: it is refused, or it is kept.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn an_edit_saved_while_a_downgrade_is_pulled_is_not_written_over() {
+    use super::restored_folder::Device;
+    use std::rc::Rc;
+    let (owner, member) = (signup("late-downgrade-owner"), signup("late-downgrade"));
+    let there = Device::new(&owner);
+    let scope = shared_space(&there.db, &owner.0, &owner.1, "Team");
+    there.add_note("n", "Team");
+    there.change(&format!("UPDATE notes SET space_id = '{scope}'"));
+    there.sync();
+    let access = CollectionAccessLevel::ReadWrite;
+    let collection = join(&owner.0, &scope, &member.0, &member.1, access);
+    let db = Rc::new(open_memory_for_tests());
+    sync(&db, &member.0, &member.1).unwrap();
+
+    there.change("UPDATE notes SET title = 'renamed'");
+    there.sync();
+    let cm = owner.0.collection_manager().unwrap();
+    cm.member_manager(&collection)
+        .unwrap()
+        .modify_access_level(&member.1, CollectionAccessLevel::ReadOnly)
+        .unwrap();
+    let saved = Rc::new(std::cell::Cell::new(None));
+    let (device, told) = (db.clone(), saved.clone());
+    before_next_fetch(move || {
+        let done = device.with_conn_mut(|c| {
+            mindstream_storage_core::notes::update(
+                c,
+                mindstream_storage_core::notes::UpdateNote {
+                    id: "n".into(),
+                    title: None,
+                    body: Some("the member's".into()),
+                    parent_collection_id: None,
+                    position: None,
+                    tags: None,
+                    yrs_state: None,
+                    base_revision: None,
+                },
+            )
+        });
+        told.set(Some(done.is_ok()));
+    });
+    sync(&db, &member.0, &member.1).unwrap();
+    let kept: bool = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM notes WHERE body = 'the member''s')",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(saved.get(), Some(kept));
+}
+
 /// The delete of the collection never reaches the server. The folder stays
 /// shared, and what another device does to its notes counts here.
 #[test]
