@@ -251,6 +251,44 @@ describe('InkDocument', () => {
     ).toEqual([visible]);
   });
 
+  it('returns the strokes in view in the order they were drawn', () => {
+    const ink = new InkDocument();
+    ink.addStrokes([
+      // Reaches into the second tile only.
+      {
+        id: 'first',
+        color: DEFAULT_COLOR,
+        width: DEFAULT_WIDTH,
+        points: [
+          { x: 600, y: 100, pressure: 1 },
+          { x: 600, y: 400, pressure: 1 }
+        ]
+      },
+      // Starts in the first tile, so a walk over the tiles meets it first.
+      {
+        id: 'second',
+        color: DEFAULT_COLOR,
+        width: DEFAULT_WIDTH,
+        points: [
+          { x: 400, y: 250, pressure: 1 },
+          { x: 800, y: 250, pressure: 1 }
+        ]
+      }
+    ]);
+    const inView = () =>
+      ink
+        .visibleStrokesInBounds({ minX: 0, minY: 0, maxX: 900, maxY: 900 })
+        .map((stroke) => stroke.id);
+    expect(inView()).toEqual(['first', 'second']);
+
+    // The stroke added by pen up joins the index that is there already.
+    ink.beginStroke();
+    ink.pushPoint(10, 300);
+    ink.pushPoint(700, 300);
+    const third = ink.endStroke().value;
+    expect(inView()).toEqual(['first', 'second', third]);
+  });
+
   it('clears visible strokes and restores exactly those on undo', () => {
     const doc = new InkDocument();
     doc.beginStroke(DEFAULT_COLOR, DEFAULT_WIDTH);

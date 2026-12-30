@@ -25,7 +25,7 @@ export function strokesHitAt(
 }
 
 export function strokeHitAt(
-  stroke: StrokeMeta,
+  stroke: Omit<StrokeMeta, 'order'>,
   point: { x: number; y: number },
   radius: number
 ): boolean {

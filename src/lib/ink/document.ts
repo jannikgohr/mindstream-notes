@@ -963,14 +963,17 @@ export class InkDocument {
     if (this.visibleStrokeCache) return this.visibleStrokeCache;
     const out: StrokeMeta[] = [];
     for (const stroke of this.ensureStrokeMapCache().values()) {
-      const meta = this.visibleStrokeMeta(stroke);
+      const meta = this.visibleStrokeMeta(stroke, out.length);
       if (meta) out.push(meta);
     }
     this.visibleStrokeCache = out;
     return out;
   }
 
-  private visibleStrokeMeta(stroke: Y.Map<unknown>): StrokeMeta | null {
+  private visibleStrokeMeta(
+    stroke: Y.Map<unknown>,
+    order: number
+  ): StrokeMeta | null {
     if (stroke.get(FIELD_TOMBSTONED) === true) return null;
     const id = stroke.get(FIELD_ID);
     if (typeof id !== 'string') return null;
@@ -978,6 +981,7 @@ export class InkDocument {
     if (!decoded) return null;
     return {
       id,
+      order,
       color: decoded.color,
       width: decoded.width,
       points: decoded.points,
@@ -992,7 +996,8 @@ export class InkDocument {
    */
   private appendToVisibleStrokeCache(stroke: Y.Map<unknown>): void {
     if (!this.visibleStrokeCache) return;
-    const meta = this.visibleStrokeMeta(stroke);
+    const last = this.visibleStrokeCache.at(-1);
+    const meta = this.visibleStrokeMeta(stroke, last ? last.order + 1 : 0);
     if (!meta) return;
     this.visibleStrokeCache.push(meta);
     if (this.spatialIndexCache) indexStroke(this.spatialIndexCache, meta);
@@ -1024,7 +1029,8 @@ export class InkDocument {
         }
       }
     }
-    return candidates;
+    // Found tile by tile, but a later stroke lies over an earlier one.
+    return candidates.sort((a, b) => a.order - b.order);
   }
 
   private strokeMetasAtPoint(
