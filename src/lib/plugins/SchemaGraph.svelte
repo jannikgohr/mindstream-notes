@@ -9,6 +9,9 @@
    * hover does and offers to open it. One finger pans, two zoom, and a note
    * moves once the finger has rested on it.
    *
+   * By keyboard, the arrow keys light one note after another, and its name is
+   * put in a live region for a screen reader.
+   *
    * The layout runs in a worker (see graph-layout.worker.ts); this side only draws: links and
    * nodes with WebGL (see graph-renderer.ts), labels on a 2D canvas above.
    * Without WebGL the 2D canvas draws everything.
@@ -19,7 +22,7 @@
   import LoadFailed from '$lib/components/LoadFailed.svelte';
   import { Button } from '$lib/components/ui/button';
   import { loadLinksAround, loadNoteLinks } from '$lib/notes/note-relations';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { tUi, tUiCount } from '$lib/settings/i18n.svelte';
   import { loadTree, tree } from '$lib/stores/tree.svelte';
   import { notesUnread, pullProgress } from '$lib/sync/pull-progress.svelte';
   import PullFailed from '$lib/sync/PullFailed.svelte';
@@ -38,6 +41,7 @@
     type GraphRenderer
   } from './graph-renderer';
   import PluginSettingsPanel from './PluginSettingsPanel.svelte';
+  import { isArrow, nearestTo, nextNode } from './graph-navigate';
   import { indexGraph, type GraphIndex } from './schema-graph';
   import { pluginSettingsSectionsFor } from './settings-bridge';
   import { viewText, type ViewAction, type ViewNode } from './view-schema';
@@ -56,6 +60,7 @@
     onAction: (action: ViewAction) => void;
   } = $props();
 
+  const hintId = $props.id();
   const hasSettings = $derived(pluginSettingsSectionsFor(pluginId).length > 0);
   let settingsOpen = $state(false);
 
@@ -93,6 +98,8 @@
     window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
   // Labels drawn at once, biggest nodes first, beyond the hovered note's.
   const MAX_LABELS = 250;
+  // How close to the edge the arrow keys go before the view follows.
+  const EDGE = 48;
   // Below this many pixels across, a node is drawn as a square: much cheaper
   // than an arc, and the same at that size.
   const DOT_PX = 3;
@@ -162,6 +169,13 @@
   let forces = DEFAULT_FORCES;
   let version = 0;
   let hovered = -1;
+  // The node the arrow keys are at while the graph has the focus, and the id
+  // of the last one, to come back to.
+  let cursor = -1;
+  let lastCursor: string | undefined;
+  // The focus came before there was a node to start at.
+  let startWanted = false;
+  let announced = $state('');
   let related = new Uint8Array(0);
   // The hovered note's links as index pairs, by the relation of the other end.
   let litLinks: number[][] = [[], [], [], []];
@@ -434,6 +448,7 @@
       });
     });
     if (same && sameForces && node.focus === fittedFocus) {
+      announce();
       showHover();
       schedule();
       return;
@@ -472,7 +487,12 @@
     byRadius = Uint32Array.from(ids.keys()).sort(
       (a, b) => radius[b] - radius[a]
     );
-    hovered = -1;
+    if (cursor >= 0) {
+      cursor = nextIndex.get(lastCursor!) ?? -1;
+      startWanted = cursor < 0;
+    }
+    announce();
+    hovered = cursor;
     related = new Uint8Array(n);
     litNode = new Uint8Array(n);
     picked = null;
@@ -510,7 +530,7 @@
     active = 0;
     autoFit = true;
     picked = null;
-    hover(-1);
+    hover(cursor);
     version++;
     layout.send({
       type: 'layout',
@@ -613,6 +633,71 @@
     schedule();
   }
 
+  /** Put the cursor's node into words, for a screen reader. */
+  function announce() {
+    announced =
+      cursor < 0
+        ? ''
+        : tUiCount('graph.node', offset[cursor + 1] - offset[cursor], {
+            title: labels[cursor] || tUi('fileTree.fallback.noteTitle')
+          });
+  }
+
+  function moveCursor(next: number) {
+    cursor = next;
+    startWanted = false;
+    announce();
+    hover(next);
+    // The ring moves even if the pointer had this node lit already.
+    schedule();
+    if (next < 0) return;
+    lastCursor = ids[next];
+    const inside = (at: number, size: number) =>
+      Math.min(
+        Math.max(at, Math.min(EDGE, size / 2)),
+        size - Math.min(EDGE, size / 2)
+      );
+    const sx = width / 2 + camera.x + xs[next] * camera.k;
+    const sy = height / 2 + camera.y + ys[next] * camera.k;
+    const [dx, dy] = [inside(sx, width) - sx, inside(sy, height) - sy];
+    if (!dx && !dy) return;
+    autoFit = false;
+    camera.x += dx;
+    camera.y += dy;
+  }
+
+  function leaveCursor() {
+    startWanted = false;
+    if (cursor >= 0) moveCursor(-1);
+  }
+
+  /** Where the arrow keys start: where they were, or else at the note the
+   * graph is around, or else in the middle of the view. */
+  function startCursor() {
+    const known = [lastCursor, node.focus]
+      .map((id) => (id === undefined ? undefined : indexOf.get(id)))
+      .find((i) => i !== undefined && i < active && !Number.isNaN(xs[i]));
+    const middle = toWorld(width / 2, height / 2);
+    const start = known ?? nearestTo(middle.x, middle.y, xs, ys, active);
+    if (start >= 0) moveCursor(start);
+    else startWanted = true;
+  }
+
+  function onKeyDown(event: KeyboardEvent) {
+    if (event.defaultPrevented) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)
+      return;
+    if (isArrow(event.key)) {
+      if (cursor < 0) startCursor();
+      else moveCursor(nextNode(cursor, event.key, xs, ys, active));
+    } else if (event.key === 'Enter' && cursor >= 0) {
+      if (!event.repeat) onEvent(node.onSelect, ids[cursor]);
+    } else if (event.key === 'Escape') {
+      canvas!.blur();
+    } else return;
+    event.preventDefault();
+  }
+
   function pick(index: number) {
     hover(index);
     picked = index < 0 ? null : { id: ids[index], label: labels[index] };
@@ -633,6 +718,7 @@
     const gliding = glide(now);
     if (gliding) schedule();
     fit();
+    if (startWanted) startCursor();
     const moving = gliding || now - touchedAt < 200;
     if (moving && now - drawnAt < 100) {
       slowFrames = now - drawnAt > 24 ? slowFrames + 1 : 0;
@@ -821,7 +907,8 @@
     const label = (i: number, alpha: number, plate = false) => {
       if (!labels[i] || Number.isNaN(xs[i]) || outside(i)) return;
       const sx = width / 2 + camera.x + xs[i] * k;
-      const sy = height / 2 + camera.y + (ys[i] + radius[i]) * k + 3;
+      const gap = i === cursor ? 9 : 3;
+      const sy = height / 2 + camera.y + (ys[i] + radius[i]) * k + gap;
       if (plate) {
         const wide = Math.min(ctx.measureText(labels[i]).width, 160) + 8;
         ctx.globalAlpha = 0.85;
@@ -843,6 +930,24 @@
         label(i, lit ? zoomAlpha * 0.25 : zoomAlpha);
         drawn++;
       }
+    }
+    if (cursor >= 0 && cursor < active) {
+      ctx.globalAlpha = 1;
+      ctx.beginPath();
+      ctx.arc(
+        width / 2 + camera.x + xs[cursor] * k,
+        height / 2 + camera.y + ys[cursor] * k,
+        Math.max(radius[cursor] * k, 3) + 4,
+        0,
+        Math.PI * 2
+      );
+      // Two tones, so it shows on nodes and links of any colour.
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = backdrop;
+      ctx.stroke();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = foreground;
+      ctx.stroke();
     }
     if (focus >= 0) label(focus, 1);
     if (hovered >= 0) {
@@ -906,6 +1011,7 @@
   function onPointerDown(event: PointerEvent) {
     const { sx, sy } = local(event);
     const touch = event.pointerType === 'touch';
+    leaveCursor();
     if (touch) {
       touches.push({ id: event.pointerId, sx, sy });
       canvas!.setPointerCapture(event.pointerId);
@@ -953,7 +1059,7 @@
       if (event.pointerType === 'touch') return;
       const next = nodeAt(sx, sy);
       canvas!.style.cursor = next >= 0 ? 'pointer' : 'grab';
-      hover(next);
+      hover(next >= 0 ? next : cursor);
       return;
     }
     const dx = sx - drag.startX;
@@ -1010,7 +1116,7 @@
   function onPointerLeave(event: PointerEvent) {
     // A lifted finger leaves too, and what it picked stays picked.
     if (drag || event.pointerType === 'touch') return;
-    hover(-1);
+    hover(cursor);
   }
 
   function onWheel(event: WheelEvent) {
@@ -1031,8 +1137,6 @@
   bind:clientWidth={width}
   bind:clientHeight={height}
   class="relative min-h-60 flex-1 overflow-hidden"
-  role="img"
-  aria-label={tUi('graph.label')}
   data-graph-state={linksLoaded ? 'ready' : 'loading'}
   data-graph-nodes={shownNodes}
   data-graph-links={shownLinks}
@@ -1041,9 +1145,19 @@
     bind:this={glCanvas}
     class="pointer-events-none absolute inset-0 size-full"
   ></canvas>
+  <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role -->
   <canvas
     bind:this={canvas}
-    class="absolute inset-0 size-full cursor-grab touch-none"
+    class="absolute inset-0 size-full cursor-grab touch-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+    role="application"
+    aria-label={tUi('graph.label')}
+    aria-describedby={hintId}
+    tabindex={empty ? -1 : 0}
+    onfocus={() => {
+      if (canvas!.matches(':focus-visible')) startCursor();
+    }}
+    onblur={leaveCursor}
+    onkeydown={onKeyDown}
     onpointerdown={onPointerDown}
     onpointermove={onPointerMove}
     onpointerup={onPointerUp}
@@ -1055,6 +1169,8 @@
     }}
     oncontextmenu={(event) => event.preventDefault()}
   ></canvas>
+  <p id={hintId} class="sr-only">{tUi('graph.keys')}</p>
+  <p class="sr-only" aria-live="polite">{announced}</p>
   <div
     class="pointer-events-none absolute left-1 top-1 flex max-w-[calc(100%-5rem)] flex-col items-start gap-2"
   >

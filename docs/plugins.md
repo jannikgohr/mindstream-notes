@@ -93,6 +93,10 @@ Draws your notes, their tags and the links between them as a graph, for the
 whole vault in a tab or around the open note in the sidebar. The app works out
 the links itself, so the plugin never reads what your notes say.
 
+By keyboard, press Tab until the graph has the focus. The arrow keys go from
+note to note, Enter opens one and Escape leaves the graph. A screen reader reads
+out each note's name and how many links it has.
+
 ### Journal
 
 A month calendar in the sidebar with a daily note for each day, and the other
