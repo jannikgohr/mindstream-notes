@@ -181,3 +181,292 @@ describe('the Excalidraw bridge', () => {
     });
   });
 });
+
+describe('a change that waits to be written', () => {
+  const shape = (id: string, version: number, more: object = {}) =>
+    ({
+      id,
+      version,
+      versionNonce: version,
+      index: `a${id}`,
+      isDeleted: false,
+      x: 0,
+      ...more
+    }) as unknown as ExcalidrawElement;
+  const stored = (yDoc: Y.Doc) =>
+    readSceneFromYDoc(yDoc).elements.map((el) => `${el.id}@${el.version}`);
+
+  /** A drawing with a shape, just written, so that the next change waits. */
+  function open() {
+    vi.useFakeTimers();
+    const yDoc = new Y.Doc();
+    let elements: ExcalidrawElement[] = [];
+    let appState = {} as AppState;
+    let changed!: (...args: unknown[]) => void;
+    const api = {
+      onChange: (listener: typeof changed) => {
+        changed = listener;
+        return () => {};
+      },
+      onPointerUp: () => () => {},
+      getSceneElementsIncludingDeleted: () => elements,
+      getAppState: () => appState,
+      getFiles: () => ({}),
+      updateScene: (scene: {
+        elements: ExcalidrawElement[];
+        appState: Partial<AppState>;
+      }) => {
+        elements = scene.elements;
+        appState = { ...appState, ...scene.appState };
+        // As Excalidraw does with an index that is out of order.
+        let last = '';
+        for (const el of elements) {
+          const index: string = el.index! > last ? el.index! : `${last}V`;
+          if (index !== el.index) {
+            const versionNonce = 2 ** 30;
+            Object.assign(el, { index, version: el.version + 1, versionNonce });
+          }
+          last = index;
+        }
+      },
+      addFiles: () => {}
+    } as unknown as ExcalidrawImperativeAPI;
+    let wrote = 0;
+    yDoc.on('update', (_, origin) => {
+      if (origin === 'excalidraw-local') wrote += 1;
+    });
+    bindExcalidrawToLocalYDoc({ yDoc, api, noteId: 'note' });
+    const change = (
+      next: ExcalidrawElement[],
+      state: Partial<AppState> = {}
+    ) => {
+      elements = next;
+      appState = { ...appState, ...state };
+      changed(elements, appState, {});
+    };
+    change([shape('1', 1)], { viewBackgroundColor: 'white' });
+    return {
+      yDoc,
+      change,
+      report: () => changed(elements, appState, {}),
+      wrote: () => wrote,
+      /** On the canvas, which has yet to report it. */
+      arrive(next: ExcalidrawElement[], state: Partial<AppState> = {}) {
+        elements = next;
+        appState = { ...appState, ...state };
+      },
+      shown: () => elements,
+      background: () => appState.viewBackgroundColor,
+      /** What a sync brings: the drawing as last written, changed elsewhere. */
+      pull(edit: (pulled: Y.Doc) => void) {
+        const pulled = new Y.Doc();
+        // The later of two states of a shape is the one Yjs keeps.
+        pulled.clientID = 2 ** 32 - 1;
+        Y.applyUpdate(pulled, Y.encodeStateAsUpdate(yDoc));
+        edit(pulled);
+        Y.applyUpdate(yDoc, Y.encodeStateAsUpdate(pulled), 'pulled');
+      }
+    };
+  }
+  const put = (el: ExcalidrawElement) => (pulled: Y.Doc) =>
+    void pulled.getMap('excalidraw:elements').set(el.id, el);
+
+  it('stays, next to what a sync brings meanwhile', () => {
+    const drawing = open();
+    const drawn = shape('2', 1);
+    drawing.change([...drawing.shown(), drawn]);
+    drawing.pull(put(shape('3', 1)));
+    vi.runAllTimers();
+    expect(stored(drawing.yDoc)).toEqual(['1@1', '2@1', '3@1']);
+    expect(drawing.shown().map((el) => el.id)).toEqual(['1', '2', '3']);
+    // Excalidraw goes on changing this object until the stroke is done.
+    expect(drawing.shown()[1]).toBe(drawn);
+  });
+
+  it('leaves a stroke in progress on the canvas that is written already', () => {
+    const drawing = open();
+    const [drawn] = drawing.shown();
+    drawing.pull(put(shape('3', 1)));
+    expect(drawing.shown()[0]).toBe(drawn);
+  });
+
+  it.each([
+    ['here', 5, 4],
+    ['elsewhere', 4, 5]
+  ])('gives way to the newer state of the same shape, %s', (_, here, there) => {
+    const drawing = open();
+    drawing.change([shape('1', here)]);
+    drawing.pull(put(shape('1', there)));
+    vi.runAllTimers();
+    expect(stored(drawing.yDoc)).toEqual(['1@5']);
+    expect(drawing.shown().map((el) => el.version)).toEqual([5]);
+  });
+
+  // On opening a drawing, Excalidraw drops deleted elements without a size.
+  const drop = (id: string) => (pulled: Y.Doc) =>
+    void pulled.getMap('excalidraw:elements').delete(id);
+
+  it.each([
+    ['nothing waits', []],
+    ['another shape waits', [shape('2', 1)]]
+  ])('does not bring back a shape removed elsewhere when %s', (_, drawn) => {
+    const drawing = open();
+    if (drawn.length) drawing.change([...drawing.shown(), ...drawn]);
+    drawing.pull(drop('1'));
+    vi.runAllTimers();
+    const left = drawn.map((el) => el.id);
+    expect(drawing.shown().map((el) => el.id)).toEqual(left);
+    expect(stored(drawing.yDoc)).toEqual(left.map((id) => `${id}@1`));
+  });
+
+  // Excalidraw does this with a line cancelled by Escape.
+  it.each([
+    ['stays away', shape('3', 1), ['3@1']],
+    ['comes back if it changed elsewhere', shape('1', 2), ['1@2']]
+  ])('a shape removed here without a mark %s', (_, pulled, left) => {
+    const drawing = open();
+    drawing.change([]);
+    drawing.pull(put(pulled));
+    vi.runAllTimers();
+    expect(drawing.shown().map((el) => `${el.id}@${el.version}`)).toEqual(left);
+    expect(stored(drawing.yDoc)).toEqual(left);
+  });
+
+  it('a shape removed here is written though the canvas has yet to report it', () => {
+    const drawing = open();
+    drawing.arrive([]);
+    drawing.pull(put(shape('3', 1)));
+    expect(stored(drawing.yDoc)).toEqual(['3@1']);
+  });
+
+  // Two devices that each add a shape on top give both the same index.
+  describe('when Excalidraw repairs the index of a shape', () => {
+    const twins = ['0', '3'].map((id) => shape(id, 1, { index: 'a1' }));
+
+    it.each(twins)('writes nothing for a sync alone, %#', (twin) => {
+      const drawing = open();
+      vi.runAllTimers();
+      const before = drawing.wrote();
+      drawing.pull((pulled) => {
+        put(twin)(pulled);
+        const order = ['1', twin.id].sort();
+        pulled.getMap('excalidraw:scene').set('elementOrder', order);
+      });
+      drawing.report();
+      drawing.pull(put(shape('4', 1)));
+      drawing.report();
+      vi.runAllTimers();
+      expect(
+        drawing
+          .shown()
+          .map((el) => el.version)
+          .sort()
+      ).toEqual([1, 1, 2]);
+      expect(drawing.wrote()).toBe(before);
+    });
+
+    it('takes the next change from elsewhere to that shape', () => {
+      const drawing = open();
+      drawing.pull(put(twins[1]));
+      drawing.pull(put(shape('3', 2, { x: 9 })));
+      drawing.report();
+      vi.runAllTimers();
+      expect(drawing.shown()[1].x).toBe(9);
+      expect(readSceneFromYDoc(drawing.yDoc).elements[1].x).toBe(9);
+    });
+
+    it('leaves a stroke in progress on the canvas', () => {
+      const drawing = open();
+      const [drawn] = drawing.shown();
+      drawing.pull(put(twins[0]));
+      drawing.pull(put(shape('4', 1)));
+      expect(drawing.shown()[1]).toBe(drawn);
+    });
+  });
+
+  it('keeps the drawing when a sync ends before Excalidraw has loaded', () => {
+    const drawing = open();
+    drawing.arrive([], { isLoading: true });
+    drawing.pull(put(shape('3', 1)));
+    vi.runAllTimers();
+    expect(stored(drawing.yDoc)).toEqual(['1@1', '3@1']);
+    expect(drawing.shown().map((el) => el.id)).toEqual(['1', '3']);
+  });
+
+  it('keeps a shape removed elsewhere that has changed here since', () => {
+    const drawing = open();
+    drawing.change([shape('1', 2)]);
+    drawing.pull(drop('1'));
+    vi.runAllTimers();
+    expect(stored(drawing.yDoc)).toEqual(['1@2']);
+  });
+
+  it('keeps a live shape that the canvas has not reported yet', () => {
+    const drawing = open();
+    drawing.arrive([...drawing.shown(), shape('2', 1)]);
+    drawing.pull(drop('1'));
+    vi.runAllTimers();
+    expect(drawing.shown().map((el) => el.id)).toEqual(['2']);
+    expect(stored(drawing.yDoc)).toEqual(['2@1']);
+  });
+
+  it.each([
+    ['an unchanged shape', 1, 2, true],
+    ['an older change that waits', 2, 3, true],
+    ['not a newer change that waits', 4, 3, false]
+  ])('lets a deletion from elsewhere win over %s', (_, here, there, gone) => {
+    const drawing = open();
+    if (here > 1) drawing.change([shape('1', here)]);
+    drawing.pull(put(shape('1', there, { isDeleted: true })));
+    vi.runAllTimers();
+    expect(drawing.shown().map((el) => el.isDeleted)).toEqual([gone]);
+    expect(stored(drawing.yDoc)).toEqual([`1@${Math.max(here, there)}`]);
+  });
+
+  it.each([
+    ['a new background from elsewhere', {}, 'black'],
+    ['its own background', { viewBackgroundColor: 'red' }, 'red']
+  ])('keeps %s', (_, state, background) => {
+    const drawing = open();
+    drawing.change([...drawing.shown(), shape('2', 1)], state);
+    drawing.pull((pulled) =>
+      pulled
+        .getMap('excalidraw:scene')
+        .set('appState', { viewBackgroundColor: 'black' })
+    );
+    vi.runAllTimers();
+    expect(readSceneFromYDoc(drawing.yDoc).appState.viewBackgroundColor).toBe(
+      background
+    );
+    expect(drawing.background()).toBe(background);
+  });
+
+  // The Rust side stores the fields in any order.
+  it.each([
+    ['in another order', { gridSize: 20, viewBackgroundColor: 'white' }],
+    ['with some missing', { viewBackgroundColor: 'white' }]
+  ])('takes a background from elsewhere next to settings %s', (_, known) => {
+    const drawing = open();
+    const settings = (appState: object) => (pulled: Y.Doc) =>
+      void pulled.getMap('excalidraw:scene').set('appState', appState);
+    drawing.pull(settings(known));
+    drawing.change([...drawing.shown(), shape('2', 1)], { gridSize: 20 });
+    drawing.pull(settings({ ...known, viewBackgroundColor: 'black' }));
+    vi.runAllTimers();
+    expect(readSceneFromYDoc(drawing.yDoc).appState).toEqual({
+      viewBackgroundColor: 'black',
+      gridSize: 20
+    });
+  });
+
+  it('is not written to a drawing that became read-only', () => {
+    const drawing = open();
+    drawing.change([...drawing.shown(), shape('2', 1)]);
+    drawing.change(drawing.shown() as ExcalidrawElement[], {
+      viewModeEnabled: true
+    });
+    drawing.pull(put(shape('3', 1)));
+    vi.runAllTimers();
+    expect(stored(drawing.yDoc)).toEqual(['1@1', '3@1']);
+  });
+});

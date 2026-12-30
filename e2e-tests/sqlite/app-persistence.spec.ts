@@ -341,6 +341,69 @@ test('handwritten strokes persist through normal saves and an immediate reload',
   await expect.poll(strokeCount).toBe(2);
 });
 
+for (const how of ['closes', 'reloads'] as const) {
+  // Unlike the end of a stroke, a key press waits before it is written.
+  test(`a drawing that ${how} right after a key press keeps that change`, async ({
+    page
+  }) => {
+    const title = 'Moved with the arrow keys';
+    await clickFileTreeCreateAction(page, 'New drawing canvas');
+    const draft = page.getByRole('textbox', {
+      name: 'New drawing canvas',
+      exact: true
+    });
+    await draft.fill(title);
+    await draft.press('Enter');
+    const canvas = page.locator('canvas.interactive');
+    await expect(canvas).toBeVisible();
+    const id = (await loadNoteTitled(page, title)).id;
+    const left = async () => {
+      const { yrs_state } = await rpc(page, 'load_note', { id });
+      const doc = new Y.Doc();
+      try {
+        if (yrs_state.length) Y.applyUpdate(doc, new Uint8Array(yrs_state));
+        const shapes = doc.getMap<{ x: number }>('excalidraw:elements');
+        return [...shapes.values()].map((shape) => Math.round(shape.x));
+      } finally {
+        doc.destroy();
+      }
+    };
+    const box = (await canvas.boundingBox())!;
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.mouse.click(x, y);
+    await page.keyboard.press('r');
+    await page.mouse.move(x - 40, y - 40);
+    await page.mouse.down();
+    await page.mouse.move(x + 40, y + 40, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(async () => (await left()).length).toBe(1);
+    const [start] = await left();
+
+    // From within the page, so that no write comes between.
+    const close = page.getByLabel(`Close ${title}`, { exact: true });
+    const leave = how === 'closes' ? await close.elementHandle() : null;
+    const loaded = leave ? null : page.waitForEvent('load');
+    await page.evaluate(async (leave) => {
+      for (let i = 0; i < 2; i++) {
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })
+        );
+        await new Promise(requestAnimationFrame);
+      }
+      if (leave) (leave as HTMLElement).click();
+      else location.reload();
+    }, leave);
+    await loaded;
+    if (leave) await expect(canvas).toHaveCount(0);
+    await page
+      .getByRole('group', { name: 'File tree' })
+      .getByRole('button', { name: title, exact: true })
+      .click();
+    await expect(canvas).toBeVisible();
+    await expect.poll(left).toEqual([start + 2]);
+  });
+}
+
 for (const { kind, action, open, clear, contents } of [
   {
     kind: 'drawing',

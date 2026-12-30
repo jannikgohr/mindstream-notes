@@ -149,6 +149,11 @@ function device(name: string, state: Uint8Array) {
       elements = [...elements.filter((el) => !ids.has(el.id)), ...changes];
       changed();
     },
+    /** Without a deleted element, as Excalidraw does with a cancelled line. */
+    remove(id: string) {
+      elements = elements.filter((el) => el.id !== id);
+      changed();
+    },
     paint(viewBackgroundColor: string) {
       appState = { ...appState, viewBackgroundColor };
       changed();
@@ -162,6 +167,8 @@ function device(name: string, state: Uint8Array) {
       writeShownElements(yDoc, api);
       return Y.encodeStateAsUpdate(yDoc);
     },
+    elements: () => elements,
+    live: () => elements.filter((el) => !el.isDeleted),
     shows: () => holds(elements),
     order: () => elements.map((el) => el.id),
     stores: () => holds(readSceneFromYDoc(yDoc).elements)
@@ -414,5 +421,102 @@ describe('restoring a drawing that another device has open', () => {
       'a1V',
       'a2'
     ]);
+  });
+});
+
+describe('devices that edit a drawing and only sync', () => {
+  /** Two or three of them, with everything that is random taken from `seed`. */
+  async function edit(seed: number, moves: boolean) {
+    let last = seed;
+    const random = () => (last = (last * 48271) % 2147483647) / 2147483647;
+    const below = (count: number) => Math.floor(random() * count);
+    vi.spyOn(Math, 'random').mockImplementation(random);
+    const start = new Y.Doc();
+    start.clientID = 1;
+    replaceSceneInYDoc(start, { elements: OLD, appState: {}, storedFiles: {} });
+    const server = new Y.Doc();
+    Y.applyUpdate(server, Y.encodeStateAsUpdate(start));
+    const devices = Array.from({ length: 2 + (seed % 2) }, (_, i) => {
+      const one = device(`device ${i}`, Y.encodeStateAsUpdate(start));
+      one.yDoc.clientID = 2 + below(2 ** 30);
+      return one;
+    });
+    type Device = (typeof devices)[number];
+    const sync = ({ yDoc }: Device) => {
+      Y.applyUpdate(server, Y.encodeStateAsUpdate(yDoc));
+      Y.applyUpdate(yDoc, Y.encodeStateAsUpdate(server), 'pulled');
+    };
+    const drawn = new Set<string>();
+    const removed = new Set<string>();
+    await quiet();
+
+    for (let step = 0; step < 25; step++) {
+      const by = below(devices.length);
+      const one = devices[by];
+      const some = one.live()[below(one.live().length)];
+      const next = (more: Element) =>
+        one.draw(
+          element(some.id, some.version + 1, {
+            index: some.index!,
+            versionNonce: below(2 ** 31),
+            ...more
+          })
+        );
+      const what = random();
+      if (what < 0.35) {
+        const above = one.elements().at(-1)?.index ?? 'a0';
+        // Two devices that use the same index have Excalidraw make a newer
+        // version of a shape, which can bring it back as a move does.
+        const index = above + (moves ? 'V' : 'BCD'[by]);
+        const id = `drawn ${step}`;
+        drawn.add(id);
+        one.draw(element(id, 1, { index, versionNonce: below(2 ** 31) }));
+      } else if (what < 0.5) {
+        if (some && moves) next({ x: step });
+      } else if (what < 0.68) {
+        if (some) {
+          removed.add(some.id);
+          if (what < 0.6) next({ isDeleted: true });
+          else one.remove(some.id);
+        }
+      } else if (what < 0.9) {
+        sync(one);
+      }
+      await vi.advanceTimersByTimeAsync([0, 5, 60, 250][below(4)]);
+    }
+
+    await quiet();
+    for (let round = 0; round < 4; round++) {
+      devices.forEach(sync);
+      await quiet();
+    }
+    const settled = devices.map(({ yDoc }) => Y.encodeStateVector(yDoc));
+    devices.forEach(sync);
+    await quiet();
+    expect(devices.map(({ yDoc }) => Y.encodeStateVector(yDoc))).toEqual(
+      settled
+    );
+    return { devices, drawn, removed };
+  }
+
+  const seeds = Array.from({ length: 20 }, (_, i) => i + 1);
+
+  it.each(seeds)('end up alike with every shape, seed %i', async (seed) => {
+    const { devices, drawn, removed } = await edit(seed, true);
+    const shown = devices[0].shows();
+    for (const one of devices) {
+      expect(one.shows()).toEqual(shown);
+      expect(one.stores()).toEqual(shown);
+    }
+    const kept = [...drawn].filter((id) => !removed.has(id));
+    expect(Object.keys(shown)).toEqual(expect.arrayContaining(kept));
+    expect(kept.filter((id) => shown[id] === 'deleted')).toEqual([]);
+  });
+
+  it.each(seeds)('leave removed shapes away, seed %i', async (seed) => {
+    const { devices, removed } = await edit(seed, false);
+    for (const one of devices) {
+      expect(one.live().filter(({ id }) => removed.has(id))).toEqual([]);
+    }
   });
 });
