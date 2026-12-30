@@ -963,6 +963,18 @@ pub(super) fn delete_asset(
 ) -> AppResult<()> {
     let space = spaces::id(scope);
     let Some(id) = sync_items::row_of(conn, "asset", space, etebase_uid)? else {
+        // A delete queued here for the same item is done. Left in the queue,
+        // an attachment that comes back to the space would take the item back
+        // (`take_back_left_assets`), and could never go up on it. Next to a
+        // delete from the trash it stays, for `restored::let_go` to find.
+        conn.execute(
+            "DELETE FROM sync_items
+              WHERE kind = 'asset' AND uid = ?1 AND space_id = ?2 AND state = 'retiring'
+                AND NOT EXISTS(SELECT 1 FROM sync_items t
+                                WHERE t.space_id = ?2 AND t.state = 'retiring'
+                                  AND t.from_trash = 1)",
+            params![etebase_uid, space],
+        )?;
         return Ok(());
     };
     let unsent: bool = conn.query_row(

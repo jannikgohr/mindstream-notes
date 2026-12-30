@@ -535,3 +535,29 @@ fn deletes_of_many_attachments_read_the_notes_once() {
         .unwrap();
     assert_eq!(left, ["asset_2"]);
 }
+
+/// A queued delete of an attachment is what tells that a note coming back
+/// from the trash may miss one (`restored::let_go`).
+#[test]
+fn a_note_that_comes_back_still_has_its_space_read_again() {
+    let db = open_memory_for_tests();
+    let conn = db.lock();
+    conn.execute_batch(
+        "INSERT INTO sync_items (space_id, uid, kind, state, row_id, from_trash)
+         VALUES ('vault', 'uid_note', 'note', 'retiring', 'n', 1),
+                ('vault', 'uid_asset', 'asset', 'retiring', 'a', 0);",
+    )
+    .unwrap();
+
+    delete_asset(&conn, "uid_asset", None, &mut AssetDeletes::default()).unwrap();
+    mindstream_storage_core::restored::let_go(&conn, "n").unwrap();
+
+    let again: i64 = conn
+        .query_row(
+            "SELECT read_again FROM spaces WHERE id = 'vault'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(again, 1);
+}
