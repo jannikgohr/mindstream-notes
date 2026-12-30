@@ -55,7 +55,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Time limits follow the rule in test.yml: about 2-3x the p95 of green runs.
-# Both jobs stay on Ubuntu 24.04, the system release.yml builds on.
+# The test jobs stay on Ubuntu 24.04, the system release.yml builds on.
 jobs:
   # Whether this run tests anything: not for a draft, nor for a head the PR
   # has left. Asked of the API; see "Read the PR's current state" in test.yml.
@@ -76,11 +76,17 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '"skip=\(.draft or .head.sha != env.HEAD)"' >> "$GITHUB_OUTPUT"
 
-  sqlite:
+  # The storage, vault and service worker suites, in two parts that take about
+  # equally long. Each Playwright suite makes its own build.
+  suites:
     needs: pr
     if: needs.pr.outputs.skip != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [sqlite, qa-pwa]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -98,6 +104,9 @@ jobs:
         with:
           workspaces: src-tauri
           shared-key: browser-sqlite
+          # Only this part compiles the storage-core tests. A cache saved by
+          # the other would lack them until the key changes.
+          save-if: ${{ matrix.part == 'qa-pwa' }}
       - run: pnpm install --frozen-lockfile
       # Playwright's system packages go through the .deb cache with the rest.
       - id: playwright-deps
@@ -112,16 +121,22 @@ jobs:
       - run: pnpm exec playwright install chromium firefox webkit
         timeout-minutes: 15
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml -p mindstream-storage-core
-      # vitest reads tsconfig.json, which extends a file this generates.
+        if: matrix.part == 'qa-pwa'
+      # vitest and Playwright read tsconfig.json, which extends a file this
+      # generates.
       - run: pnpm exec svelte-kit sync
       - run: pnpm exec vitest run src/lib/browser src/lib/api src/lib/editor/save-scheduler.test.ts src/lib/ink/save-controller.test.ts src/lib/stores/tree.svelte.test.ts
+        if: matrix.part == 'qa-pwa'
       - run: pnpm test:sqlite
+        if: matrix.part == 'sqlite'
       - run: pnpm test:qa
+        if: matrix.part == 'qa-pwa'
       - run: pnpm test:pwa
+        if: matrix.part == 'qa-pwa'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: browser-sqlite-failures
+          name: browser-${{ matrix.part }}-failures
           path: |
             .output/test-results/sqlite
             .output/test-results/qa

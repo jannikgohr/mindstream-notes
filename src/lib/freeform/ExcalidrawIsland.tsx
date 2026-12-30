@@ -193,6 +193,8 @@ export default function ExcalidrawIsland({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
   const bindRef = useRef<BindHandle | null>(null);
+  /** Stays after the drawing closed. Excalidraw goes on with a paste. */
+  const pictureComingRef = useRef<BindHandle['pictureComing']>(null);
   const onApiReadyRef = useRef(onApiReady);
   onApiReadyRef.current = onApiReady;
   const onAllowEmbedHostRef = useRef(onAllowEmbedHost);
@@ -225,6 +227,7 @@ export default function ExcalidrawIsland({
         onUpload,
         onImageFailed
       });
+      pictureComingRef.current = bindRef.current.pictureComing;
       setApiReady(true);
       onApiReadyRef.current?.(api, bindRef.current);
     },
@@ -316,6 +319,12 @@ export default function ExcalidrawIsland({
     []
   );
 
+  const generateIdForFile = useCallback((file: File) => {
+    pictureComingRef.current?.(file);
+    // Without an id from here Excalidraw makes its own.
+    return '';
+  }, []);
+
   const handleDropCapture = useCallback(
     (event: ReactDragEvent<HTMLDivElement>) => {
       const nativeEvent = event.nativeEvent;
@@ -380,6 +389,9 @@ export default function ExcalidrawIsland({
         initialData={initialData}
         excalidrawAPI={handleApi}
         onChange={handleChange}
+        generateIdForFile={generateIdForFile}
+        // Also called for what is pasted or comes from a library.
+        onDuplicate={withoutGeneratedHtml}
         viewModeEnabled={readOnly}
         theme={theme}
         langCode={excalidrawLangCode(language)}

@@ -150,9 +150,10 @@ export function embedDecision(
  * through `embedDecision`. Without the HTML, Excalidraw shows its "no
  * generation data" notice instead.
  *
- * Only the copy handed to Excalidraw changes. The Y.Doc binding writes an
- * element back only when its version changes, so the stored HTML stays
- * until someone edits the element.
+ * For a stored element only the copy handed to Excalidraw changes. The Y.Doc
+ * binding writes an element back only when its version changes, so the
+ * stored HTML stays until someone edits the element. One that is pasted or
+ * comes from a library is stored without the HTML.
  */
 export function withoutGeneratedHtml(
   elements: readonly ExcalidrawElement[]

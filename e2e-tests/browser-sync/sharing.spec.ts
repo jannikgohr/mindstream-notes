@@ -2,7 +2,7 @@
  * Sharing and live editing between the browser and the native engine, through
  * the server that hosts the browser app.
  */
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import {
   fileTree,
   NativeDevice,
@@ -169,9 +169,15 @@ test('two browsers edit one note live, through its room', async ({
   native.note('Edited live', 'Start.');
   native.sync();
 
-  const pages = [];
+  const pages: Page[] = [];
+  let connect = () => {};
+  const typed = new Promise<void>((resolve) => (connect = resolve));
   for (const _ of [1, 2]) {
     const page = await (await browser.newContext()).newPage();
+    await page.route('**/room-ticket/', async (route) => {
+      await typed;
+      await route.continue();
+    });
     await observeStorage(page);
     await openApp(page);
     const settings = await signIn(page, native.username);
@@ -181,18 +187,26 @@ test('two browsers edit one note live, through its room', async ({
     await fileTree(page)
       .getByRole('button', { name: 'Edited live', exact: true })
       .click();
-    await expect(page.locator('.ProseMirror').first()).toContainText('Start.');
+    const editor = page.locator('.ProseMirror').first();
+    await expect(editor).toContainText('Start.');
+    // The first writes before it has reached the room.
+    if (pages.length === 0) {
+      await editor.press('End');
+      await editor.pressSequentially(' Typed in the first browser.');
+      connect();
+    }
     pages.push(page);
   }
   const [first, second] = pages;
-  const editor = first.locator('.ProseMirror').first();
-  await editor.press('End');
-  await editor.pressSequentially(' Typed in the first browser.');
   // Sync runs by hand only here, so this can only come through the room.
   await expect(second.locator('.ProseMirror').first()).toContainText(
     'Typed in the first browser.',
     { timeout: 30_000 }
   );
+
+  // Going back asks first once the second knows that somebody else is here.
+  await first.locator('.ProseMirror').first().press('Home');
+  await expect(second.locator('.ProseMirror-yjs-cursor')).toBeAttached();
 
   // The second goes back to the version from before that. The first, which
   // has made no version since, keeps what it typed in its own history.
@@ -200,7 +214,7 @@ test('two browsers edit one note live, through its room', async ({
   await second.getByRole('button', { name: /Note created/ }).click();
   await second.getByRole('button', { name: 'Restore this version' }).click();
   await second.getByRole('button', { name: 'Restore', exact: true }).click();
-  await expect(editor).toHaveText('Start.');
+  await expect(first.locator('.ProseMirror').first()).toHaveText('Start.');
   await expect
     .poll(() => versionsOf(first, 'Edited live'))
     .toContainEqual({

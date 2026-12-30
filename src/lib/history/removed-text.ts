@@ -62,7 +62,7 @@ export function watchRemovedText<Document>(
   doc.on('beforeObserverCalls', onTransaction);
   return {
     kept,
-    /** The last version could not be stored. */
+    /** The last version could not be stored, or is of the note as it opened. */
     notKept() {
       unkeptFrom = 0;
     },
