@@ -65,6 +65,10 @@
     installSyncStatusBridge
   } from '$lib/notifications/sync-status';
   import { installReplacedNotesBridge } from '$lib/sync/replaced-notes';
+  import {
+    installPullProgressBridge,
+    pullProgress
+  } from '$lib/sync/pull-progress.svelte';
   import { installSyncTreeRefreshBridge } from '$lib/sync/tree-refresh-bridge';
   import { installQuarantineBridge } from '$lib/sync/quarantine.svelte';
   import { loadPlugins, watchPluginChanges } from '$lib/plugins/load';
@@ -188,6 +192,7 @@
     // Register immediately so events arriving right after the initial tree
     // read cannot be missed.
     const teardownTreeRefresh = installSyncTreeRefreshBridge();
+    const teardownPullProgress = installPullProgressBridge();
     // A note the sync kept as a copy: open tabs carry on in the copy.
     const teardownReplacedNotes = installReplacedNotesBridge();
     // Route plugin-contributed settings through the core store + i18n before
@@ -207,6 +212,7 @@
       stopVaultSummary();
       teardownImportActivity();
       teardownTreeRefresh();
+      teardownPullProgress();
       teardownReplacedNotes();
     };
   });
@@ -419,6 +425,7 @@
       signedIn &&
       getSettingValue('account.syncEnabled') === true &&
       interval !== 'manual';
+    pullProgress.scheduled = authSession.initialised ? enabled : null;
     const seconds = INTERVAL_SECS[interval] ?? 60;
     // No-op fallback when running outside Tauri (browser dev mode) is handled
     // inside the typed API wrapper.

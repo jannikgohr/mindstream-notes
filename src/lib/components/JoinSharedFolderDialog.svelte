@@ -18,6 +18,7 @@
   } from '$lib/api/sharing';
   import { describeRefusal, refusalReason } from '$lib/account/refusal';
   import { parseInviteLink, serverName } from '$lib/sharing/invite-link';
+  import { pullProgress } from '$lib/sync/pull-progress.svelte';
   import { runSync } from '$lib/sync/runner';
   import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import {
@@ -93,6 +94,7 @@
         { variant: 'success' }
       );
       // Joining creates nothing here. The folder arrives with a sync.
+      pullProgress.expect();
       void runSync().catch((err) => {
         console.debug('[JoinLink] sync after joining', err);
       });

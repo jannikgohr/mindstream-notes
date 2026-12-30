@@ -8,6 +8,9 @@ import {
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { trashCounts } from '$lib/api';
+import { authSession } from '$lib/api/auth.svelte';
+import { syncNow } from '$lib/api/sync';
+import { pullProgress } from '$lib/sync/pull-progress.svelte';
 import { emptyTrash } from '$lib/api/data';
 import { purgeMany } from '$lib/api/tree-batch';
 import type { Collection, NoteSummary, TreeItemRef } from '$lib/api';
@@ -34,6 +37,12 @@ import FileExplorer from './FileExplorer.svelte';
 vi.mock('$lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/api')>()),
   trashCounts: vi.fn(async () => ({ notes: 0, folders: 0 }))
+}));
+vi.mock('$lib/api/sync', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/api/sync')>()),
+  syncNow: vi.fn(async () => {
+    throw new Error('offline');
+  })
 }));
 vi.mock('$lib/api/data', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/api/data')>()),
@@ -412,5 +421,40 @@ describe('FileExplorer when something fails', () => {
     vi.mocked(loadTree).mockClear();
     await fireEvent.click(row('Try again'));
     expect(loadTree).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('FileExplorer after a first download that failed', () => {
+  beforeEach(() => {
+    seed([], []);
+    authSession.current = { username: 'ann', server_url: 'https://a.test/' };
+    pullProgress.running(true);
+    pullProgress.running(false);
+    render(FileExplorer, { props: { source: 'home', onOpenNote: () => {} } });
+  });
+  afterEach(() => {
+    pullProgress.completed(false);
+    authSession.current = null;
+    tree.error = null;
+  });
+
+  it('says so in the place of an empty vault, and offers another try', async () => {
+    expect(screen.getByRole('alert').textContent).toContain("Couldn't get");
+    expect(screen.queryByText(/No notes yet/)).toBeNull();
+    vi.mocked(syncNow).mockClear();
+    await fireEvent.click(row('Try again'));
+    expect(syncNow).toHaveBeenCalledTimes(1);
+
+    pullProgress.completed(false);
+    await tick();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText(/No notes yet/)).toBeTruthy();
+  });
+
+  it('leaves the word to a vault that cannot be read', async () => {
+    tree.error = 'disk I/O error';
+    await tick();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(screen.getByRole('alert').textContent).toContain('disk I/O error');
   });
 });

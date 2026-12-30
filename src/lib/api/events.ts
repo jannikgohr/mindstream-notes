@@ -32,6 +32,7 @@ export enum TauriEventName {
   SyncCompleted = 'sync-completed',
   SyncFailed = 'sync-failed',
   SyncIncompatible = 'sync-incompatible',
+  SyncRunning = 'sync-running',
   SyncUnreachable = 'sync-unreachable',
   TrayNoteCreated = 'tray-note-created',
   TreeChanged = 'tree-changed',
@@ -206,6 +207,11 @@ export type TauriEvents = {
    * the next `true` or the end. Mirrors `app_events::AppEvent::TreePulled`.
    */
   'tree-pulled': boolean;
+  /**
+   * A sync started, or ended one way or the other. The end comes after
+   * whatever says how it went. Mirrors `app_events::AppEvent::SyncRunning`.
+   */
+  'sync-running': boolean;
   /**
    * Sent by a note window to the main window when something in it asks for
    * another note. Only the main window knows every tab and window a note is

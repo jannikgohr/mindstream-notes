@@ -87,6 +87,8 @@
   import { markNoteSaved, tree } from '$lib/stores/tree.svelte';
   import { getSettingValue } from '$lib/settings/store.svelte';
   import { i18n, tUi, tUiCount } from '$lib/settings/i18n.svelte';
+  import LoadingCover from './LoadingCover.svelte';
+  import { waitSign } from '$lib/wait-sign.svelte';
   import { confirm } from '$lib/components/confirm-dialog.svelte';
   import AppContextMenu from '$lib/components/ContextMenu.svelte';
   import type { MenuItem } from '$lib/components/context-menu-types';
@@ -212,6 +214,7 @@
 
   let host = $state<HTMLDivElement | null>(null);
   let loading = $state(true);
+  const loadingSign = waitSign(() => loading);
   let loadError = $state<string | null>(null);
   let savingState = $state<'idle' | 'pending' | 'saving' | 'saved' | 'error'>(
     'idle'
@@ -1526,20 +1529,17 @@
   {/if}
 {/snippet}
 
-<div class="flex h-full flex-col" bind:this={host}>
+<div class="relative flex h-full flex-col" bind:this={host}>
+  {#if loadingSign.shown}
+    <LoadingCover label={tUi('editor.kanban.loading')} />
+  {/if}
   {#if loadError}
     <div
       class="flex h-full items-center justify-center p-6 text-sm text-destructive"
     >
       {loadError}
     </div>
-  {:else if loading}
-    <div
-      class="flex h-full items-center justify-center p-6 text-sm text-muted-foreground"
-    >
-      {tUi('editor.kanban.loading')}
-    </div>
-  {:else}
+  {:else if !loading}
     {#if isTrashed}
       <TrashBanner {noteId} />
     {/if}

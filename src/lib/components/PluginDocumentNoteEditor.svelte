@@ -29,6 +29,8 @@
   import { isMobile } from '$lib/platform';
   import { base64ToBytes } from '$lib/editor/base64';
   import { tUi } from '$lib/settings/i18n.svelte';
+  import LoadingCover from './LoadingCover.svelte';
+  import { waitSign } from '$lib/wait-sign.svelte';
   import {
     PreviewServiceController,
     previewProxyUrl,
@@ -113,7 +115,9 @@
 
   let source = $state('');
   let loading = $state(true);
+  const loadingSign = waitSign(() => loading);
   let rendering = $state(false);
+  const renderingSign = waitSign(() => rendering);
   let loadError = $state<string | null>(null);
   let renderError = $state<string | null>(null);
   let previewText = $state('');
@@ -1204,22 +1208,18 @@
   });
 </script>
 
-<div class="flex h-full min-h-0 flex-col bg-background">
-  {#if loading}
-    <div
-      class="flex h-full items-center justify-center text-sm text-muted-foreground"
-    >
-      <Loader2 class="mr-2 size-4 animate-spin" />
-      {tUi('editor.kind.loading')}
-    </div>
-  {:else if loadError}
+<div class="relative flex h-full min-h-0 flex-col bg-background">
+  {#if loadingSign.shown}
+    <LoadingCover label={tUi('editor.kind.loading')} />
+  {/if}
+  {#if loadError && !loading}
     <div
       class="flex h-full items-center justify-center p-6 text-sm text-destructive"
     >
       <AlertTriangle class="mr-2 size-4" />
       {loadError}
     </div>
-  {:else}
+  {:else if !loading}
     <div
       class="flex shrink-0 items-center gap-1 border-b border-border bg-background pr-1"
     >
@@ -1232,7 +1232,7 @@
           />
         {/if}
       </div>
-      {#if rendering}
+      {#if renderingSign.shown}
         <Loader2 class="size-3.5 shrink-0 animate-spin text-muted-foreground" />
       {/if}
       {#if !previewBlocked}

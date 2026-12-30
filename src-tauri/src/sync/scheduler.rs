@@ -38,7 +38,7 @@ use crate::db::{Db, UNSENT_CHANGE};
 use crate::error::{CommandError, CommandErrorCode, CommandResult};
 
 use super::feed::FeedLink;
-use super::{catch_blocking_panic, preflight_reachable, server, SyncCompletedEvent};
+use super::{catch_blocking_panic, preflight_reachable, server, Running, SyncCompletedEvent};
 
 /// Default tick interval (seconds) before the JS side hydrates the
 /// schedule from settings. 30s matches the previous JS `'live'`
@@ -299,6 +299,10 @@ async fn tick(app: &AppHandle) -> CommandResult<()> {
     //
     // Checked ahead of the reachability probe so a signed-out install
     // isn't pinging the server on every tick for a sync it can't run.
+    //
+    // The UI hears of it all the same: it may still show a session whose
+    // secret is gone from the keyring, and wait for this sync.
+    let _running = Running::new(app);
     if !auth::has_session(app) {
         return Ok(());
     }

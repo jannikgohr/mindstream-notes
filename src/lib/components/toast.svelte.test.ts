@@ -3,7 +3,8 @@ import {
   TOAST_DURATION_MS,
   dismissToast,
   pushToast,
-  toasts
+  toasts,
+  withProgressToast
 } from './toast.svelte';
 
 beforeEach(() => {
@@ -79,6 +80,37 @@ describe('dismissToast', () => {
     expect(toasts.items).toHaveLength(0);
     // Timer fires later against an already-gone id — must not throw or wrap.
     vi.advanceTimersByTime(TOAST_DURATION_MS);
+    expect(toasts.items).toHaveLength(0);
+  });
+});
+
+describe('withProgressToast', () => {
+  it('says nothing about work that ends quickly', async () => {
+    let end = () => {};
+    const work = withProgressToast(
+      'working',
+      () => new Promise<void>((resolve) => (end = resolve))
+    );
+    vi.advanceTimersByTime(400);
+    end();
+    await work;
+    vi.advanceTimersByTime(5_000);
+    expect(toasts.items).toHaveLength(0);
+  });
+
+  it('stays while the work runs, and goes when it fails', async () => {
+    let fail = (_error: Error) => {};
+    const work = withProgressToast(
+      'working',
+      () => new Promise<void>((_, reject) => (fail = reject))
+    );
+    vi.advanceTimersByTime(60_000);
+    expect(toasts.items).toMatchObject([
+      { message: 'working', variant: 'progress' }
+    ]);
+    fail(new Error('no'));
+    await expect(work).rejects.toThrow('no');
+    vi.runAllTimers();
     expect(toasts.items).toHaveLength(0);
   });
 });

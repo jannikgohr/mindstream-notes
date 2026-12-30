@@ -10,6 +10,7 @@
   import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
   import { tree } from '$lib/stores/tree.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
+  import { waitSign } from '$lib/wait-sign.svelte';
 
   interface Props {
     noteId: string;
@@ -18,7 +19,10 @@
 
   let { noteId, flat = false }: Props = $props();
   let relations = $state<NoteRelations>({ backlinks: [], outgoing: [] });
-  let loading = $state(false);
+  /** The note `relations` are of. Those of the last note stay up while a quick
+   *  load runs, and those of this one while a save has them read again. */
+  let loadedFor = $state<string | null>(null);
+  const sign = waitSign(() => loadedFor !== noteId);
   let failed = $state(false);
 
   const notesFingerprint = $derived.by(() => {
@@ -40,11 +44,11 @@
     const id = noteId;
     void notesFingerprint;
     let cancelled = false;
-    loading = true;
-    failed = false;
     void loadNoteRelations(id, Object.values(tree.notesById))
       .then((next) => {
-        if (!cancelled && noteId === id) relations = next;
+        if (cancelled || noteId !== id) return;
+        relations = next;
+        failed = false;
       })
       .catch((error) => {
         console.warn('[sidebar] failed to load note relations', error);
@@ -54,7 +58,7 @@
         }
       })
       .finally(() => {
-        if (!cancelled && noteId === id) loading = false;
+        if (!cancelled && noteId === id) loadedFor = id;
       });
     return () => {
       cancelled = true;
@@ -97,11 +101,13 @@
     {tUi('sidebar.links')}
   </SectionHeader>
 
-  {#if loading && relations.backlinks.length === 0 && relations.outgoing.length === 0}
+  {#if sign.shown}
     <p class="flex items-center gap-2 py-1 text-xs text-muted-foreground">
       <LoaderCircle class="size-3.5 animate-spin" />
       {tUi('sidebar.links.loading')}
     </p>
+  {:else if loadedFor === null}
+    <p class="h-6"></p>
   {:else if failed}
     <p class="py-1 text-xs text-muted-foreground">
       {tUi('sidebar.links.failed')}

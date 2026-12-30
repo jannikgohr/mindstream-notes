@@ -268,14 +268,14 @@ secret, as in the app.
 
 **Around a sync.** `src/lib/browser/account.ts` takes the place of the app's
 Rust scheduler and events: it runs the schedule while the tab is open, emits
-`sync-completed`, `sync-unreachable`, `sync-incompatible`, `sync-failed` and
-`session-ended` on the page's event bus (`tree-pulled` comes from `vault.ts`),
-and flushes the editors' pending saves first, so
-**Sync now** sends what is on screen. No change feed reaches a browser (the
-feed takes the session token in a header), so the invitations are listed again
-after each sync, and what other devices change arrives at the next tick, or
-when the user comes back to the tab. A return makes one sync, a third of the
-interval after the last good one at the earliest and 10 s after one that
+`sync-running` (true, then false), `sync-completed`, `sync-unreachable`,
+`sync-incompatible`, `sync-failed` and `session-ended` on the page's event bus
+(`tree-pulled` comes from `vault.ts`), and flushes the editors' pending saves
+first, so **Sync now** sends what is on screen. No change feed reaches a
+browser (the feed takes the session token in a header), so the invitations are
+listed again after each sync, and what other devices change arrives at the next
+tick, or when the user comes back to the tab. A return makes one sync, a third
+of the interval after the last good one at the earliest and 10 s after one that
 failed. So switching tabs asks the server at most three times as often as the
 schedule, and on **Live** a return waits 10 s at most. The tab's own changes go
 out within seconds on **Live**, by the same rule as the app's: the engine tells

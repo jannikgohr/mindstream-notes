@@ -19,6 +19,7 @@ const listCollectionMembers = vi.fn();
 const listShareLinks = vi.fn();
 const accountServerInfo = vi.fn();
 const removeCollectionMember = vi.fn();
+const setCollectionMemberAccess = vi.fn();
 const revokeShareLink = vi.fn();
 const confirm = vi.fn();
 
@@ -29,7 +30,8 @@ vi.mock('$lib/api/sharing', () => ({
   listShareLinks: (id: string) => listShareLinks(id),
   removeCollectionMember: (input: unknown) => removeCollectionMember(input),
   revokeShareLink: (uid: string) => revokeShareLink(uid),
-  setCollectionMemberAccess: vi.fn()
+  setCollectionMemberAccess: (input: unknown) =>
+    setCollectionMemberAccess(input)
 }));
 vi.mock('./confirm-dialog.svelte', () => ({
   confirm: (options: unknown) => confirm(options)
@@ -65,7 +67,10 @@ async function open(state: CollectionShareState) {
   getCollectionShareState.mockResolvedValue(state);
   openCollectionShareDialog('folder_1', 'access');
   render(ManageAccessDialog);
-  await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull());
+  await waitFor(() => {
+    expect(getCollectionShareState).toHaveBeenCalled();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
 }
 
 beforeEach(() => {
@@ -170,6 +175,42 @@ describe('links that create an account', () => {
     await open(shareState({ share_id: 'scope_1', shared_by_me: true }));
     await screen.findByTestId('share-links');
     expect(screen.queryByRole('checkbox')).toBeNull();
+  });
+});
+
+describe("changing a member's access", () => {
+  async function bobsAccess() {
+    listCollectionMembers.mockResolvedValue([
+      { username: 'bob', access_level: 'read_only' }
+    ]);
+    await open(shareState({ share_id: 'scope_1', shared_by_me: true }));
+    return (await screen.findAllByRole('combobox'))[0] as HTMLSelectElement;
+  }
+
+  it('goes back to what the member has when the server refuses', async () => {
+    setCollectionMemberAccess.mockReset().mockRejectedValue(new Error('no'));
+    const select = await bobsAccess();
+    await fireEvent.change(select, { target: { value: 'admin' } });
+
+    await waitFor(() => expect(select.disabled).toBe(false));
+    expect(setCollectionMemberAccess).toHaveBeenCalled();
+    await waitFor(() => expect(select.value).toBe('read_only'));
+  });
+
+  it('keeps the list on screen while it is read again', async () => {
+    setCollectionMemberAccess.mockReset().mockResolvedValue(undefined);
+    const select = await bobsAccess();
+    let loaded = (_members: unknown[]) => {};
+    listCollectionMembers.mockReturnValue(
+      new Promise((resolve) => (loaded = resolve))
+    );
+    await fireEvent.change(select, { target: { value: 'admin' } });
+    await waitFor(() => expect(listCollectionMembers).toHaveBeenCalledTimes(2));
+    expect(select.isConnected).toBe(true);
+
+    loaded([{ username: 'bob', access_level: 'admin' }]);
+    await waitFor(() => expect(select.disabled).toBe(false));
+    expect(select.value).toBe('admin');
   });
 });
 

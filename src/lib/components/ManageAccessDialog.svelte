@@ -27,12 +27,15 @@
   import { pushToast } from './toast.svelte';
   import { toErrorMessage } from '$lib/api/errors';
   import { tooltip } from '$lib/actions/tooltip';
+  import { waitSign } from '$lib/wait-sign.svelte';
 
   let members = $state<CollectionMember[]>([]);
   let shareState = $state<CollectionShareState | null>(null);
   let loading = $state(false);
+  const loadingSign = waitSign(() => loading && members.length === 0);
   let error = $state<string | null>(null);
-  /** Username currently being mutated, so its row controls disable in flight. */
+  /** Username currently being mutated. One change at a time: each one reads
+   *  the whole list again. */
   let busy = $state<string | null>(null);
   /** Bumped to have the links section read its list again. */
   let linksRead = $state(0);
@@ -114,8 +117,8 @@
   async function changeAccess(
     username: string,
     accessLevel: CollectionShareAccessLevel
-  ) {
-    if (!collectionId) return;
+  ): Promise<boolean> {
+    if (!collectionId) return false;
     busy = username;
     try {
       await setCollectionMemberAccess({
@@ -124,9 +127,11 @@
         access_level: accessLevel
       });
       await refresh();
+      return true;
     } catch (err) {
       console.error('[ManageAccess] change access failed', username, err);
       pushToast(tUi('sharing.access.changeFailed'), { variant: 'error' });
+      return false;
     } finally {
       busy = null;
     }
@@ -238,8 +243,10 @@
       </header>
 
       <div class="p-4">
-        {#if loading}
-          <p class="text-xs text-muted-foreground">{tUi('fileTree.loading')}</p>
+        {#if (loading && members.length === 0) || loadingSign.shown}
+          <p class="min-h-4 text-xs text-muted-foreground" role="status">
+            {#if loadingSign.shown}{tUi('fileTree.loading')}{/if}
+          </p>
         {:else if error}
           <p
             class="rounded-md border border-destructive/30 bg-destructive/10 px-2 py-1.5 text-xs text-destructive"
@@ -268,12 +275,16 @@
                   <select
                     class="h-7 rounded-md border border-input bg-background px-1.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                     value={member.access_level}
-                    disabled={busy === member.username}
-                    onchange={(e) =>
-                      void changeAccess(
+                    disabled={busy !== null}
+                    onchange={async (e) => {
+                      const select = e.currentTarget;
+                      const changed = await changeAccess(
                         member.username,
-                        e.currentTarget.value as CollectionShareAccessLevel
-                      )}
+                        select.value as CollectionShareAccessLevel
+                      );
+                      // `value` did not change, so nothing sets it back.
+                      if (!changed) select.value = member.access_level;
+                    }}
                   >
                     <option value="read_only"
                       >{tUi('sharing.access.readOnly')}</option
@@ -286,7 +297,7 @@
                   <button
                     type="button"
                     class="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-                    disabled={busy === member.username}
+                    disabled={busy !== null}
                     aria-label={tUi('sharing.access.remove')}
                     use:tooltip={tUi('sharing.access.remove')}
                     onclick={() => void remove(member.username)}

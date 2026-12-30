@@ -7,6 +7,8 @@
   import { tree } from '$lib/stores/tree.svelte';
   import { pluginById, pluginNoteKind } from '$lib/plugins/registry.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
+  import LoadingCover from './LoadingCover.svelte';
+  import { waitSign } from '$lib/wait-sign.svelte';
 
   interface Props {
     noteId: string;
@@ -26,6 +28,7 @@
 
   let LoadedComponent = $state<any | null>(null);
   let loadError = $state<string | null>(null);
+  const loadingSign = waitSign(() => !LoadedComponent && !loadError);
   let loadToken = 0;
   let destroyed = false;
 
@@ -106,12 +109,10 @@
   >
     {loadError}
   </div>
+{:else if loadingSign.shown}
+  <div class="relative h-full">
+    <LoadingCover label={tUi('editor.kind.loading')} />
+  </div>
 {:else if LoadedComponent}
   <LoadedComponent {noteId} noteKind={currentKind} />
-{:else}
-  <div
-    class="flex h-full items-center justify-center p-6 text-sm text-muted-foreground"
-  >
-    {tUi('editor.kind.loading')}
-  </div>
 {/if}

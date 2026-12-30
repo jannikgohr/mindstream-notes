@@ -34,7 +34,8 @@
   import { NoteKindEnum } from '$lib/api/notes';
   import { folderPathLabel } from '$lib/notes/folder-path';
   import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
-  import { notesUnread, tree } from '$lib/stores/tree.svelte';
+  import { tree } from '$lib/stores/tree.svelte';
+  import { notesUnread } from '$lib/sync/pull-progress.svelte';
   import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import { closeSearch, searchDialog } from './store.svelte';
   import {

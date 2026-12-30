@@ -96,6 +96,7 @@
   import { getSettingValue } from '$lib/settings/store.svelte';
   import { markdownExtensionEnabled } from '$lib/plugins/registry.svelte';
   import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
+  import { waitSign } from '$lib/wait-sign.svelte';
   import { collectionScopeIsReadOnly } from '$lib/stores/note-source.svelte';
   import {
     bumpNoteHistory,
@@ -175,6 +176,8 @@
   let session: FolioSession | null = $state(null);
   let assetBridge: AssetBridge | null = null;
   let loading = $state(true);
+  // The note is on screen before its live room is there.
+  const loadingSign = waitSign(() => loading && !session);
   let loadError = $state<string | null>(null);
   let mobile = $state(false);
   let savingState = $state<'idle' | 'pending' | 'saving' | 'saved' | 'error'>(
@@ -972,9 +975,10 @@
     bind:this={regionEl}
     class="relative min-h-0 w-full flex-1 overflow-hidden"
   >
-    {#if loading}
+    {#if loadingSign.shown}
       <p
-        class="absolute left-0 top-0 z-10 px-6 py-4 text-sm text-muted-foreground"
+        class="absolute inset-0 z-10 bg-background px-6 py-4 text-sm text-muted-foreground"
+        role="status"
       >
         {tUi('editor.markdown.loading')}
       </p>

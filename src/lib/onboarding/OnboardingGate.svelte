@@ -15,12 +15,14 @@
   import { refreshThemePresets } from '$lib/settings/theme.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
   import { onboarding } from './store.svelte';
+  import { waitSign } from '$lib/wait-sign.svelte';
   import { commandAvailability } from '$lib/hotkeys/bus.svelte';
   import { markStartupShellReady } from '$lib/startup-ready';
 
   let { children }: { children: Snippet } = $props();
   let ready = $state(false);
   let error = $state('');
+  const loadingSign = waitSign(() => !ready && !error);
   const active = $derived(
     onboarding.progress?.status === 'inProgress' &&
       onboarding.progress.vaultId === profilesState.active
@@ -117,7 +119,10 @@
         {error}
       </p>
       <Button onclick={initialize}>{tUi('onboarding.retry')}</Button>
-    {:else}<p role="status" class="text-sm text-muted-foreground">
+    {:else if loadingSign.shown}<p
+        role="status"
+        class="text-sm text-muted-foreground"
+      >
         {tUi('boot.loading')}
       </p>{/if}
   </div>

@@ -4,13 +4,22 @@
  */
 
 import { alert, confirm } from './confirm-dialog.svelte';
-import { pushToast, dismissToast, updateToast } from './toast.svelte';
+import {
+  pushToast,
+  dismissToast,
+  updateToast,
+  withProgressToast
+} from './toast.svelte';
 import type { TreeItemRef } from './file-explorer-helpers';
 import { flushPendingEditorSaves } from '$lib/editor/suspend-flush';
+import type { NoteSummary } from '$lib/api';
 import { toErrorMessage } from '$lib/api/errors';
+import { nameFailure } from '$lib/account/refusal';
 import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
 import {
+  convertMarkdownNote,
   leaveSharedCollection,
+  purgeMany,
   stopSharingCollection,
   tree
 } from '$lib/stores/tree.svelte';
@@ -92,6 +101,54 @@ export async function convertPdfNote(
   }
 }
 
+/** What a command the user gave is still doing: asking for it again before
+ *  it ends does nothing. */
+const running = new Set<string>();
+
+async function runOnce(
+  key: string,
+  message: string,
+  run: () => Promise<unknown>,
+  onFailure: (err: unknown) => string
+): Promise<boolean> {
+  if (running.has(key)) return false;
+  running.add(key);
+  try {
+    await withProgressToast(message, run);
+    return true;
+  } catch (err) {
+    console.error('[file-tree] failed', key, err);
+    pushToast(onFailure(err), { variant: 'error' });
+    return false;
+  } finally {
+    running.delete(key);
+  }
+}
+
+/** Delete items in the trash for good, once the user has confirmed it.
+ *  `false` when it failed, which the user has been told. */
+export function purgeItems(items: TreeItemRef[]): Promise<boolean> {
+  return runOnce(
+    `purge:${items.map((item) => item.id).join()}`,
+    tUi('fileTree.purge.running'),
+    () => purgeMany(items),
+    (err) => tUiFormat('fileTree.purge.failed', { error: toErrorMessage(err) })
+  );
+}
+
+/** Turn a Markdown note into a Folio note, or back into a classic one. */
+export function convertMarkdown(
+  note: NoteSummary,
+  folio: boolean
+): Promise<boolean> {
+  return runOnce(
+    `convert:${note.id}`,
+    tUi('fileTree.convert.running'),
+    () => convertMarkdownNote(note.id, folio),
+    (err) => nameFailure('fileTree.convertFailed', note.title, err)
+  );
+}
+
 export async function leaveShared(id: string): Promise<void> {
   const name =
     tree.collectionsById[id]?.name ?? tUi('sharing.dialog.folderFallback');
@@ -105,12 +162,12 @@ export async function leaveShared(id: string): Promise<void> {
   ) {
     return;
   }
-  try {
-    await leaveSharedCollection(id);
-  } catch (err) {
-    console.error('[file-tree] leave shared folder failed', id, err);
-    pushToast(tUi('sharing.leave.failed'), { variant: 'error' });
-  }
+  await runOnce(
+    `leave:${id}`,
+    tUi('sharing.leave.running'),
+    () => leaveSharedCollection(id),
+    () => tUi('sharing.leave.failed')
+  );
 }
 
 export async function stopSharing(id: string): Promise<void> {
@@ -126,10 +183,10 @@ export async function stopSharing(id: string): Promise<void> {
   ) {
     return;
   }
-  try {
-    await stopSharingCollection(id);
-  } catch (err) {
-    console.error('[file-tree] stop sharing failed', id, err);
-    pushToast(tUi('sharing.stop.failed'), { variant: 'error' });
-  }
+  await runOnce(
+    `stop:${id}`,
+    tUi('sharing.stop.running'),
+    () => stopSharingCollection(id),
+    () => tUi('sharing.stop.failed')
+  );
 }

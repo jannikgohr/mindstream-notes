@@ -46,13 +46,15 @@ vi.mock('$lib/settings/store.svelte', () => ({
   getSettingValue: (key: string) => getSettingValue(key)
 }));
 
-vi.mock('$lib/components/toast.svelte', () => ({
+vi.mock('$lib/components/toast.svelte', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/components/toast.svelte')>()),
   pushToast: (message: string) => pushToast(message)
 }));
 vi.mock('$lib/settings/i18n.svelte', () => ({ tUi: (key: string) => key }));
 
 const { HISTORY_IDLE_DEFAULT_S, createHistoryCapture, historyIdleMs } =
   await import('./capture-scheduler');
+const { toasts } = await import('$lib/components/toast.svelte');
 
 function make(overrides: Partial<Parameters<typeof createHistoryCapture>[0]>) {
   return createHistoryCapture({
@@ -389,6 +391,28 @@ describe('captureThenClear', () => {
       expect(history.dirty).toBe(true);
     }
   );
+
+  it('says that it is still saving the version of a large note', async () => {
+    const { log, run } = editor();
+    let stored = (_kept: boolean) => {};
+    captureCurrentNoteVersion.mockReturnValue(
+      new Promise((resolve) => (stored = resolve))
+    );
+    const cleared = run();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(toasts.items).toEqual([]);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(toasts.items.map((toast) => toast.message)).toEqual([
+      'history.clear.running'
+    ]);
+    expect(log).toEqual(['save']);
+
+    stored(true);
+    await cleared;
+    await vi.advanceTimersByTimeAsync(200);
+    expect(toasts.items).toEqual([]);
+    expect(log).toEqual(['save', 'clear strokes']);
+  });
 
   it('keeps what came in while the version was stored', async () => {
     const { log, state, run } = editor();

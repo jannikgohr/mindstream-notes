@@ -21,6 +21,8 @@
   import { loadLinksAround, loadNoteLinks } from '$lib/notes/note-relations';
   import { tUi } from '$lib/settings/i18n.svelte';
   import { loadTree, tree } from '$lib/stores/tree.svelte';
+  import { notesUnread, pullProgress } from '$lib/sync/pull-progress.svelte';
+  import PullFailed from '$lib/sync/PullFailed.svelte';
   import {
     DEFAULT_FORCES,
     startLayoutWorker,
@@ -1107,12 +1109,19 @@
           onRetry={() => void loadTree()}
           busy={tree.loading}
         />
+      {:else if tree.ready && pullProgress.failed}
+        <PullFailed
+          class="pointer-events-auto max-w-xs items-center text-center"
+        />
       {:else if tree.ready}
+        {@const unread = notesUnread()}
         <EmptyState
           class="pointer-events-auto max-w-xs"
-          title={tUi('graph.empty')}
-          message={tUi('graph.empty.hint')}
-          actions={[{ label: tUi('fileTree.newNote'), run: createNote }]}
+          title={unread === null ? tUi('graph.empty') : undefined}
+          message={unread ?? tUi('graph.empty.hint')}
+          actions={unread === null
+            ? [{ label: tUi('fileTree.newNote'), run: createNote }]
+            : []}
         />
       {/if}
     </div>

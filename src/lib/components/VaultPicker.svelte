@@ -146,7 +146,7 @@
       created = (await createProfile(name.trim())).id;
       name = '';
       creating = false;
-      await refresh();
+      await refresh(true);
     } catch (cause) {
       error = toErrorMessage(cause);
     } finally {
@@ -257,7 +257,7 @@
         onclick={() => refresh()}>{tUi('vault.windows.retry')}</button
       >
     {/if}
-    {#if loading}
+    {#if loading && vaults.length === 0}
       <p class="mt-4 text-sm" role="status">{tUi('vault.windows.checking')}</p>
     {:else}
       <div class="my-4 flex flex-col gap-2">

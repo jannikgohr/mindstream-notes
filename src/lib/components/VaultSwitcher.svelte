@@ -461,25 +461,15 @@
     busy = true;
     try {
       const profile = await createProfile(name);
+      creating = false;
+      newName = '';
+      await loadProfiles();
+      busy = false;
       if (windows.view.supervised) {
-        creating = false;
-        newName = '';
-        await loadProfiles();
-        busy = false;
         await selectProfile(profile.id, profile.name);
-      } else if (import.meta.env.DEV) {
-        // Dev can't relaunch into the new vault (see finishSwitch), so
-        // instead of a dead-end switch prompt we just refresh the list
-        // and keep the menu open — the new vault appears immediately and
-        // the user can switch when they next restart.
-        creating = false;
-        newName = '';
-        await loadProfiles();
-        busy = false;
-      } else {
-        // Packaged: switch into the new vault, which re-confirms and
-        // relaunches.
-        busy = false;
+      } else if (!import.meta.env.DEV) {
+        // Dev can't relaunch into the new vault (see finishSwitch), so there
+        // the new vault only shows up in the list.
         await confirmAndSwitch(profile.id, profile.name);
       }
     } catch (err) {

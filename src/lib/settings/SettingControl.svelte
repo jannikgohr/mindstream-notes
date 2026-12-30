@@ -14,6 +14,7 @@
    */
   import { onDestroy, type Component } from 'svelte';
   import { CircleHelp, Eye, EyeOff, Loader2 } from '@lucide/svelte';
+  import { waitSign } from '$lib/wait-sign.svelte';
   import { tooltip } from '$lib/actions/tooltip';
   import { pushToast } from '$lib/components/toast.svelte';
   import FieldError from '$lib/components/FieldError.svelte';
@@ -33,7 +34,7 @@
     SETTING_ACTIONS
   } from './registry.svelte';
   import { tDescription, tLabel, tUi, tUiFormat, tValue } from './i18n.svelte';
-  import { notesUnread } from '$lib/stores/tree.svelte';
+  import { notesUnread } from '$lib/sync/pull-progress.svelte';
   import { trashPaused } from '$lib/trash/notice.svelte';
   import { TRASH_RETENTION } from '$lib/trash/setting';
   import SettingSelect from './SettingSelect.svelte';
@@ -89,6 +90,7 @@
     setting.resettable !== false && isModified(setting.id)
   );
   const pending = $derived(isPending(setting.id));
+  const pendingSign = waitSign(() => pending);
   /** What is being typed into a text field. Saved when the field is left. */
   let textDraft = $state<string | null>(null);
   const warning = $derived(
@@ -380,9 +382,9 @@
   <div
     class="flex items-center gap-2 pt-0.5"
     class:hidden={setting.type === 'custom' ||
-      (setting.type === 'radio' && !pending)}
+      (setting.type === 'radio' && !pendingSign.shown)}
   >
-    {#if pending}
+    {#if pendingSign.shown}
       <Loader2
         class="size-3.5 animate-spin text-muted-foreground"
         aria-label={tUi('saving')}

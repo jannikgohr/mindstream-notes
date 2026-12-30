@@ -82,7 +82,6 @@ import {
   moveNoteTo,
   normalizeTagPath,
   purgeMany,
-  purgeCollection,
   removeNoteTag,
   renameCollection,
   renameNote,
@@ -608,13 +607,6 @@ describe('collection mutations', () => {
       { kind: 'folder', id: 'coll_1' }
     ]);
     expect(updateCollectionMock).not.toHaveBeenCalled();
-  });
-
-  it('purgeCollection deletes via the api', async () => {
-    await purgeCollection('coll_1');
-    expect(purgeManyMock).toHaveBeenCalledWith([
-      { kind: 'folder', id: 'coll_1' }
-    ]);
   });
 });
 

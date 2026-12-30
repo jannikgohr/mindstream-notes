@@ -30,8 +30,6 @@ const h = vi.hoisted(() => ({
   moveCollectionTo: vi.fn(() => Promise.resolve()),
   restoreNote: vi.fn(() => Promise.resolve()),
   restoreCollection: vi.fn(() => Promise.resolve()),
-  purgeNote: vi.fn(() => Promise.resolve()),
-  purgeCollection: vi.fn(() => Promise.resolve()),
   trashNote: vi.fn(() => Promise.resolve()),
   trashCollection: vi.fn(() => Promise.resolve()),
   restoreMany: vi.fn(() => Promise.resolve()),
@@ -72,8 +70,6 @@ vi.mock('$lib/stores/tree.svelte', async (orig) => ({
   moveCollectionTo: h.moveCollectionTo,
   restoreNote: h.restoreNote,
   restoreCollection: h.restoreCollection,
-  purgeNote: h.purgeNote,
-  purgeCollection: h.purgeCollection,
   trashNote: h.trashNote,
   trashCollection: h.trashCollection,
   restoreMany: h.restoreMany,
@@ -306,6 +302,22 @@ describe('converting a Markdown note', () => {
     expect(h.convertMarkdownNote).toHaveBeenCalledWith('n1', false);
     expect(h.pushToast.mock.calls[0][0]).toMatch(/^Couldn't convert “Trip”: ./);
   });
+
+  it('converts once when it is asked for again meanwhile', async () => {
+    tree.notesById = { n1: note({ folio: true }) };
+    let converted = () => {};
+    h.convertMarkdownNote
+      .mockClear()
+      .mockReturnValueOnce(
+        new Promise<void>((resolve) => (converted = resolve))
+      );
+    const { menuItemsForTarget } = createMenuBuilder(context());
+    const items = await menuItemsForTarget({ kind: 'note', id: 'n1' });
+    find(items, 'Convert to classic note').onSelect!();
+    find(items, 'Convert to classic note').onSelect!();
+    expect(h.convertMarkdownNote).toHaveBeenCalledOnce();
+    converted();
+  });
 });
 
 describe('note actions (trash)', () => {
@@ -342,7 +354,7 @@ describe('note actions (trash)', () => {
 
     await find(items, 'Delete permanently').onSelect!();
     expect(h.confirm).toHaveBeenCalledOnce();
-    expect(h.purgeNote).toHaveBeenCalledWith('n1');
+    expect(h.purgeMany).toHaveBeenCalledWith([{ kind: 'note', id: 'n1' }]);
   });
 
   it('does not purge when the confirm is declined', async () => {
@@ -354,7 +366,7 @@ describe('note actions (trash)', () => {
     const items = await menuItemsForTarget({ kind: 'note', id: 'n1' });
 
     await find(items, 'Delete permanently').onSelect!();
-    expect(h.purgeNote).not.toHaveBeenCalled();
+    expect(h.purgeMany).not.toHaveBeenCalled();
   });
 });
 
@@ -434,7 +446,7 @@ describe('folder actions (trash)', () => {
     find(items, 'Restore').onSelect!();
     expect(h.restoreCollection).toHaveBeenCalledWith('f1');
     await find(items, 'Delete permanently').onSelect!();
-    expect(h.purgeCollection).toHaveBeenCalledWith('f1');
+    expect(h.purgeMany).toHaveBeenCalledWith([{ kind: 'folder', id: 'f1' }]);
   });
 });
 

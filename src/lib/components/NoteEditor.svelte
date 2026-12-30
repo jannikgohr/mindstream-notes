@@ -134,6 +134,7 @@
     type EditorListener
   } from '$lib/hotkeys/bus.svelte';
   import { i18n, tUi, tUiFormat } from '$lib/settings/i18n.svelte';
+  import { waitSign } from '$lib/wait-sign.svelte';
   import FindBar from './FindBar.svelte';
   import EditorToolbar from './editor-toolbar/EditorToolbar.svelte';
   import MobileEditorToolbar from './editor-toolbar/MobileEditorToolbar.svelte';
@@ -298,6 +299,9 @@
   let collabOnline = $state(false);
   let collabConfigured = $state(false);
   let loading = $state(true);
+  /** The note is on screen. Its live room can still be on the way. */
+  let mounted = $state(false);
+  const loadingSign = waitSign(() => loading && !mounted);
   let savingState = $state<'idle' | 'pending' | 'saving' | 'saved' | 'error'>(
     'idle'
   );
@@ -771,6 +775,7 @@
       };
       localYDoc.on('update', yDocUpdateHandler);
       saveReady = true;
+      mounted = true;
 
       const savedUndo = await retainedUndo;
       if (!host || !crepe) return;
@@ -1813,9 +1818,10 @@
     bind:this={editorRegionEl}
     class="relative min-h-0 w-full flex-1 overflow-hidden"
   >
-    {#if loading}
+    {#if loadingSign.shown}
       <p
-        class="absolute left-0 top-0 z-10 px-6 py-4 text-sm text-muted-foreground"
+        class="absolute inset-0 z-10 bg-background px-6 py-4 text-sm text-muted-foreground"
+        role="status"
       >
         {tUi('editor.markdown.loading')}
       </p>
