@@ -205,8 +205,8 @@ fn passes_spent(kind: &str, scope: Option<&str>) {
 enum Batch {
     /// Not at all. A batch of folders can swap two folders' places, and
     /// half of it would leave other devices a cycle. A batch cut for size
-    /// holds back the part that met the revision, or the item too large on
-    /// its own, and every part after it.
+    /// holds back the part that met the revision, a move's included, or the
+    /// item too large on its own, and every part after it.
     Whole,
     /// Without the items the server names. Every other item goes up at once.
     Split,
@@ -417,6 +417,10 @@ async fn commit(
                         "[sync] a move met a change on the server; it waits a sync: {conflict}"
                     );
                     moves_wait = true;
+                    // The folders after it may be in one that waits now.
+                    if batch == Batch::Whole {
+                        break 'parts;
+                    }
                 }
                 Err(EtebaseError::Conflict(conflict)) => {
                     log::warn!("[sync] {doing} met a newer revision: {conflict}");
@@ -482,6 +486,8 @@ async fn request(
     {
         if sources.is_empty() {
             tests::committing();
+        } else {
+            tests::moving();
         }
         let deletes = sources.iter().flat_map(|(_, list)| list.iter().copied());
         let all: Vec<&Item> = items.iter().copied().chain(deletes).collect();
@@ -1053,7 +1059,17 @@ async fn folders_pass(
         .filter(|(_, row)| row.etebase_uid.is_none())
         .map(|(index, row)| (index, row.id.as_str()))
         .collect();
-    let (mut origins, skip) = origins(db, sources, "collections", &new).await?;
+    let (mut origins, mut skip) = origins(db, sources, "collections", &new).await?;
+    // The folders in one that waits wait with it. A folder comes after the
+    // ones above it (`load_unpushed_folders`).
+    let mut waiting: HashSet<&str> = skip.iter().map(|&i| rows[i].id.as_str()).collect();
+    for (index, row) in rows.iter().enumerate() {
+        let parent = row.parent_collection_id.as_deref();
+        if parent.is_some_and(|parent| waiting.contains(parent)) {
+            waiting.insert(&row.id);
+            skip.insert(index);
+        }
+    }
 
     let mut prepared: Vec<(usize, Item)> = Vec::with_capacity(rows.len());
     for (index, row) in rows.iter().enumerate() {

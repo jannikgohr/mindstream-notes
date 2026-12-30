@@ -168,6 +168,18 @@ fn parents_first(c: &Connection, rows: &mut [UnpushedFolder]) -> AppResult<()> {
     Ok(())
 }
 
+/// Whether the folder of a note has yet to go up in the note's space. The
+/// folders go up first, so it was held back, and the note waits with it:
+/// another device would leave the note at the top of the space for good.
+fn in_unsent_folder() -> String {
+    format!(
+        "EXISTS(SELECT 1 FROM collections p
+                 WHERE p.id = notes.parent_collection_id AND p.space_id = notes.space_id
+                   AND p.rev > p.pushed_rev AND NOT {})",
+        has_live_sql("folder", "p.id")
+    )
+}
+
 pub(super) fn load_unpushed_notes(db: &Db, scope: Option<&str>) -> AppResult<Vec<UnpushedNote>> {
     // A note's tags have to be the ones it had when it was read: a tags state
     // made from later ones would give a tag an insertion besides its own.
@@ -217,9 +229,11 @@ fn unpushed_note_rows(c: &Connection, scope: Option<&str>) -> AppResult<Vec<Unpu
                 plugin_data_state, payload_schema
          FROM notes WHERE rev > pushed_rev AND claim = 'home'
            AND NOT {}
+           AND NOT {}
            AND space_id = ?1",
         live_uid_sql("note", "notes.id"),
-        in_waiting_folder("notes.parent_collection_id")
+        in_waiting_folder("notes.parent_collection_id"),
+        in_unsent_folder()
     ))?;
     let rows = stmt.query_map(params![spaces::id(scope)], |r| {
         Ok(UnpushedNote {

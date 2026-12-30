@@ -296,9 +296,12 @@ reaches the server stays out of closures: pages are walked with
   heavier than the heaviest that went up (`push::Room`, never stored).
   Folders go up parents first, as they stand on the device, so the server
   holds a tree after each part. A folder batch cut this way holds back the
-  part that meets a conflict and every part after it, a move that meets a
-  change holds back every later move of its batch, and a folder too large
-  on its own stops its space's push as before. A later move or trash so
+  part that meets a conflict, a move's included, and every part after it, and
+  a folder too large on its own stops its space's push as before. A folder
+  that waits keeps back the folders and notes in it: another device would
+  leave them at the top of the space, and the folder's own item, once it
+  comes, does not bring them back in. Among notes, a move that meets a change
+  holds back every later move of its batch. A later move or trash so
   stands, and the push never builds a revision from anything but the local
   rows. A delete, or a move into a folder this device does not have yet,
   keeps its row back for the next pull. Each kind gets four passes; past
