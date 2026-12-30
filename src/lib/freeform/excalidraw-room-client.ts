@@ -241,6 +241,18 @@ export class ExcalidrawRoomClient {
   }
 }
 
+/** The elements by index, and by id for the same index, as Excalidraw sorts
+ *  them. Unchanged if any has none. */
+export function inIndexOrder(
+  elements: readonly ExcalidrawElement[]
+): readonly ExcalidrawElement[] {
+  if (!elements.every((el) => el.index)) return elements;
+  return [...elements].sort((a, b) => {
+    if (a.index === b.index) return a.id < b.id ? -1 : 1;
+    return a.index! < b.index! ? -1 : 1;
+  });
+}
+
 /**
  * Element-version reconciliation. Same shape as upstream Excalidraw's
  * reconcileElements: pick the element with the higher (version,
@@ -266,12 +278,7 @@ export function reconcileElements(
   for (const local of localElements) {
     if (!seen.has(local.id)) merged.push(local);
   }
-  // Scenes from before Excalidraw had indexes keep the remote order.
-  if (!merged.every((el) => el.index)) return merged;
-  return merged.sort((a, b) => {
-    if (a.index === b.index) return a.id < b.id ? -1 : 1;
-    return a.index! < b.index! ? -1 : 1;
-  });
+  return inIndexOrder(merged);
 }
 
 function shouldKeepLocal(

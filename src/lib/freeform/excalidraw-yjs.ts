@@ -41,7 +41,7 @@ import {
   type PersistedFileRef
 } from './excalidraw-files';
 import { withoutGeneratedHtml } from './embed-policy';
-import { reconcileElements } from './excalidraw-room-client';
+import { inIndexOrder, reconcileElements } from './excalidraw-room-client';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
 import { CaptureUpdateAction } from '@excalidraw/excalidraw';
 
@@ -198,7 +198,9 @@ export function readSceneFromYDoc(yDoc: Y.Doc): ExcalidrawSceneSnapshot {
   }
 
   return {
-    elements,
+    // Two devices that restack apart leave one of their two orders here, but
+    // the index of every element they moved.
+    elements: inIndexOrder(elements),
     appState: cloneJson(
       (meta.get('appState') as Partial<PersistedAppState> | undefined) ?? {}
     ),

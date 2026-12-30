@@ -470,3 +470,68 @@ describe('a change that waits to be written', () => {
     expect(stored(drawing.yDoc)).toEqual(['1@1', '3@1']);
   });
 });
+
+describe('a drawing whose order two devices changed apart', () => {
+  type Shape = [id: string, index?: string];
+  /** Writes the shapes in the order given, like the last write of a device. */
+  function write(yDoc: Y.Doc, shapes: Shape[]) {
+    yDoc.getMap('excalidraw:scene').set(
+      'elementOrder',
+      shapes.map(([id]) => id)
+    );
+    const elements = yDoc.getMap<object>('excalidraw:elements');
+    for (const [id, index] of shapes) {
+      const known = elements.get(id) as { index?: string } | undefined;
+      if (!known || known.index !== index) elements.set(id, { id, index });
+    }
+  }
+  const orderIn = (yDoc: Y.Doc) =>
+    readSceneFromYDoc(yDoc).elements.map((el) => el.id);
+
+  /** The order each of two devices reads after they synced their changes. */
+  function merged(start: Shape[], here: Shape[], there: Shape[]) {
+    const devices = [here, there].map((shapes, i) => {
+      const yDoc = new Y.Doc();
+      const origin = new Y.Doc();
+      origin.clientID = 1;
+      write(origin, start);
+      Y.applyUpdate(yDoc, Y.encodeStateAsUpdate(origin));
+      yDoc.clientID = 2 + i;
+      write(yDoc, shapes);
+      return yDoc;
+    });
+    const updates = devices.map((yDoc) => Y.encodeStateAsUpdate(yDoc));
+    Y.applyUpdate(devices[0], updates[1]);
+    Y.applyUpdate(devices[1], updates[0]);
+    return devices.map(orderIn);
+  }
+
+  // Yjs keeps one of the two stored orders, so each side has to win once.
+  it('shows the shape brought to the front there, on both devices', () => {
+    const start: Shape[] = [
+      ['a', 'a1'],
+      ['b', 'a2'],
+      ['c', 'a3']
+    ];
+    const front: Shape[] = [start[1], start[2], ['a', 'a4']];
+    const back: Shape[] = [['c', 'a0'], start[0], start[1]];
+    const both = ['c', 'b', 'a'];
+    expect(merged(start, front, back)).toEqual([both, both]);
+    expect(merged(start, back, front)).toEqual([both, both]);
+  });
+
+  it('orders two shapes with the same index by id, on both devices', () => {
+    const start: Shape[] = [['m', 'a1']];
+    const here: Shape[] = [...start, ['z', 'a2']];
+    const there: Shape[] = [...start, ['b', 'a2']];
+    const both = ['m', 'b', 'z'];
+    expect(merged(start, here, there)).toEqual([both, both]);
+    expect(merged(start, there, here)).toEqual([both, both]);
+  });
+
+  it('keeps the stored order when a shape has no index', () => {
+    const yDoc = new Y.Doc();
+    write(yDoc, [['b', 'a2'], ['c'], ['a', 'a1']]);
+    expect(orderIn(yDoc)).toEqual(['b', 'c', 'a']);
+  });
+});
