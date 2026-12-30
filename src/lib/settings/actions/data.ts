@@ -23,6 +23,7 @@ import {
   importRestore,
   isTauri,
   openDataFolder,
+  openLogFolder,
   pickExportDir,
   trashCounts
 } from '$lib/api';
@@ -47,19 +48,40 @@ import { openImportDialog } from '$lib/components/import-notes-dialog.svelte';
 import { tUi, tUiCount, tUiFormat } from '../i18n.svelte';
 import { toErrorMessage } from '$lib/api/errors';
 
+type DataAction =
+  | 'data.openFolder'
+  | 'about.openLogFolder'
+  | 'data.emptyTrash'
+  | 'data.backupNow'
+  | 'data.exportVault'
+  | 'data.import';
+
+function alertFailure(action: DataAction, cause: unknown): Promise<void> {
+  return alert({
+    title: tUi(`${action}.failed.title`),
+    message: tUi(`${action}.failed.message`).replace(
+      '{error}',
+      toErrorMessage(cause)
+    ),
+    problem: { cause, at: Date.now() }
+  });
+}
+
 export const DATA_ACTIONS: Record<string, () => void | Promise<void>> = {
   'open-data-folder': async () => {
     try {
       await openDataFolder();
     } catch (err) {
       console.error('[settings] open-data-folder failed', err);
-      await alert({
-        title: tUi('data.openFolder.failed.title'),
-        message: tUi('data.openFolder.failed.message').replace(
-          '{error}',
-          toErrorMessage(err)
-        )
-      });
+      await alertFailure('data.openFolder', err);
+    }
+  },
+  'open-log-folder': async () => {
+    try {
+      await openLogFolder();
+    } catch (err) {
+      console.error('[settings] open-log-folder failed', err);
+      await alertFailure('about.openLogFolder', err);
     }
   },
   'empty-trash': async () => {
@@ -72,13 +94,7 @@ export const DATA_ACTIONS: Record<string, () => void | Promise<void>> = {
       counts = await trashCounts();
     } catch (err) {
       console.error('[settings] trash_counts failed', err);
-      await alert({
-        title: tUi('data.emptyTrash.failed.title'),
-        message: tUi('data.emptyTrash.failed.message').replace(
-          '{error}',
-          toErrorMessage(err)
-        )
-      });
+      await alertFailure('data.emptyTrash', err);
       return;
     }
     if (counts.notes === 0 && counts.folders === 0) {
@@ -105,13 +121,7 @@ export const DATA_ACTIONS: Record<string, () => void | Promise<void>> = {
       await emptyTrashStore();
     } catch (err) {
       console.error('[settings] empty_trash failed', err);
-      await alert({
-        title: tUi('data.emptyTrash.failed.title'),
-        message: tUi('data.emptyTrash.failed.message').replace(
-          '{error}',
-          toErrorMessage(err)
-        )
-      });
+      await alertFailure('data.emptyTrash', err);
     }
   },
   'backup-now': async () => {
@@ -127,13 +137,7 @@ export const DATA_ACTIONS: Record<string, () => void | Promise<void>> = {
       await showBackupResult(report);
     } catch (err) {
       console.error('[settings] backup-now failed', err);
-      await alert({
-        title: tUi('data.backupNow.failed.title'),
-        message: tUi('data.backupNow.failed.message').replace(
-          '{error}',
-          toErrorMessage(err)
-        )
-      });
+      await alertFailure('data.backupNow', err);
     }
   },
   'export-vault': async () => {
@@ -154,13 +158,7 @@ export const DATA_ACTIONS: Record<string, () => void | Promise<void>> = {
       }
     } catch (err) {
       console.error('[settings] export-vault picker failed', err);
-      await alert({
-        title: tUi('data.exportVault.failed.title'),
-        message: tUi('data.exportVault.failed.message').replace(
-          '{error}',
-          toErrorMessage(err)
-        )
-      });
+      await alertFailure('data.exportVault', err);
       return;
     }
     if ((folderExport && !root) || browserFile === null) {
@@ -198,13 +196,7 @@ export const DATA_ACTIONS: Record<string, () => void | Promise<void>> = {
       // Failed before the stream took the picked file over: discard it here.
       await browserFile?.abort();
       console.error('[settings] export-vault failed', err);
-      await alert({
-        title: tUi('data.exportVault.failed.title'),
-        message: tUi('data.exportVault.failed.message').replace(
-          '{error}',
-          toErrorMessage(err)
-        )
-      });
+      await alertFailure('data.exportVault', err);
     }
   },
   'import-notes': async () => {
@@ -234,13 +226,7 @@ export const DATA_ACTIONS: Record<string, () => void | Promise<void>> = {
       preview = await importBegin();
     } catch (err) {
       console.error('[settings] import_begin failed', err);
-      await alert({
-        title: tUi('data.import.failed.title'),
-        message: tUi('data.import.failed.message').replace(
-          '{error}',
-          toErrorMessage(err)
-        )
-      });
+      await alertFailure('data.import', err);
       return;
     }
     if (preview === null) {
@@ -262,13 +248,7 @@ export const DATA_ACTIONS: Record<string, () => void | Promise<void>> = {
         await showMergeResult(report);
       } catch (err) {
         console.error('[settings] import_merge failed', err);
-        await alert({
-          title: tUi('data.import.failed.title'),
-          message: tUi('data.import.failed.message').replace(
-            '{error}',
-            toErrorMessage(err)
-          )
-        });
+        await alertFailure('data.import', err);
       }
       return;
     }
@@ -344,13 +324,7 @@ export const DATA_ACTIONS: Record<string, () => void | Promise<void>> = {
     } catch (err) {
       done();
       console.error('[settings] import_restore failed', err);
-      await alert({
-        title: tUi('data.import.failed.title'),
-        message: tUi('data.import.failed.message').replace(
-          '{error}',
-          toErrorMessage(err)
-        )
-      });
+      await alertFailure('data.import', err);
     }
   },
   'clear-cache': () => {

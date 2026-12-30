@@ -328,7 +328,7 @@
     setNoteStatus(noteId, {
       collabConfigured,
       collabOnline,
-      savingState: error ? 'error' : loading ? 'idle' : savingState,
+      savingState: error || loading ? 'idle' : savingState,
       isTrashed,
       // View-only share scope isn't enforced in the PDF viewer yet.
       readOnly: false
@@ -1255,6 +1255,7 @@
   $effect(() => saveScheduler.subscribeSuspend());
 
   const saveScheduler = createSaveScheduler({
+    noteId: () => noteId,
     canSave: () => !isTrashed && saveReady && !!yDoc,
     checkpoint: () => {
       if (yDoc && !isTrashed) checkpointBrowserDocument(noteId, yDoc);

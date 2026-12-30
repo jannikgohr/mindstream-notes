@@ -1,5 +1,6 @@
 import type { Component } from 'svelte';
 import type { UserKey } from '$lib/api/sharing';
+import type { Problem } from '$lib/error-details';
 
 export type NotificationKind =
   | 'update'
@@ -7,7 +8,9 @@ export type NotificationKind =
   | 'generic'
   | 'account'
   | 'sync-offline'
+  | 'sync-failed'
   | 'session-ended'
+  | 'save-failed'
   | 'sync-limit'
   | 'sync-format'
   | 'sync-protocol'
@@ -23,6 +26,20 @@ export interface AppNotification<TData = unknown> {
   createdAt: number;
   data: TData;
   onOpen?: () => void | Promise<void>;
+  /** The label of the button that runs `onOpen`. Without one the whole card
+   *  is the button. */
+  action?: string;
+  /** `onOpen` tries again. The list stays open to show how that went. */
+  retry?: boolean;
+  /** `onOpen` leads to the account page, which lists the notice itself. */
+  opensAccount?: boolean;
+  /** The shared folder it is about, which the file list marks. */
+  folderId?: string;
+  /** The error it tells of. Adds a button that copies the details. */
+  problem?: Omit<Problem, 'message'>;
+  /** Asks before what the notice holds is given up. Without one the notice
+   *  is only hidden. */
+  onDismiss?: () => void | Promise<void>;
   /** The user dismissed it. Set only through `dismissNotification`. */
   dismissed?: boolean;
   /**

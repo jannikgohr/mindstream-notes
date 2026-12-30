@@ -2,7 +2,8 @@
   /**
    * Icon-only status chips rendered in editor chrome. Desktop dockview
    * passes the active note id for each tab group; mobile passes the
-   * single open note id. Tooltips are translated via `tUi()`.
+   * single open note id. Tooltips are translated via `tUi()`. Only a save
+   * that failed says so in words, as a button that tells why.
    *
    * Mounted into dockview's plain-DOM `PopoutHeaderAction` element via
    * Svelte 5's `mount()` — see dockview-popout-action.ts.
@@ -23,7 +24,8 @@
   } from '@lucide/svelte';
   import { tooltip } from '$lib/actions/tooltip';
   import { tUi } from '$lib/settings/i18n.svelte';
-  import { getNoteStatus } from '$lib/stores/note-status.svelte';
+  import { explainSaveFailure } from '$lib/notes/save-failures';
+  import { getNoteStatus, saveFailures } from '$lib/stores/note-status.svelte';
 
   interface Props {
     noteId?: string | null;
@@ -36,6 +38,7 @@
   // the EMPTY constant, both of which are plain objects whose field
   // reads Svelte 5 tracks under the runes.
   const status = $derived(getNoteStatus(noteId));
+  const failed = $derived(noteId && saveFailures[noteId] ? noteId : null);
 </script>
 
 <div class="flex items-center gap-1.5 px-1 text-muted-foreground">
@@ -80,6 +83,21 @@
     >
       <Eye class="size-3.5" aria-hidden="true" />
     </span>
+  {:else if failed}
+    <!-- Up through the next tries, until one of them is saved. -->
+    <button
+      type="button"
+      class="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium whitespace-nowrap text-destructive hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      use:tooltip={tUi('editor.saveFailed.why')}
+      onclick={() => void explainSaveFailure(failed)}
+    >
+      {#if status.savingState === 'saving'}
+        <Loader2 class="size-3.5 animate-spin" aria-hidden="true" />
+      {:else}
+        <AlertCircle class="size-3.5" aria-hidden="true" />
+      {/if}
+      {tUi('editor.status.error')}
+    </button>
   {:else if status.savingState === 'saving'}
     <span
       class="inline-flex"

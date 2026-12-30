@@ -46,12 +46,30 @@ const EMPTY: NoteStatus = {
 
 export const noteStatus = $state<Record<string, NoteStatus>>({});
 
+/** Why the last save of a note failed, until one goes through. */
+export interface SaveFailure {
+  error: unknown;
+  at: number;
+  retry: () => Promise<void>;
+}
+
+export const saveFailures = $state<Record<string, SaveFailure>>({});
+
+export function setSaveFailure(noteId: string, failure: SaveFailure) {
+  saveFailures[noteId] = failure;
+}
+
+export function clearSaveFailure(noteId: string) {
+  delete saveFailures[noteId];
+}
+
 export function setNoteStatus(noteId: string, status: NoteStatus) {
   noteStatus[noteId] = status;
 }
 
 export function clearNoteStatus(noteId: string) {
   delete noteStatus[noteId];
+  clearSaveFailure(noteId);
 }
 
 /** Read the status for a note id, returning a constant empty

@@ -38,7 +38,7 @@ use crate::db::{Db, UNSENT_CHANGE};
 use crate::error::{CommandError, CommandErrorCode, CommandResult};
 
 use super::feed::FeedLink;
-use super::{catch_blocking_panic, preflight_reachable, SyncCompletedEvent};
+use super::{catch_blocking_panic, preflight_reachable, server, SyncCompletedEvent};
 
 /// Default tick interval (seconds) before the JS side hydrates the
 /// schedule from settings. 30s matches the previous JS `'live'`
@@ -211,6 +211,7 @@ pub fn spawn(app: AppHandle) {
                 let _guard = scheduler.acquire_in_flight().await;
                 if let Err(err) = tick(&app).await {
                     log::warn!("[sync-scheduler] tick failed: {err}");
+                    announce_failed(&app, &err);
                 }
             }
             if for_changes {
@@ -228,6 +229,31 @@ pub fn spawn(app: AppHandle) {
             }
         }
     });
+}
+
+/// Whether the sync itself told the UI why it stopped, see
+/// [`super::run_session`].
+fn already_announced(err: &CommandError) -> bool {
+    matches!(
+        err.reason.as_deref(),
+        Some(
+            server::REASON_SERVER_TOO_OLD
+                | server::REASON_SERVER_TOO_NEW
+                | etebase::refusal::SESSION_ENDED
+        )
+    )
+}
+
+/// Tell the UI that a sync nobody was waiting for failed. A sync the user
+/// asked for answers them itself.
+fn announce_failed(app: &AppHandle, err: &CommandError) {
+    if already_announced(err) {
+        return;
+    }
+    let event_name = AppEvent::SyncFailed.as_str();
+    if let Err(e) = app.emit(event_name, err) {
+        log::warn!("[sync-scheduler] failed to emit {event_name}: {e}");
+    }
 }
 
 async fn changes_to_send(app: &AppHandle) -> bool {
@@ -253,7 +279,7 @@ async fn changes_to_send(app: &AppHandle) -> bool {
 /// same payload schema as the manual command, so JS subscribers see
 /// no difference between scheduler-triggered and user-triggered
 /// syncs.
-async fn tick(app: &AppHandle) -> Result<(), String> {
+async fn tick(app: &AppHandle) -> CommandResult<()> {
     // An import holds the database's write lock until it ends. The next tick
     // syncs what it brought in.
     if app
@@ -296,11 +322,16 @@ async fn tick(app: &AppHandle) -> Result<(), String> {
                 .map_err(|e| format!("restore session: {e}"))?
                 .ok_or_else(|| "not signed in".to_string())?;
             let db = app_for_blocking.state::<Db>();
-            super::run_session(&app_for_blocking, &db, &account, &sign_in).map_err(|e| e.message)
+            Ok(super::run_session(
+                &app_for_blocking,
+                &db,
+                &account,
+                &sign_in,
+            ))
         })
     })
     .await
-    .map_err(|e| format!("sync task: {e}"))??;
+    .map_err(|e| format!("sync task: {e}"))???;
     scheduler.set_server_reached(delta.is_some());
     // The server went away between two syncs. The UI has been told, and
     // the next tick asks with the probe.
@@ -496,6 +527,22 @@ mod tests {
         let started = Instant::now();
         assert!(scheduler.next_sync(started + HOUR, Some(&changes)).await);
         assert_eq!(started.elapsed(), SETTLE);
+    }
+
+    #[test]
+    fn only_failures_nobody_told_the_ui_of_are_announced() {
+        for reason in [
+            "server_protocol_too_old",
+            "server_protocol_too_new",
+            etebase::refusal::SESSION_ENDED,
+        ] {
+            assert!(already_announced(&CommandError::refused(reason, "")));
+        }
+        assert!(!already_announced(&CommandError::refused(
+            "server_failed",
+            ""
+        )));
+        assert!(!already_announced(&"not signed in".into()));
     }
 
     #[test]

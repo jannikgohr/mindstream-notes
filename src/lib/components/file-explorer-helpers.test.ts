@@ -6,7 +6,7 @@ import {
   draftKindToNoteKind,
   emptyStateMessageForSource,
   folderIds,
-  foldersAboveNote,
+  foldersAbove,
   itemFromSelectionKey,
   mergeSelection,
   nodeKey,
@@ -113,10 +113,13 @@ describe('selection helpers', () => {
     ]);
   });
 
-  it('finds the folders above a note', () => {
-    expect(foldersAboveNote(treeNodes, 'b1')).toEqual(['a', 'b']);
-    expect(foldersAboveNote(treeNodes, 'root')).toEqual([]);
-    expect(foldersAboveNote(treeNodes, 'missing')).toBeNull();
+  it('finds the folders above an item', () => {
+    const above = (kind: 'note' | 'folder', id: string) =>
+      foldersAbove(treeNodes, { kind, id });
+    expect(above('note', 'b1')).toEqual(['a', 'b']);
+    expect(above('note', 'root')).toEqual([]);
+    expect(above('folder', 'b')).toEqual(['a']);
+    expect(above('note', 'b')).toBeNull();
     expect(folderIds(treeNodes)).toEqual(['a', 'b']);
   });
 

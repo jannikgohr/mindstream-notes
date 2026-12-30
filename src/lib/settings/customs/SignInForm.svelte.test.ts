@@ -16,6 +16,11 @@ import { SvelteMap } from 'svelte/reactivity';
 import { CommandErrorCode } from '$lib/api/core';
 import type { ServerCheckResult } from '$lib/api/auth.svelte';
 
+// See FileExplorer.svelte.test.ts.
+Object.defineProperty(Comment, Symbol.hasInstance, {
+  value: (node: unknown) => (node as Node | null)?.nodeType === 8
+});
+
 const etebaseLogin = vi.fn();
 const etebaseLogout = vi.fn();
 const upsertNotification = vi.fn();
@@ -49,6 +54,7 @@ vi.mock('$lib/api/account', () => ({
 vi.mock('$lib/sync/runner', () => ({ runSync: vi.fn() }));
 
 vi.mock('$lib/notifications/store.svelte', () => ({
+  notificationState: { items: [] },
   clearNotificationsByKind: vi.fn(),
   upsertNotification: (...args: unknown[]) => upsertNotification(...args)
 }));

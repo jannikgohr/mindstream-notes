@@ -64,6 +64,7 @@ const COMMAND_ACCESS: Record<`${TauriCommandName}`, CommandAccess> = {
   // Dialogs, folders and files the user picked, outside the vault.
   open_data_folder: 'exempt',
   open_folder: 'exempt',
+  open_log_folder: 'exempt',
   notes_export_pick_dir: 'exempt',
   export_begin: 'exempt',
   export_write: 'exempt',

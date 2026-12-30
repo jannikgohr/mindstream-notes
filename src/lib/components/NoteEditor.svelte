@@ -38,6 +38,10 @@
   import { createNoteIn, markNoteSaved, tree } from '$lib/stores/tree.svelte';
   import { deletedNotes } from '$lib/stores/deleted-notes.svelte';
   import { collectionScopeIsReadOnly } from '$lib/stores/note-source.svelte';
+  import {
+    reportClosedUnsaved,
+    reportSaveFailure
+  } from '$lib/notes/save-failures';
   import { resolveShareScopeUsers } from '$lib/notes/share-users';
   import {
     bumpNoteHistory,
@@ -45,7 +49,8 @@
   } from '$lib/stores/note-history-bridge.svelte';
   import {
     setNoteStatus,
-    clearNoteStatus
+    clearNoteStatus,
+    clearSaveFailure
   } from '$lib/stores/note-status.svelte';
   import { getSettingValue, settings } from '$lib/settings/store.svelte';
   import { markdownExtensionEnabled } from '$lib/plugins/registry.svelte';
@@ -901,6 +906,9 @@
     });
   }
 
+  let closed = false;
+  let unsavedState: { error: unknown; save: () => Promise<void> } | null = null;
+
   /**
    * Unknown content arrived while the note was open, and the editor has just
    * been unbound. Typing in the rich-text pane is in the document already, so
@@ -916,22 +924,30 @@
       yDoc
     ) {
       const state = Y.encodeStateAsUpdate(yDoc);
-      void apiSaveNote({
-        id: noteId,
-        yrs_state: state,
-        ...(storedRevision.id === noteId &&
-        storedRevision.revision !== undefined
-          ? { base_revision: storedRevision.revision }
-          : {})
-      })
-        .then(() => {
-          markNoteSaved(noteId);
+      const id = noteId;
+      const base =
+        storedRevision.id === id ? storedRevision.revision : undefined;
+      const save = async () => {
+        try {
+          await apiSaveNote({
+            id,
+            yrs_state: state,
+            ...(base !== undefined ? { base_revision: base } : {})
+          });
+          markNoteSaved(id);
+          clearSaveFailure(id);
           savingState = 'saved';
-        })
-        .catch((err: unknown) => {
+          unsavedState = null;
+        } catch (err) {
           savingState = 'error';
+          unsavedState = { error: err, save };
+          if (closed) void reportClosedUnsaved(id, err, save);
+          else reportSaveFailure(id, err, save);
           console.error('[NoteEditor] state save failed', err);
-        });
+          throw err;
+        }
+      };
+      void save().catch(() => {});
     }
     // Out of the Yjs transaction this runs in.
     queueMicrotask(() => {
@@ -1206,6 +1222,9 @@
     // Drop our row from the global status store so the dockview
     // header doesn't keep showing stale icons after the panel closes.
     clearNoteStatus(noteId);
+    closed = true;
+    if (unsavedState)
+      void reportClosedUnsaved(noteId, unsavedState.error, unsavedState.save);
     saveReady = false;
     if (yDoc && yDocUpdateHandler) {
       yDoc.off('update', yDocUpdateHandler);
@@ -1463,6 +1482,7 @@
   $effect(() => saveScheduler.subscribeSuspend());
 
   const saveScheduler = createSaveScheduler({
+    noteId: () => noteId,
     canSave: () => !isReadOnly,
     checkpoint: () => {
       if (yDoc && getMarkdown && !isReadOnly)

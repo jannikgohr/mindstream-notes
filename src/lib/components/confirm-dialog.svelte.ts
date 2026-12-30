@@ -12,6 +12,8 @@
  * which was the reason the previous code reached for a dynamic import.
  */
 
+import type { Problem } from '$lib/error-details';
+
 export interface ConfirmOptions {
   title: string;
   message?: string;
@@ -19,6 +21,8 @@ export interface ConfirmOptions {
   warning?: string;
   /** Opened in the system browser, below the message. */
   link?: { label: string; href: string };
+  /** The error it tells of. Adds a button that copies the details. */
+  problem?: Omit<Problem, 'message'>;
   confirmLabel?: string;
   cancelLabel?: string;
   /** Renders the confirm button with the destructive (red) variant. */

@@ -1,3 +1,8 @@
+import {
+  reportClosedUnsaved,
+  reportSaveFailure
+} from '$lib/notes/save-failures';
+import { clearSaveFailure } from '$lib/stores/note-status.svelte';
 import { flushIncludes, onAppSuspend } from './suspend-flush';
 
 export const SAVE_DEBOUNCE_MS = 800;
@@ -5,6 +10,8 @@ export const SAVE_DEBOUNCE_MS = 800;
 /** One pending-save contract for debounce, suspend, and component teardown.
  * Capture runs synchronously; persistence runs in capture order. */
 export function createSaveScheduler(options: {
+  /** The note these saves are of. A failed one is reported on it. */
+  noteId?: () => string;
   canSave: () => boolean;
   beforeFlush?: () => void;
   /** Synchronous browser recovery snapshot before the save debounce starts. */
@@ -31,6 +38,7 @@ export function createSaveScheduler(options: {
       cancel();
       if (shouldSave) {
         const version = ++captureVersion;
+        const noteId = options.noteId?.();
         let persist: (() => Promise<void>) | null;
         try {
           // Capture before the first await so teardown may release the document.
@@ -38,17 +46,27 @@ export function createSaveScheduler(options: {
         } catch (error) {
           if (!disposed && version === captureVersion) pending = true;
           options.onError?.(error);
+          if (noteId) reportSaveFailure(noteId, error, saveNow);
           throw error;
         }
         if (persist) {
+          const save = persist;
           saving += 1;
           saveTail = saveTail
             .catch(() => {})
-            .then(persist)
+            .then(save)
+            .then(() => {
+              if (noteId) clearSaveFailure(noteId);
+            })
             .finally(() => (saving -= 1))
             .catch((error) => {
               if (!disposed && version === captureVersion) pending = true;
               options.onError?.(error);
+              if (noteId && !disposed) {
+                reportSaveFailure(noteId, error, saveNow);
+              } else if (noteId && version === captureVersion) {
+                void reportClosedUnsaved(noteId, error, save);
+              }
               throw error;
             });
         }

@@ -638,13 +638,14 @@
   }
 
   const inkSave = createInkSaveController({
+    noteId: () => noteId,
     checkpoint: () => {
       if (doc && !isTrashed) checkpointBrowserDocument(noteId, doc.doc);
     },
     captureAcknowledgement: () => captureBrowserAcknowledgement(noteId),
     canSave: () => !isTrashed,
     encode: () => doc?.encode() ?? null,
-    persist: async (state, recoveryToken) => {
+    persist: async (noteId, state, recoveryToken) => {
       await drawingSaveInkState(noteId, state, recoveryToken);
       if (allowPageEditing && !upgradingBackgrounds)
         void indexInkNote(noteId).catch((error) =>

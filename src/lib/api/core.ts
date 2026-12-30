@@ -175,6 +175,7 @@ export enum TauriCommandName {
   NotesImportRun = 'notes_import_run',
   OpenDataFolder = 'open_data_folder',
   OpenFolder = 'open_folder',
+  OpenLogFolder = 'open_log_folder',
   PdfNoteNeedsText = 'pdf_note_needs_text',
   PdfNotesMissingText = 'pdf_notes_missing_text',
   PluginEventsPending = 'plugin_events_pending',

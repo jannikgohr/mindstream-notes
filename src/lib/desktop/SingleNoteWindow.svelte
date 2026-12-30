@@ -18,6 +18,7 @@
   import LazyNoteSidebar from '$lib/components/LazyNoteSidebar.svelte';
   import NoteKindRenderer from '$lib/components/NoteKindRenderer.svelte';
   import ResizeHandle from '$lib/components/ResizeHandle.svelte';
+  import NoteStatusIcons from './NoteStatusIcons.svelte';
   import WindowControls from '$lib/components/WindowControls.svelte';
   import { loadNote, requestNoteWindow, type NoteKind } from '$lib/api';
   import { pushToast } from '$lib/components/toast.svelte';
@@ -214,6 +215,7 @@
         {title}
       </span>
       <div data-tauri-drag-region class="flex-1"></div>
+      <NoteStatusIcons {noteId} />
       {@render MetadataToggleButton()}
       <WindowControls mode="popout" />
     </header>
@@ -225,6 +227,7 @@
         {title}
       </span>
       <div class="flex-1"></div>
+      <NoteStatusIcons {noteId} />
       {@render MetadataToggleButton()}
       <Button
         variant="ghost"

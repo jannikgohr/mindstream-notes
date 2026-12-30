@@ -641,6 +641,7 @@
   $effect(() => saveScheduler.subscribeSuspend());
 
   const saveScheduler = createSaveScheduler({
+    noteId: () => noteId,
     canSave: () => !isTrashed && !!yDoc,
     checkpoint: () => {
       if (yDoc && !isTrashed) checkpointBrowserDocument(noteId, yDoc);

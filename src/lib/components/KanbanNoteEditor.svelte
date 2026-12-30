@@ -1177,6 +1177,7 @@
   });
 
   const saveScheduler = createSaveScheduler({
+    noteId: () => noteId,
     canSave: () => !isTrashed && saveReady && !!yDoc,
     checkpoint: () => {
       if (yDoc && !isTrashed) checkpointBrowserDocument(noteId, yDoc, 'kanban');

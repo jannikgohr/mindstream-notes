@@ -52,6 +52,8 @@
   import { allPlugins, pluginById } from '$lib/plugins/registry.svelte';
   import { resolvePluginStringOptional } from '$lib/plugins/plugin-i18n';
   import { useNavOverlay } from './state.svelte';
+  import { accountNeedsAttention } from '$lib/notifications/problems';
+  import ProblemMark from '$lib/notifications/ProblemMark.svelte';
   import { tooltip } from '$lib/actions/tooltip';
   import AccountUnavailable from '$lib/browser/AccountUnavailable.svelte';
 
@@ -237,6 +239,9 @@
               <span class="min-w-0 flex-1 truncate font-medium">
                 {tLabel('categories', cat.id)}
               </span>
+              {#if cat.id === 'account' && accountNeedsAttention()}
+                <ProblemMark />
+              {/if}
               <ChevronRight class="size-4 shrink-0 text-muted-foreground" />
             </button>
           {/each}

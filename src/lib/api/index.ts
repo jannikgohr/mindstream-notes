@@ -48,6 +48,7 @@ export type {
 } from './notes-import';
 export {
   openDataFolder,
+  openLogFolder,
   openFolder,
   trashCounts,
   emptyTrash as emptyTrashCmd,

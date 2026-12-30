@@ -1,5 +1,5 @@
 /**
- * Sync reachability → notification bridge.
+ * Sync events → notification bridge.
  *
  * Rust runs a reachability probe before every sync (manual + scheduled)
  * and, on a transport failure, emits `sync-unreachable` instead of
@@ -7,25 +7,70 @@
  * signal into a single "can't reach your sync server" notification, and
  * clears it again on the next successful `sync-completed`.
  *
- * The notification is tappable: `onOpen` retries a manual sync, so the
- * user can dismiss-by-fixing (reconnect VPN / network, then tap). A
- * successful retry emits `sync-completed`, which clears it; a failed one
- * re-emits `sync-unreachable`, which just refreshes it in place.
+ * Its button retries with a manual sync, so the user can dismiss-by-fixing
+ * (reconnect VPN / network, then try again). A successful retry emits
+ * `sync-completed`, which clears it; a failed one re-emits
+ * `sync-unreachable`, which just refreshes it in place.
  */
 
-import { refreshAuthSession } from '$lib/api/auth.svelte';
+import { untrack } from 'svelte';
+import { knownRefusal } from '$lib/account/refusal';
+import { authSession, refreshAuthSession } from '$lib/api/auth.svelte';
 import { isTauri } from '$lib/api/core';
 import { browserStorageEnabled } from '$lib/browser/commands';
 import { listen, TauriEventName } from '$lib/api/events';
 import type { SyncFormatHold, SyncLimitReached } from '$lib/api/events';
 import { syncNow } from '$lib/api/sync';
+import { describeStorageFailure } from '$lib/notes/storage-failure';
+import { isMobile } from '$lib/platform';
 import { tUi, tUiFormat, type UiKey } from '$lib/settings/i18n.svelte';
+import {
+  closeSettings,
+  getSettingValue,
+  openSettings,
+  setSettingValue
+} from '$lib/settings/store.svelte';
+import { requestShowFolder } from '$lib/stores/show-folder-intent';
+import { shortName } from '$lib/utils';
 import {
   clearNotificationsByKind,
   notificationState,
   removeNotification,
   upsertNotification
 } from './store.svelte';
+import type { AppNotification } from './types';
+
+type NoticeAction = Pick<
+  AppNotification,
+  'action' | 'onOpen' | 'retry' | 'opensAccount' | 'folderId'
+>;
+
+const openAccount = (action: string): NoticeAction => ({
+  action,
+  opensAccount: true,
+  onOpen: () => openSettings('account')
+});
+
+const showFolder = (folderId: string): NoticeAction => ({
+  action: tUi('notifications.action.showFolder'),
+  folderId,
+  onOpen: () => {
+    closeSettings();
+    requestShowFolder(folderId);
+  }
+});
+
+/** A browser runs the app its server hands out, and updates with it. */
+const checkForUpdates = (): NoticeAction | null =>
+  isTauri() && !isMobile()
+    ? {
+        action: tUi('notifications.action.checkForUpdates'),
+        onOpen: async () => {
+          const { checkForUpdatesInteractively } = await import('$lib/updater');
+          await checkForUpdatesInteractively();
+        }
+      }
+    : null;
 
 const SYNC_OFFLINE_KIND = 'sync-offline' as const;
 /** Stable id so repeated probes refresh one notification, not stack. */
@@ -36,7 +81,10 @@ const SYNC_OFFLINE_ID = 'sync:offline';
  * `serverUrl`. Idempotent — the stable id means a second failing probe
  * updates the existing entry rather than adding another.
  */
-export function reportServerUnreachable(serverUrl: string): void {
+export function reportServerUnreachable(
+  serverUrl: string,
+  detail: string
+): void {
   upsertNotification({
     id: SYNC_OFFLINE_ID,
     kind: SYNC_OFFLINE_KIND,
@@ -49,6 +97,9 @@ export function reportServerUnreachable(serverUrl: string): void {
         serverUrl
       )
     },
+    problem: { cause: detail, at: Date.now() },
+    action: tUi('retry'),
+    retry: true,
     onOpen: async () => {
       // Retry: if the server is back, `sync-completed` clears this; if
       // it's still down, the preflight re-fires `sync-unreachable` and
@@ -65,6 +116,59 @@ export function reportServerUnreachable(serverUrl: string): void {
 /** Drop the offline notification (the server answered again). */
 export function clearServerUnreachable(): void {
   clearNotificationsByKind(SYNC_OFFLINE_KIND);
+}
+
+const SYNC_FAILED_KIND = 'sync-failed' as const;
+const SYNC_FAILED_ID = 'sync:failed';
+
+/** Syncs on the schedule that failed since the last one that went through. */
+let failedInARow = 0;
+
+/**
+ * A sync on the schedule failed, and no other notice here says why. One
+ * failure alone says nothing: the next sync usually makes up for it. From
+ * the second on, tell the user until a sync goes through.
+ */
+export function reportSyncFailed(error: unknown): void {
+  failedInARow += 1;
+  if (failedInARow >= 2) showSyncFailed(error);
+}
+
+function syncFailedShown() {
+  return notificationState.items.find((item) => item.id === SYNC_FAILED_ID);
+}
+
+function showSyncFailed(error: unknown): void {
+  clearServerUnreachable();
+  const reason =
+    knownRefusal(error) ??
+    describeStorageFailure(error) ??
+    tUi('notifications.sync.failed.unknown');
+  upsertNotification({
+    id: SYNC_FAILED_ID,
+    kind: SYNC_FAILED_KIND,
+    widgetType: 'generic',
+    createdAt: syncFailedShown()?.createdAt ?? Date.now(),
+    data: {
+      title: tUi('notifications.sync.failed.title'),
+      message: tUiFormat('notifications.sync.failed.message', { reason })
+    },
+    problem: { cause: error, at: Date.now() },
+    action: tUi('retry'),
+    retry: true,
+    onOpen: async () => {
+      try {
+        await syncNow();
+      } catch (err) {
+        // Unless another notice took over, say why it failed this time.
+        if (syncFailedShown()) showSyncFailed(err);
+      }
+    }
+  });
+}
+
+function clearSyncFailed(): void {
+  clearNotificationsByKind(SYNC_FAILED_KIND);
 }
 
 const SESSION_ENDED_KIND = 'session-ended' as const;
@@ -88,13 +192,56 @@ export function reportSessionEnded(serverUrl: string): void {
         '{server}',
         serverUrl
       )
-    }
+    },
+    ...openAccount(tUi('notifications.action.signIn'))
   });
 }
 
 /** Drop the signed-out notification (the device is syncing again). */
 export function clearSessionEnded(): void {
   clearNotificationsByKind(SESSION_ENDED_KIND);
+}
+
+/** The server that ended the session of this vault, while nobody has signed
+ *  in again. The notice comes back from it after a restart. */
+const ENDED_SESSION_SETTING = 'account.endedSession';
+
+function rememberEndedSession(serverUrl: string): void {
+  if ((getSettingValue(ENDED_SESSION_SETTING) ?? '') === serverUrl) return;
+  void setSettingValue(ENDED_SESSION_SETTING, serverUrl).catch((err) =>
+    console.warn('[sync-status] could not remember the ended session', err)
+  );
+}
+
+/** Bring the notices in line with who is signed in. Runs in an effect. */
+export function followSession(): void {
+  if (!authSession.known) return;
+  if (authSession.current !== null) {
+    // Untracked: a write that fails puts the old value back, which would run
+    // this again, and that would write again.
+    untrack(() => {
+      clearSessionEnded();
+      rememberEndedSession('');
+    });
+    return;
+  }
+  const ended = getSettingValue(ENDED_SESSION_SETTING);
+  const localOnly = getSettingValue('account.serverType') === 'local-only';
+  untrack(() => {
+    dropAccountNotices();
+    if (localOnly) clearSessionEnded();
+    else if (typeof ended === 'string' && ended) reportSessionEnded(ended);
+  });
+}
+
+/** They were of an account this device no longer syncs. */
+function dropAccountNotices(): void {
+  failedInARow = 0;
+  clearSyncFailed();
+  clearServerUnreachable();
+  clearSyncLimits();
+  clearNotificationsByKind(SYNC_PROTOCOL_KIND);
+  clearNotificationsByKind(SYNC_FORMAT_KIND);
 }
 
 const SYNC_LIMIT_KIND = 'sync-limit' as const;
@@ -161,15 +308,24 @@ export function reportSyncLimits(limits: readonly SyncLimitReached[]): void {
       kind: SYNC_LIMIT_KIND,
       widgetType: 'generic',
       createdAt: shown?.createdAt ?? Date.now(),
-      data
+      data,
+      ...(limit.owner !== null && limit.folder_id !== null
+        ? showFolder(limit.folder_id)
+        : openAccount(tUi('notifications.action.openAccount')))
     });
   }
+}
+
+function folderWord(name: string | null): string {
+  return name === null
+    ? tUi('notifications.sync.limit.unnamedFolder')
+    : shortName(name);
 }
 
 function limitWords(limit: SyncLimitReached): Record<string, string> {
   return {
     owner: limit.owner ?? '',
-    folder: limit.folder_name ?? tUi('notifications.sync.limit.unnamedFolder')
+    folder: folderWord(limit.folder_name)
   };
 }
 
@@ -214,7 +370,7 @@ export function reportFormatHolds(holds: readonly SyncFormatHold[]): void {
     const base = formatSentence(hold);
     const words = {
       owner: hold.owner ?? '',
-      folder: hold.folder_name ?? tUi('notifications.sync.limit.unnamedFolder')
+      folder: folderWord(hold.folder_name)
     };
     upsertNotification({
       id,
@@ -224,7 +380,9 @@ export function reportFormatHolds(holds: readonly SyncFormatHold[]): void {
       data: {
         title: tUiFormat(`${base}.title`, words),
         message: tUiFormat(`${base}.message`, words)
-      }
+      },
+      ...(hold.folder_id === null ? {} : showFolder(hold.folder_id)),
+      ...(hold.reason === 'waiting_for_owner' ? {} : checkForUpdates())
     });
   }
 }
@@ -261,7 +419,20 @@ export function reportServerIncompatible(reason: string): void {
     kind: SYNC_PROTOCOL_KIND,
     widgetType: 'generic',
     createdAt: shown?.createdAt ?? Date.now(),
-    data: { title: tUi(sentence.title), message: tUi(sentence.message) }
+    data: { title: tUi(sentence.title), message: tUi(sentence.message) },
+    problem: { cause: reason, at: Date.now() },
+    ...(reason === 'server_protocol_too_old'
+      ? {
+          action: tUi('retry'),
+          retry: true,
+          // The sync reports what it finds.
+          onOpen: () =>
+            syncNow().then(
+              () => {},
+              () => {}
+            )
+        }
+      : checkForUpdates())
   });
 }
 
@@ -275,27 +446,37 @@ export function installSyncStatusBridge(): () => void {
   const unlistenUnreachable = listen(
     TauriEventName.SyncUnreachable,
     (payload) => {
-      reportServerUnreachable(payload.server_url);
+      clearSyncFailed();
+      reportServerUnreachable(payload.server_url, payload.detail);
     }
   );
+  const unlistenFailed = listen(TauriEventName.SyncFailed, (payload) => {
+    reportSyncFailed(payload);
+  });
   const unlistenIncompatible = listen(
     TauriEventName.SyncIncompatible,
     (payload) => {
       clearServerUnreachable();
+      clearSyncFailed();
       reportServerIncompatible(payload.reason);
     }
   );
   const unlistenEnded = listen(TauriEventName.SessionEnded, (payload) => {
+    dropAccountNotices();
+    // "Signed in" no longer holds.
+    clearNotificationsByKind('account');
     reportSessionEnded(payload.server_url);
-    clearNotificationsByKind(SYNC_PROTOCOL_KIND);
-    // The limits were those of an account this device no longer syncs.
-    clearSyncLimits();
-    clearNotificationsByKind(SYNC_FORMAT_KIND);
     // The session is gone on the Rust side already. Have the UI catch up,
-    // so the sign-in form shows and the sync schedule stops.
-    void refreshAuthSession();
+    // so the sign-in form shows and the sync schedule stops. Remembered only
+    // then: `followSession` forgets it while somebody is signed in.
+    void refreshAuthSession()
+      // It may have joined a read from before the session ended.
+      .then(() => (authSession.current ? refreshAuthSession() : undefined))
+      .then(() => rememberEndedSession(payload.server_url));
   });
   const unlistenCompleted = listen(TauriEventName.SyncCompleted, (payload) => {
+    failedInARow = 0;
+    clearSyncFailed();
     clearServerUnreachable();
     // A sync that completed means someone signed in again.
     clearSessionEnded();
@@ -305,6 +486,7 @@ export function installSyncStatusBridge(): () => void {
   });
   return () => {
     void unlistenUnreachable.then((unlisten) => unlisten());
+    void unlistenFailed.then((unlisten) => unlisten());
     void unlistenIncompatible.then((unlisten) => unlisten());
     void unlistenEnded.then((unlisten) => unlisten());
     void unlistenCompleted.then((unlisten) => unlisten());

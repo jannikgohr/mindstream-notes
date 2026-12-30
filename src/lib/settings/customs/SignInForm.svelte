@@ -69,6 +69,8 @@
     FIELD_LABEL_CLASS,
     MIN_PASSWORD_LENGTH
   } from '$lib/account/styles';
+  import GenericNotificationWidget from '$lib/notifications/GenericNotificationWidget.svelte';
+  import { accountProblems } from '$lib/notifications/problems';
   import {
     clearNotificationsByKind,
     upsertNotification
@@ -483,6 +485,15 @@
     }
   }
 </script>
+
+{#each accountProblems() as problem (problem.id)}
+  <div
+    class="mb-2 rounded-md border border-warning-border bg-warning-subtle [overflow-wrap:anywhere]"
+    data-account-problem={problem.kind}
+  >
+    <GenericNotificationWidget notification={problem} onAccountPage />
+  </div>
+{/each}
 
 <div
   class="min-w-0 rounded-md border border-border bg-muted/40 p-3 text-sm [overflow-wrap:anywhere]"

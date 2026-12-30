@@ -390,6 +390,9 @@ pub fn end_session_locally(app: &AppHandle, ended: &SignIn) {
         "[auth] {} ended this device's session; signed out locally",
         info.server_url
     );
+    if let Err(err) = crate::ui_settings::remember_ended_session(app, &info.server_url) {
+        log::warn!("[auth] could not keep that the session ended: {err}");
+    }
     let event_name = crate::app_events::AppEvent::SessionEnded.as_str();
     if let Err(err) = app.emit(event_name, &info) {
         log::warn!("[auth] failed to emit {event_name}: {err}");

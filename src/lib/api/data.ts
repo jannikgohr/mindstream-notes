@@ -4,6 +4,7 @@ import { assertRequiredString } from '$lib/validation';
  *
  * Currently three calls:
  *   - openDataFolder: reveal the app data dir in the OS file manager
+ *   - openLogFolder: the same for the folder of the log files
  *   - trashCounts:    how many notes/folders the trash holds (recursive)
  *   - emptyTrash:     purge every item under the trash collection
  *
@@ -38,6 +39,14 @@ export async function openDataFolder(): Promise<void> {
   assertVoid(
     await invokeTauri<unknown>(TauriCommandName.OpenDataFolder),
     'open_data_folder response'
+  );
+}
+
+export async function openLogFolder(): Promise<void> {
+  if (!isTauri()) return;
+  assertVoid(
+    await invokeTauri<unknown>(TauriCommandName.OpenLogFolder),
+    'open_log_folder response'
   );
 }
 

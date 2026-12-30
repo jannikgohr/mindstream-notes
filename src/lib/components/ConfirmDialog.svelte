@@ -13,6 +13,7 @@
   import { AlertDialog } from 'bits-ui';
   import { Button } from '$lib/components/ui/button';
   import { openExternalUrl } from '$lib/api/external-url';
+  import CopyDetailsButton from './CopyDetailsButton.svelte';
   import { confirmQueue } from './confirm-dialog.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
 
@@ -124,7 +125,7 @@
         {/if}
 
         {#if !current.busy}
-          <div class="mt-5 flex justify-end gap-2">
+          <div class="mt-5 flex flex-wrap justify-end gap-2">
             {#if current.infoOnly}
               <!-- Info-only mode (`alert()` callers): single button. We
                    still resolve the queue's `resolve(true)` so the
@@ -161,6 +162,16 @@
                   </Button>
                 {/snippet}
               </AlertDialog.Action>
+            {/if}
+            {#if current.problem}
+              <!-- Last, so that the dialog does not open with it focused. -->
+              <CopyDetailsButton
+                class="order-first mr-auto"
+                problem={{
+                  ...current.problem,
+                  message: `${current.title}\n${current.message ?? ''}`
+                }}
+              />
             {/if}
           </div>
         {/if}

@@ -92,6 +92,9 @@
     startPdfImport
   } from './create.svelte';
   import { subscribeOpenNoteRequest } from '$lib/stores/open-note-intent.svelte';
+  import { subscribeShowFolder } from '$lib/stores/show-folder-intent';
+  import { nodesForDesktopSource } from '$lib/stores/note-source.svelte';
+  import { foldersAbove } from '$lib/components/file-explorer-helpers';
   import { takeOnboardingNote } from '$lib/onboarding/store.svelte';
   import { startPdfSearchIndexing } from '$lib/pdf/search-index-backfill';
   import { startNoteEvents } from '$lib/plugins/note-events';
@@ -103,6 +106,7 @@
     installMobileHistoryNav,
     mobileState,
     navigateToEditor,
+    navigateToFolder,
     navigateToTabView
   } from './state.svelte';
   import { onOpenTabView } from '$lib/plugins/tab-views';
@@ -142,6 +146,21 @@
     // different note. Mobile's "open" is just a screen switch + active
     // note swap; the editor's $effect tears down and re-mounts.
     const unsubIntent = subscribeOpenNoteRequest((id) => openNote(id));
+    const unsubFolders = subscribeShowFolder((id) => {
+      const view = (['shared', 'home'] as const).find((source) =>
+        foldersAbove(
+          nodesForDesktopSource(
+            source,
+            tree.tree,
+            tree.notesById,
+            tree.collectionsById
+          ),
+          { kind: 'folder', id }
+        )
+      );
+      if (view) navigateToFolder(view, id);
+      else pushToast(tUi('fileTree.locate.folderMissing'));
+    });
     const unsubTabViews = onOpenTabView((pluginId, viewId) => {
       // A pick of the view already open changes no detail, so hide it here.
       if (portrait.current) listCollapsed = true;
@@ -161,6 +180,7 @@
       unsubCopies();
       unsubHistory();
       unsubIntent();
+      unsubFolders();
       unsubTabViews();
     };
   });

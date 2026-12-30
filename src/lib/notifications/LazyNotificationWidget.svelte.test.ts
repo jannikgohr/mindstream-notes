@@ -50,17 +50,17 @@ describe('LazyNotificationWidget', () => {
     const { rerender } = render(LazyNotificationWidget, {
       notification: notice('First')
     });
-    const before = (await screen.findByText('First')).closest('button');
+    const before = (await screen.findByText('First')).closest('div');
     expect(before).not.toBeNull();
 
     // A new object with the same id and kind, as a rescan produces.
     await rerender({ notification: notice('Second', { createdAt: 5 }) });
 
-    // At once, with no load in between: the same button, with the new text.
-    expect(screen.getByText('Second').closest('button')).toBe(before);
+    // At once, with no load in between: the same card, with the new text.
+    expect(screen.getByText('Second').closest('div')).toBe(before);
     expect(screen.queryByText('First')).toBeNull();
     // And still the same one after a load would have finished.
     await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(screen.getByText('Second').closest('button')).toBe(before);
+    expect(screen.getByText('Second').closest('div')).toBe(before);
   });
 });
