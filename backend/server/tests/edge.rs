@@ -46,6 +46,32 @@ fn sign_in_attempts_are_limited_per_address() {
         .unwrap();
 }
 
+/// A proxy adds the caller to the last `X-Forwarded-For` line or as a line
+/// of its own, and either way it is the caller who is counted.
+#[tokio::test]
+async fn callers_behind_a_proxy_are_counted_by_their_own_address() {
+    let url = common::start_server(|config| {
+        config.auth_rate_per_minute = 1;
+        config.auth_rate_burst = 3;
+    });
+    let attempt = |lines: Vec<String>| {
+        let mut request = common::http()
+            .post(format!("{url}/api/v1/authentication/login_challenge/"))
+            .body(b"\x81\xa8username\xa1x".to_vec());
+        for line in lines {
+            request = request.header("X-Forwarded-For", line);
+        }
+        async { request.send().await.unwrap().status().as_u16() }
+    };
+    let mut answers = Vec::new();
+    for i in 0..4 {
+        answers.push(attempt(vec![format!("198.51.100.{i}"), "203.0.113.9".into()]).await);
+    }
+    assert_eq!(answers, [200, 200, 200, 429]);
+    assert_eq!(attempt(vec!["203.0.113.9".into()]).await, 429);
+    assert_eq!(attempt(vec!["198.51.100.0".into()]).await, 200);
+}
+
 /// A bare HTTP GET, since the info route is JSON and the client library only
 /// speaks msgpack.
 fn http_get(url: &str, path: &str) -> String {
