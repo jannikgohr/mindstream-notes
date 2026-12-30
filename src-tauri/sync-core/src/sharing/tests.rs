@@ -1083,11 +1083,18 @@ fn a_folder_taken_away_leaves_the_notes_with_unpushed_changes() {
     db.with_conn(|conn| {
         conn.execute(
             "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified, space_id, content_hash)
-             VALUES ('image', 'edited', 'image/png', X'01', 1, 1, 1, 'scope_1', 'hash_' || 'image')",
+             VALUES ('image', 'edited', 'image/png', X'01', 1, 1, 1, 'scope_1', 'hash_' || 'image'),
+                    ('both', 'edited', 'image/png', X'02', 1, 1, 1, 'scope_1', 'hash_both')",
+            [],
+        )?;
+        // The vault's own note with this image was deleted for good.
+        conn.execute(
+            "INSERT INTO assets(id, owning_note_id, mime_type, bytes, size, created, modified, space_id, content_hash, pushed_rev)
+             VALUES ('both', NULL, 'image/png', X'02', 1, 1, 1, 'vault', 'hash_both', 1)",
             [],
         )?;
         conn.execute(
-            "INSERT INTO asset_refs(asset_id, note_id) VALUES ('image', 'edited')",
+            "INSERT INTO asset_refs(asset_id, note_id) VALUES ('image', 'edited'), ('both', 'edited')",
             [],
         )?;
         Ok::<(), AppError>(())
@@ -1096,22 +1103,22 @@ fn a_folder_taken_away_leaves_the_notes_with_unpushed_changes() {
 
     purge_lost_shares(&db, &["scope_1".to_string()]).unwrap();
 
-    let image_kept: bool = db
+    let images_kept: i64 = db
         .with_conn(|conn| {
             Ok::<_, AppError>(conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM asset_refs r
+                "SELECT count(*) FROM asset_refs r
                    JOIN notes n ON n.id = r.note_id
                    JOIN assets a ON a.id = r.asset_id AND a.owning_note_id = n.id
-                  WHERE a.id = 'image' AND a.space_id = 'vault'
-                    AND n.title LIKE 'edited (unsynced%')",
+                  WHERE a.space_id = 'vault' AND a.rev > a.pushed_rev
+                    AND n.title LIKE 'edited (unsynced%'",
                 [],
                 |r| r.get(0),
             )?)
         })
         .unwrap();
-    assert!(
-        image_kept,
-        "the kept note still owns and references its image"
+    assert_eq!(
+        images_kept, 2,
+        "the kept note owns and references its images, and they go up"
     );
 
     type Kept = (

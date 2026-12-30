@@ -500,14 +500,13 @@ the same text see the same ids throughout.
   shares gone releases the rows to the vault (`release_owned_scope`), where the
   copies of the device that stopped sharing claim them by id and its own
   unpushed edits merge in.
-- **A member keeps what never synced.** When a folder is taken away (sharing
-  stopped, member removed, folder deleted), notes with edits to push move to the
-  top of the member's vault before the purge (`keep_unpushed_notes`), as new
-  rows: under its old id a kept note would block the shared one if the folder
+- **A member keeps what never synced.** When a folder goes (the member leaves,
+  sharing stopped, member removed, folder deleted), notes with edits to push move
+  to the top of the member's vault before the purge (`keep_unpushed_notes`), as
+  new rows: under its old id a kept note would block the shared one if the folder
   came back. A kept note holds the whole note, the owner's text included: the
   member could already read it. A downgrade to Can view keeps them the same
-  way, and the shared note comes back as the folder has it. Leaving a folder
-  keeps nothing.
+  way, and the shared note comes back as the folder has it.
 - **A deleted folder stays deleted, and takes no note with it.** A folder
   deleted for good goes on every device, whatever this one did to it or in
   it since. Only taking it out of the trash keeps it (below).
