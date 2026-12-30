@@ -214,7 +214,9 @@ export function byOrder<T extends { order: number; id: string }>(
 
 /**
  * Materialise the board from the Y.Doc into the plain arrays the SVAR widget
- * consumes, sorted by `order`.
+ * consumes, sorted by `order`. A card whose list was deleted elsewhere is in
+ * the first list here. The doc keeps the list it names until a user moves the
+ * card, or every device that opens the board would write.
  */
 export function readBoardFromYDoc(doc: Y.Doc): KanbanBoard {
   const columns: KanbanColumnData[] = [];
@@ -235,6 +237,10 @@ export function readBoardFromYDoc(doc: Y.Doc): KanbanBoard {
   columns.sort(byOrder);
   cards.sort(byOrder);
   labels.sort(byOrder);
+  const known = new Set(columns.map((column) => column.id));
+  for (const card of cards)
+    if (columns.length > 0 && !known.has(card.column))
+      card.column = columns[0].id;
   return { columns, cards, labels };
 }
 
@@ -390,6 +396,20 @@ export function updateCardInYDoc(
   }, origin);
 }
 
+/** Store the rendered descriptions of `cards`, and nothing else of them. */
+export function writeDescriptionHtml(
+  doc: Y.Doc,
+  cards: Pick<KanbanCardData, 'id' | 'descriptionHtml'>[]
+): void {
+  doc.transact(() => {
+    const stored = indexById(cardsArray(doc));
+    for (const { id, descriptionHtml } of cards) {
+      const map = stored.get(id);
+      if (map) setIfChanged(map, 'descriptionHtml', descriptionHtml);
+    }
+  }, KANBAN_RENDER_ORIGIN);
+}
+
 /** Change the given fields of a list the board still has. */
 export function updateColumnInYDoc(
   doc: Y.Doc,
@@ -424,9 +444,8 @@ export function removeCardFromYDoc(
 
 /**
  * Remove a column by id. SVAR has no delete-column action, so column removal is
- * driven by the app's own UI. `deleteCards` also drops every card in that
- * column (walked back-to-front so indices stay valid); pass false to keep the
- * cards (the caller is responsible for re-homing them first).
+ * driven by the app's own UI. `deleteCards` also drops every card the board
+ * shows in that column; pass false to keep them.
  */
 export function removeColumnFromYDoc(
   doc: Y.Doc,
@@ -436,6 +455,11 @@ export function removeColumnFromYDoc(
 ): void {
   const cols = columnsArray(doc);
   const cards = cardsArray(doc);
+  const inColumn = new Set(
+    readBoardFromYDoc(doc)
+      .cards.filter((card) => card.column === id)
+      .map((card) => card.id)
+  );
   doc.transact(() => {
     for (let i = cols.length - 1; i >= 0; i--) {
       if (cols.get(i).get('id') === id) {
@@ -445,7 +469,7 @@ export function removeColumnFromYDoc(
     }
     if (deleteCards) {
       for (let i = cards.length - 1; i >= 0; i--) {
-        if (cards.get(i).get('column') === id) cards.delete(i, 1);
+        if (inColumn.has(cards.get(i).get('id') as string)) cards.delete(i, 1);
       }
     }
   }, origin);

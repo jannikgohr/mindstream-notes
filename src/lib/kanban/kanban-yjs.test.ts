@@ -21,6 +21,7 @@ import {
   writeBoardToYDoc,
   type KanbanBoard
 } from './kanban-yjs';
+import { captureKanbanSave } from './save-snapshot';
 
 function sampleBoard(): KanbanBoard {
   return {
@@ -186,18 +187,17 @@ describe('kanban-yjs additive live-editing (data-loss guard)', () => {
   it('removeColumnFromYDoc drops the column and, opt-in, its cards', () => {
     const doc = new Y.Doc();
     writeBoardToYDoc(doc, sampleBoard()); // cols: todo, done; c1@todo, c2@done
-    // Keep cards: only the column row goes; the (now orphaned) card stays.
+    // Keep cards: only the column row goes; its card shows in the first list.
     removeColumnFromYDoc(doc, 'done', false);
     let read = readBoardFromYDoc(doc);
     expect(read.columns.map((c) => c.id)).toEqual(['todo']);
     expect(read.cards.map((c) => c.id).sort()).toEqual(['c1', 'c2']);
 
-    // Delete cards too: the column and every card in it are removed.
+    // Delete cards too: the column and every card shown in it are removed.
     removeColumnFromYDoc(doc, 'todo', true);
     read = readBoardFromYDoc(doc);
     expect(read.columns).toEqual([]);
-    // c1 was in todo (removed); c2 was in done (already column-less) — untouched.
-    expect(read.cards.map((c) => c.id)).toEqual(['c2']);
+    expect(read.cards).toEqual([]);
   });
 });
 
@@ -292,6 +292,53 @@ describe('kanban-yjs moves', () => {
       expect(cardIds(one)).toBe(`a ${moved} ${rest}`);
     }
     expect(written).toBeLessThan(1200);
+  });
+});
+
+describe('kanban-yjs cards of a deleted list', () => {
+  /** One device deletes 'doing' while the other moves the card 'b' into it. */
+  function movedIntoDeleted() {
+    const devices = twoDevices(['a', 'b', 'c']);
+    removeColumnFromYDoc(devices.one, 'doing', true);
+    placeCardInYDoc(
+      devices.two,
+      { id: 'b', label: 'b', column: 'doing' },
+      null
+    );
+    devices.sync();
+    return devices;
+  }
+  const lists = (doc: Y.Doc) =>
+    readBoardFromYDoc(doc).cards.map((card) => `${card.id} ${card.column}`);
+  const storedList = (doc: Y.Doc) =>
+    doc.getArray<Y.Map<unknown>>('kanban:cards').get(1).get('column');
+
+  it('shows them in the first list and stores nothing', async () => {
+    const { one, two } = movedIntoDeleted();
+    for (const doc of [one, two]) {
+      expect(lists(doc)).toEqual(['a todo', 'b todo', 'c todo']);
+      const { body, yrs_state } = await captureKanbanSave(doc)();
+      expect(body).toContain('- b (');
+      const saved = new Y.Doc();
+      Y.applyUpdate(saved, yrs_state);
+      expect(storedList(saved)).toBe('doing');
+    }
+  });
+
+  it('stores the list a user moves them to', () => {
+    const { one } = movedIntoDeleted();
+    place(one, 'b', 'c');
+    expect(storedList(one)).toBe('todo');
+    expect(cardIds(one)).toBe('a b c');
+  });
+
+  it('deletes them with the list they are shown in', () => {
+    const { one } = movedIntoDeleted();
+    const undo = createKanbanUndoManager(one);
+    removeColumnFromYDoc(one, 'todo', true);
+    expect(cardIds(one)).toBe('');
+    undo.undo();
+    expect(lists(one)).toEqual(['a todo', 'b todo', 'c todo']);
   });
 });
 

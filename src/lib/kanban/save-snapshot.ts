@@ -3,8 +3,7 @@ import { renderKanbanDescription } from './description-markdown';
 import {
   boardToPlainText,
   readBoardFromYDoc,
-  upsertBoardIntoYDoc,
-  KANBAN_RENDER_ORIGIN
+  writeDescriptionHtml
 } from './kanban-yjs';
 
 /** Capture before the first await so closing the editor cannot discard its save.
@@ -24,7 +23,7 @@ export function captureKanbanSave(
             : undefined;
         })
       );
-      upsertBoardIntoYDoc(snapshotDoc, snapshot, KANBAN_RENDER_ORIGIN);
+      writeDescriptionHtml(snapshotDoc, snapshot.cards);
       return {
         body: boardToPlainText(snapshot),
         yrs_state: Y.encodeStateAsUpdate(snapshotDoc)
