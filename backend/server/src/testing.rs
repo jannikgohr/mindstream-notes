@@ -6,13 +6,16 @@
 use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;
 
-pub async fn pool() -> PgPool {
-    let url = std::env::var("MINDSTREAM_TEST_DATABASE_URL").unwrap_or_else(|_| {
+pub fn database_url() -> String {
+    std::env::var("MINDSTREAM_TEST_DATABASE_URL").unwrap_or_else(|_| {
         "postgres://mindstream:mindstream@127.0.0.1:15432/mindstream".to_owned()
-    });
+    })
+}
+
+pub async fn pool() -> PgPool {
     let pool = PgPoolOptions::new()
         .max_connections(4)
-        .connect(&url)
+        .connect(&database_url())
         .await
         .unwrap_or_else(|err| {
             panic!(
