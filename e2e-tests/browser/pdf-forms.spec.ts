@@ -141,6 +141,13 @@ test.beforeEach(async ({ page }) => {
   await expect(field(page, 'name')).toBeVisible();
 });
 
+/** Do what makes the viewer draw the page again, and wait until it has. */
+async function redrawn(page: Page, action: () => Promise<unknown>) {
+  const drawn = await field(page, 'name').elementHandle();
+  await action();
+  await page.waitForFunction((element) => !element!.isConnected, drawn);
+}
+
 async function refill(page: Page) {
   await field(page, 'name').fill(NEW_VALUES.name);
   await field(page, 'nickname').fill(NEW_VALUES.nickname);
@@ -160,10 +167,9 @@ test('a refilled form shows the new values after zooming and reopening', async (
   await refill(page);
   expect.soft(await shown(page)).toEqual(NEW_VALUES);
 
-  // Zooming draws the page again.
-  const drawn = await field(page, 'name').elementHandle();
-  await page.getByRole('button', { name: 'Zoom in' }).click();
-  await page.waitForFunction((element) => !element!.isConnected, drawn);
+  await redrawn(page, () =>
+    page.getByRole('button', { name: 'Zoom in' }).click()
+  );
   expect.soft(await shown(page)).toEqual(NEW_VALUES);
 
   await reopen(page);
@@ -208,12 +214,17 @@ test('an annotated export has the new values of a refilled form', async ({
 test('restoring a version shows the values the form had then', async ({
   page
 }) => {
-  await openDetailsPanel(page);
+  // The panel makes the viewer narrower.
+  await redrawn(page, () => openDetailsPanel(page));
   const refresh = page.getByRole('button', { name: 'Refresh history' });
+  // A version is made of what is saved.
+  const saved = page.getByLabel('Saved', { exact: true });
   await field(page, 'name').fill('first name');
+  await expect(saved).toBeVisible();
   await refresh.click();
   await expect(page.getByText('Note created')).toBeVisible();
   await refill(page);
+  await expect(saved).toBeVisible();
   await refresh.click();
   await expect(page.getByText('Edited', { exact: true })).toBeVisible();
 
