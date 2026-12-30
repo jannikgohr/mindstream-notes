@@ -419,7 +419,8 @@ on having heard:
   can end between being let in and being findable.
 - Everything is asked about again every five minutes regardless.
 - If nothing can be asked for a minute, every socket is closed with a code
-  that tells the client to come back.
+  that tells the client to come back. A server that stops closes them with the
+  same one.
 
 A peer that reads too slowly is dropped once more than a set amount is
 waiting for it. The amount waiting is judged before a frame is added, so one

@@ -547,8 +547,11 @@ pub fn listen_is_loopback(listen: &str) -> bool {
     false
 }
 
-/// Serve until `shutdown` resolves, then let the requests under way finish.
-/// The server's background work runs only while this does.
+pub use edge::EXIT_LIMIT;
+
+/// Serve until `shutdown` resolves. Then send every socket away and let the
+/// requests under way finish, for a few seconds at most. The server's
+/// background work runs only while this does.
 pub async fn serve(
     listener: tokio::net::TcpListener,
     state: AppState,
@@ -580,6 +583,13 @@ pub async fn serve(
     events::listen(&mut background, state.clone());
     edge::forget_idle_callers(&mut background, state.clone());
     chunks::reclaim_blobs_periodically(&mut background, state.clone());
+    let closing = state.clone();
+    let shutdown = async move {
+        shutdown.await;
+        tracing::info!("stopping");
+        closing.hub.stop();
+    };
     edge::serve(listener, router(state), shutdown).await;
+    tracing::info!("stopped");
     Ok(())
 }

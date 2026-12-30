@@ -832,8 +832,19 @@ const DEADLINES: Deadlines = Deadlines {
     body_longest: Duration::from_secs(30 * 60),
 };
 
+/// How long requests under way when the server is told to stop have to
+/// finish. `docker stop` kills a server that is still there after ten
+/// seconds, and [`EXIT_LIMIT`] has to fit in as well.
+const STOP_LIMIT: Duration = Duration::from_secs(8);
+
+/// How long writes to the disk under way at the end of [`STOP_LIMIT`] may
+/// hold up the exit.
+pub const EXIT_LIMIT: Duration = Duration::from_secs(1);
+
 /// Serve `router` on `listener` until `shutdown` resolves, then let what is
-/// under way finish.
+/// under way finish, for as long as [`STOP_LIMIT`]. What is still open when
+/// this returns closes with the runtime. A client whose request ends that
+/// way gets no answer, as when the network fails, and sends it again.
 ///
 /// This is `axum::serve` with the deadlines it does not set. Going quiet
 /// for too long is caught by [`CappedStream`]. A caller that keeps sending
@@ -842,7 +853,7 @@ const DEADLINES: Deadlines = Deadlines {
 /// sets it no such deadline. A proxy in front speaks HTTP/1.1 to the server
 /// whatever it speaks to clients.
 pub async fn serve(listener: CappedListener, router: Router, shutdown: impl Future<Output = ()>) {
-    serve_with(listener, router, shutdown, DEADLINES).await;
+    serve_with(listener, router, shutdown, DEADLINES, STOP_LIMIT).await;
 }
 
 async fn serve_with(
@@ -850,13 +861,11 @@ async fn serve_with(
     router: Router,
     shutdown: impl Future<Output = ()>,
     deadlines: Deadlines,
+    stop_limit: Duration,
 ) {
     let mut http = http1::Builder::new();
     http.timer(TokioTimer::new())
         .header_read_timeout(deadlines.head);
-    // Every connection holds a receiver of `open`, so it is closed once the
-    // last of them is.
-    let (open, _) = watch::channel(());
     let (stop, stopping) = watch::channel(false);
     let mut shutdown = pin!(shutdown);
     loop {
@@ -873,7 +882,6 @@ async fn serve_with(
         let connection = http
             .serve_connection(TokioIo::new(stream), requests)
             .with_upgrades();
-        let held = open.subscribe();
         let mut stopping = stopping.clone();
         tokio::spawn(async move {
             let mut connection = pin!(connection);
@@ -887,12 +895,18 @@ async fn serve_with(
                     let _ = connection.await;
                 }
             }
-            drop(held);
         });
     }
+    // Every connection has its place until it is closed, sockets included,
+    // which go on after the request that opened them.
+    let mut open = listener.gate.held();
     drop(listener);
     stop.send_replace(true);
-    open.closed().await;
+    let closed = open.wait_for(|open| *open == 0);
+    if tokio::time::timeout(stop_limit, closed).await.is_err() {
+        let open = *open.borrow();
+        tracing::warn!("stopping with {open} connection(s) still open");
+    }
 }
 
 /// A request body that has to keep coming: after a grace period, at an
@@ -1451,6 +1465,8 @@ mod serve_tests {
         body_longest: Duration::from_secs(5),
     };
 
+    const STOP: Duration = Duration::from_millis(500);
+
     #[tokio::test]
     async fn what_a_body_sent_buys_only_so_much_time() {
         let started = Instant::now();
@@ -1473,10 +1489,16 @@ mod serve_tests {
         tokio::sync::oneshot::Sender<()>,
         tokio::task::JoinHandle<()>,
     ) {
-        let router = Router::new().route("/", get(|| async { "ok" })).route(
-            "/upload",
-            post(|body: Bytes| async move { body.len().to_string() }),
-        );
+        let router = Router::new()
+            .route("/", get(|| async { "ok" }))
+            .route(
+                "/upload",
+                post(|body: Bytes| async move { body.len().to_string() }),
+            )
+            .route(
+                "/never",
+                post(|_: Bytes| std::future::pending::<&'static str>()),
+            );
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let listener = CappedListener::new(listener, Gate::new(0, 0), Vec::new());
@@ -1484,7 +1506,7 @@ mod serve_tests {
         let shutdown = async {
             let _ = stopped.await;
         };
-        let served = tokio::spawn(serve_with(listener, router, shutdown, SOON));
+        let served = tokio::spawn(serve_with(listener, router, shutdown, SOON, STOP));
         (address, stop, served)
     }
 
@@ -1586,6 +1608,27 @@ mod serve_tests {
         tokio::time::timeout(Duration::from_secs(2), served)
             .await
             .expect("still serving after the last request")
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn stopping_does_not_wait_for_a_request_that_never_ends() {
+        let (address, stop, served) = server().await;
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        stream
+            .write_all(
+                b"POST /never HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\n\
+                  Content-Length: 4\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        // Asked for its body, so the request is under way.
+        stream.read_exact(&mut [0u8; 25]).await.unwrap();
+        stream.write_all(b"abcd").await.unwrap();
+        stop.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), served)
+            .await
+            .expect("still waiting for the request")
             .unwrap();
     }
 }
