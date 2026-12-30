@@ -15,7 +15,7 @@ import {
   type VersionOrigin
 } from '$lib/api/history';
 import type { NoteKind } from '$lib/api';
-import { pushToast } from '$lib/components/toast.svelte';
+import { pushToast, withProgressToast } from '$lib/components/toast.svelte';
 import { tUi } from '$lib/settings/i18n.svelte';
 import { bumpNoteHistory } from '$lib/stores/note-history-bridge.svelte';
 
@@ -176,12 +176,15 @@ export function createHistoryCapture(options: HistoryCaptureOptions) {
     const before = note.snapshot();
     clearTimer();
     try {
-      await note.save();
-      // The saved state, as in every other capture: the same content from the
-      // open document can differ in its bytes, and would be a second version.
-      // Unless the save took in a later change, such as an undone stroke.
-      if (note.snapshot() === before) await store('edited');
-      else await keep(before);
+      await withProgressToast(tUi('history.clear.running'), async () => {
+        await note.save();
+        // The saved state, as in every other capture: the same content from
+        // the open document can differ in its bytes, and would be a second
+        // version. Unless the save took in a later change, such as an undone
+        // stroke.
+        if (note.snapshot() === before) await store('edited');
+        else await keep(before);
+      });
     } catch (err) {
       console.error(`[${options.label}] version before clearing failed`, err);
       schedule();

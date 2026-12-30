@@ -291,6 +291,7 @@
     "history.restoreFailed": "Diese Version konnte nicht wiederhergestellt werden: {error}",
     "history.restoreReadOnly": "diese Notiz ist schreibgeschützt",
     "history.undoFailed": "Die Wiederherstellung konnte nicht rückgängig gemacht werden: {error}",
+    "history.clear.running": "Vor dem Leeren wird eine Version gespeichert…",
     "history.lateCheckpointFailed": "Was im letzten Moment in der Notiz ankam, konnte nicht im Verlauf gespeichert werden. „Rückgängig“ holt es zurück.",
     "history.previewUnavailable": "Für diesen Notiztyp ist noch keine visuelle Vorschau verfügbar. Du kannst diese Version trotzdem wiederherstellen.",
     "history.action.created": "Notiz erstellt",

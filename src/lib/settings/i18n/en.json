@@ -464,6 +464,7 @@
     "history.restoreFailed": "Couldn't restore this version: {error}",
     "history.restoreReadOnly": "this note is read-only",
     "history.undoFailed": "Couldn't undo the restore: {error}",
+    "history.clear.running": "Saving a version before clearing…",
     "history.lateCheckpointFailed": "What arrived in the note at the last moment couldn't be saved to its history. Undo brings it back.",
     "history.previewUnavailable": "Visual preview is not available for this note type yet. You can still restore this version.",
     "history.action.created": "Note created",
