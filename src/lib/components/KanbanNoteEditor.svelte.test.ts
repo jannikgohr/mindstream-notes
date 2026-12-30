@@ -8,6 +8,7 @@ import {
 import { afterEach, expect, it, vi } from 'vitest';
 import { setMode } from 'mode-watcher';
 import { tick } from 'svelte';
+import { EditorView } from '@codemirror/view';
 import * as Y from 'yjs';
 import { KanbanStore } from '@svar-ui/kanban-store';
 import { Awareness } from 'y-protocols/awareness';
@@ -66,7 +67,10 @@ it('tells History how many others are on the board', async () => {
 
 /** Opens a board and its card 'milk'. `remote` changes it from elsewhere, and
  *  wins where both changed the same field. */
-async function openCard(milk: Partial<KanbanCardData> = {}) {
+async function openCard(
+  milk: Partial<KanbanCardData> = {},
+  others: KanbanCardData[] = []
+) {
   const doc = new Y.Doc();
   doc.clientID = 2 ** 32 - 1;
   const store = () => {
@@ -75,7 +79,8 @@ async function openCard(milk: Partial<KanbanCardData> = {}) {
   upsertBoardIntoYDoc(doc, {
     columns: defaultColumns(),
     cards: [
-      { id: 'milk', label: 'Buy milk', column: 'todo', order: 0, ...milk }
+      { id: 'milk', label: 'Buy milk', column: 'todo', order: 0, ...milk },
+      ...others
     ]
   });
   store();
@@ -145,6 +150,70 @@ it('keeps what others change on the open card while its title is typed', async (
   await remote((milk) => milk.set('description', 'four litres'));
   await waitFor(() => expect(description()).toBe('four litres'));
   expect(title.value).toBe('Buy soy milk');
+});
+
+/** The description field as CodeMirror has it, with the text cut to `to`. */
+function cutDescription(container: HTMLElement, to: number) {
+  const field = container.querySelector<HTMLElement>(
+    '.kanban-card-editor .cm-content'
+  )!;
+  const view = EditorView.findFromDOM(field)!;
+  view.focus();
+  const { length } = view.state.doc;
+  view.dispatch({ changes: { from: to, to: length }, userEvent: 'delete' });
+  return {
+    view,
+    undo: () => fireEvent.keyDown(field, { key: 'z', ctrlKey: true })
+  };
+}
+
+it.each(['other', 'hello'])(
+  'undo in the description of a card %j brings nothing of another card back',
+  async (text) => {
+    const { container, title, description, card } = await openCard(
+      { description: 'hello world' },
+      [
+        {
+          id: 'bread',
+          label: 'Bake bread',
+          column: 'todo',
+          order: 1,
+          description: text
+        }
+      ]
+    );
+    const { view, undo } = cutDescription(container, 5);
+    view.dispatch({ selection: { anchor: 4 } });
+    view.contentDOM.blur();
+    expect(card().description).toBe('hello');
+    await fireEvent.click(screen.getByText('Bake bread'));
+    await waitFor(() => expect(title.value).toBe('Bake bread'));
+    await waitFor(() => expect(description()).toBe(text));
+    expect(view.state.selection.main.head).toBe(0);
+    view.focus();
+    await undo();
+    expect(description()).toBe(text);
+
+    cutDescription(container, 2);
+    expect(description()).toBe(text.slice(0, 2));
+    await undo();
+    expect(description()).toBe(text);
+  }
+);
+
+it('takes over a description others changed with the cursor where it was', async () => {
+  const { container, description, remote } = await openCard({
+    description: 'hello world'
+  });
+  const { view, undo } = cutDescription(container, 5);
+  view.contentDOM.blur();
+  view.focus();
+  view.dispatch({ selection: { anchor: 4 } });
+  await remote((milk) => milk.set('description', 'hello all'));
+  await waitFor(() => expect(description()).toBe('hello all'));
+  expect(view.state.selection.main.head).toBe(4);
+  await undo();
+  expect(description()).toBe('hello all');
 });
 
 it('shows a title others changed, but not while it is being typed', async () => {

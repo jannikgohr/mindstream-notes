@@ -24,9 +24,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import {
+    Compartment,
     EditorState,
     StateEffect,
-    Transaction,
     type Extension
   } from '@codemirror/state';
   import { EditorView, keymap, placeholder } from '@codemirror/view';
@@ -50,6 +50,8 @@
 
   interface Props {
     value?: string;
+    /** The card on show. Two cards can have the same text. */
+    cardId?: string | number;
     placeholder?: string;
     disabled?: boolean;
     readonly?: boolean;
@@ -64,6 +66,7 @@
 
   let {
     value = '',
+    cardId,
     placeholder: placeholderText = '',
     disabled = false,
     readonly = false,
@@ -75,6 +78,8 @@
   let view: EditorView | null = null;
   /** Set while the field takes over a text it is given, which is no typing. */
   let applying = false;
+  let shownCard: string | number | undefined;
+  const undoHistory = new Compartment();
 
   /**
    * The last text this component emitted.
@@ -166,7 +171,7 @@
   function extensions(): Extension[] {
     const editable = !disabled && !readonly;
     return [
-      history(),
+      undoHistory.of(history()),
       keymap.of([...defaultKeymap, ...historyKeymap]),
       EditorView.lineWrapping,
       placeholder(placeholderText),
@@ -215,6 +220,7 @@
     if (!host) return;
     emitted = value;
     committed = value;
+    shownCard = cardId;
     configuration = JSON.stringify([
       disabled,
       readonly,
@@ -235,14 +241,24 @@
   // keystroke coming back around.
   $effect(() => {
     const next = value ?? '';
-    if (!view || next === emitted) return;
+    const sameCard = cardId === shownCard;
+    if (!view || (sameCard && next === emitted)) return;
+    shownCard = cardId;
     emitted = next;
     committed = next;
     applying = true;
+    // Undo would put what was typed before into this text, so it starts over:
+    // taking the history out and putting it back empties it.
+    const { doc, selection } = view.state;
+    const text = view.state.toText(next);
     view.dispatch({
-      changes: { from: 0, to: view.state.doc.length, insert: next },
-      annotations: Transaction.addToHistory.of(false)
+      changes: { from: 0, to: doc.length, insert: text },
+      selection: {
+        anchor: sameCard ? Math.min(selection.main.head, text.length) : 0
+      },
+      effects: undoHistory.reconfigure([])
     });
+    view.dispatch({ effects: undoHistory.reconfigure(history()) });
     applying = false;
   });
 

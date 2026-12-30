@@ -373,6 +373,8 @@
     // (see <KanbanCardMenu> + the board's oncontextmenu below).
   });
 
+  const openCard = $derived(api?.getReactiveState().editorData);
+
   // getEditorItems drives the card-detail form. Append a "linked note" field —
   // a wikilink-to-note attribute backed by the vault's note list.
   const editorItems = $derived([
@@ -382,7 +384,7 @@
       // label so the description stays worded like the fields around it.
       .map((item) =>
         item.key === 'description'
-          ? { ...item, comp: 'mindstream-description' }
+          ? { ...item, comp: 'mindstream-description', cardId: $openCard?.id }
           : item
       ),
     {
