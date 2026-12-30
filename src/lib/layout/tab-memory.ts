@@ -1,4 +1,5 @@
 import { getContext } from 'svelte';
+import type { InkPlace } from '$lib/ink/view-transform';
 import type { PdfPlace } from '$lib/pdf/viewer-zoom';
 
 /**
@@ -7,6 +8,7 @@ import type { PdfPlace } from '$lib/pdf/viewer-zoom';
  */
 export interface TabMemory {
   pdfPlace?: PdfPlace;
+  inkPlace?: InkPlace;
   /** Called when the tab is back in the page, also in another place. */
   shown?: () => void;
 }

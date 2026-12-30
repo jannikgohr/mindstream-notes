@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { boot, createRootNote, dropOnGroup, treeItem } from './editor-helpers';
+import { clickFileTreeCreateAction } from './file-tree-toolbar';
 
 const tab = (page: Page, title: string) =>
   page.locator('.dv-tabs-container > .dv-tab').filter({ hasText: title });
@@ -92,4 +93,62 @@ test('a note keeps its place when its group or the one beside it moves', async (
     .poll(async () => (await left('Long note')) > (await left('Welcome')))
     .toBe(true);
   await expect.poll(atTop).toBe('Line 60');
+});
+
+test('an ink note comes back at its place and zoom after it was unloaded', async ({
+  page
+}) => {
+  const title = 'Untitled handwritten note';
+  await clickFileTreeCreateAction(page, 'New handwritten note');
+  await page
+    .getByRole('textbox', { name: 'New handwritten note', exact: true })
+    .press('Enter');
+  await tab(page, title).dblclick();
+  const canvas = page.getByLabel('Handwritten note canvas', { exact: true });
+  const zoomLabel = page.getByRole('button', { name: 'Choose zoom' });
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  const zoom = (await zoomLabel.textContent())!;
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 1500);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 90, box.y + 150, { steps: 8 });
+  await page.mouse.up();
+  // An editor that still saves is not unloaded.
+  await expect(page.getByLabel('Saved', { exact: true })).toBeVisible();
+  /** The edges of the ink on the canvas. */
+  const ink = () =>
+    canvas.evaluate((el: HTMLCanvasElement) => {
+      const { data } = el
+        .getContext('2d')!
+        .getImageData(0, 0, el.width, el.height);
+      const xs: number[] = [];
+      const ys: number[] = [];
+      for (let i = 0; i < data.length; i += 4) {
+        if (Math.max(data[i], data[i + 1], data[i + 2]) > 100) continue;
+        xs.push((i / 4) % el.width);
+        ys.push(Math.floor(i / 4 / el.width));
+      }
+      return [xs, ys].map((at) =>
+        at.reduce(([a, b], n) => [Math.min(a, n), Math.max(b, n)], [1e9, -1])
+      );
+    });
+  // Off the canvas, which marks the pointer on it.
+  await treeItem(page, 'Ideas').hover();
+  const before = await ink();
+  expect(before[0][1]).toBeGreaterThan(before[0][0] + 80);
+  const unloaded = await canvas.elementHandle();
+
+  // The third tab opened after it unloads the editor.
+  for (const note of ['Ideas', 'Sprint planning', 'Welcome']) {
+    await treeItem(page, note).dblclick();
+    await expect(canvas).toHaveCount(0);
+    await expect(page.locator('.ProseMirror:visible')).toBeVisible();
+  }
+  await expect
+    .poll(() => unloaded!.evaluate((el: HTMLCanvasElement) => el.width))
+    .toBe(0);
+  await tab(page, title).click();
+  await expect(zoomLabel).toHaveText(zoom);
+  await expect.poll(ink).toEqual(before);
 });
