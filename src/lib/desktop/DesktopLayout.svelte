@@ -40,7 +40,7 @@
   import { dropParked } from '$lib/editor/folio/parked-cores';
   import ResizeHandle from '$lib/components/ResizeHandle.svelte';
   import LazySettingsDialog from '$lib/settings/LazySettingsDialog.svelte';
-  import { PopoutHeaderAction } from './dockview-popout-action';
+  import { PopoutHeaderAction } from './dockview-popout-action.svelte';
   import {
     ensureTabDragPin,
     startTabDragPin,

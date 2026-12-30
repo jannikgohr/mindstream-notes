@@ -39,6 +39,7 @@ export class PopoutHeaderAction implements IHeaderActionsRenderer {
   private statusNoteId: string | null = null;
   private activePanelListener: { dispose: () => void } | null = null;
   private readonly btnTooltip: { destroy: () => void };
+  private readonly stopLabel: () => void;
 
   constructor(dock: DockviewApi | null) {
     this.dock = dock;
@@ -53,12 +54,6 @@ export class PopoutHeaderAction implements IHeaderActionsRenderer {
 
     this.btn = document.createElement('button');
     this.btn.type = 'button';
-    // tUi snapshot at construction. The header action is recreated
-    // when dockview rebuilds the chrome (e.g. on theme switch), so
-    // language changes get picked up on the next dock layout cycle —
-    // good enough for a tooltip.
-    const popoutLabel = tUi('editor.popout');
-    this.btn.setAttribute('aria-label', popoutLabel);
     this.btn.className = 'dv-popout-button';
     // Lucide "square-arrow-out-up-right" — the standard pop-out glyph.
     this.btn.innerHTML = `
@@ -72,7 +67,15 @@ export class PopoutHeaderAction implements IHeaderActionsRenderer {
       </svg>
     `;
     this.btn.addEventListener('click', this.onClick);
-    this.btnTooltip = tooltip(this.btn, popoutLabel);
+    const btnTooltip = tooltip(this.btn, null);
+    this.btnTooltip = btnTooltip;
+    this.stopLabel = $effect.root(() => {
+      $effect.pre(() => {
+        const label = tUi('editor.popout');
+        this.btn.setAttribute('aria-label', label);
+        btnTooltip.update(label);
+      });
+    });
     // A browser tab opened for a popout cannot own the vault, which allows
     // one owner per tab. The status icons above still belong in the header.
     if (isTauri()) this.el.appendChild(this.btn);
@@ -125,6 +128,7 @@ export class PopoutHeaderAction implements IHeaderActionsRenderer {
 
   dispose(): void {
     this.btn.removeEventListener('click', this.onClick);
+    this.stopLabel();
     this.btnTooltip.destroy();
     this.activePanelListener?.dispose();
     this.activePanelListener = null;
