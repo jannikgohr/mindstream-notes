@@ -220,6 +220,7 @@ pub fn forget_account(conn: &Connection) -> AppResult<()> {
          DELETE FROM moves_seen;
          DELETE FROM quarantine;
          DELETE FROM deleted_notes;
+         DELETE FROM awaited_assets;
          UPDATE spaces SET stoken = NULL, holds = 0, read_again = 0,
                 collection_uid = CASE WHEN kind = 'vault' THEN NULL ELSE collection_uid END;
          UPDATE account SET stoken = NULL;

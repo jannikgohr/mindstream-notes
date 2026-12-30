@@ -216,6 +216,7 @@ pub(in crate::sync) fn write_asset(
         if follows {
             mindstream_storage_core::sharing::bring_shown_asset(tx, &owner, space, &payload.id)?;
         }
+        mindstream_storage_core::sharing::bring_awaited_asset(tx, space, &payload.id)?;
         Ok(ApplyAssetOutcome::Applied(payload.id.clone()))
     })
 }

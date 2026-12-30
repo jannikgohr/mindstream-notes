@@ -116,3 +116,229 @@ fn pulled_note_registers_asset_that_arrived_first_and_asset_hash_tracks_bytes() 
 
     assert_shared_asset_survives_owner_purge(&db, asset_id);
 }
+
+/// The spaces that have the attachment `pic`, and how many notes still wait
+/// for one.
+fn pictures(db: &Db) -> (Vec<String>, i64) {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare("SELECT space_id FROM assets WHERE id = 'pic' ORDER BY 1")?;
+        let spaces = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let waiting = c.query_row("SELECT COUNT(*) FROM awaited_assets", [], |r| r.get(0))?;
+        Ok((spaces, waiting))
+    })
+    .unwrap()
+}
+
+fn picture_arrives(db: &Db, owner: &str, scope: Option<&str>) {
+    let picture = remote_asset("pic", owner, &[1, 2, 3]);
+    apply_asset_payload(db, &picture, "u-pic", "e", scope).unwrap();
+}
+
+/// The shares `from` and `to`, each with its top folder, and in `from` the
+/// template that shows `pic`, which has not arrived.
+fn template_without_its_picture() -> Db {
+    let db = open_memory_for_tests();
+    db.with_conn(|c| {
+        for (share, role) in [("from", "read_only"), ("to", "read_write")] {
+            spaces::share_for_tests(c, share, Some(role), Some("ada"), false)?;
+            c.execute(
+                "INSERT INTO collections (id, name, created, modified, pushed_rev, space_id, anchor)
+                 VALUES (?1 || '-top', ?1, 1, 1, 1, ?1, 1)",
+                [share],
+            )?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let mut template = note_with_asset("template", "pic");
+    template.parent_folder_id = Some("from-top".into());
+    apply_note_payload(&db, &template, "u-template", "e", Some("from"), false).unwrap();
+    db
+}
+
+fn make_from_template(db: &Db, folder: Option<&str>) -> String {
+    let input = serde_json::from_value(serde_json::json!({
+        "title": "Made",
+        "body": "![](asset:mindstream/pic)",
+        "parent_collection_id": folder,
+    }))
+    .unwrap();
+    db.with_conn(|c| mindstream_storage_core::notes::create_from(c, input, "template"))
+        .unwrap()
+        .summary
+        .id
+}
+
+#[test]
+fn a_note_made_from_a_template_gets_the_picture_that_arrives_after_it() {
+    for (folder, space) in [(None, "vault"), (Some("to-top"), "to")] {
+        let db = template_without_its_picture();
+        let made = make_from_template(&db, folder);
+        assert_eq!(pictures(&db), (vec![], 1));
+
+        picture_arrives(&db, "template", Some("from"));
+        assert_eq!(pictures(&db), (vec!["from".into(), space.into()], 0));
+        let shown = db
+            .with_conn(|c| mindstream_storage_core::assets::load_for_note(c, &made, "pic"))
+            .unwrap();
+        assert_eq!(shown.bytes, [1, 2, 3]);
+    }
+}
+
+/// Next to its template, the note shows the one picture they share.
+#[test]
+fn a_note_made_in_the_space_of_its_template_waits_for_nothing() {
+    let db = template_without_its_picture();
+    db.with_conn(|c| spaces::share_for_tests(c, "from", Some("read_write"), Some("ada"), false))
+        .unwrap();
+    let made = make_from_template(&db, Some("from-top"));
+    assert_eq!(pictures(&db), (vec![], 0));
+    picture_arrives(&db, "template", Some("from"));
+    assert_eq!(pictures(&db), (vec!["from".into()], 0));
+    db.with_conn(|c| mindstream_storage_core::assets::load_for_note(c, &made, "pic"))
+        .unwrap();
+}
+
+/// A member of a share can name any attachment in a note there. That never
+/// brings them the file, also while a note made here waits for it.
+#[test]
+fn a_pulled_note_that_names_an_attachment_of_another_space_gets_no_copy() {
+    let db = template_without_its_picture();
+    make_from_template(&db, None);
+    for (id, picture) in [("asks", "pic"), ("asks-private", "private")] {
+        let mut asks = note_with_asset(id, picture);
+        asks.parent_folder_id = Some("to-top".into());
+        apply_note_payload(&db, &asks, &format!("u-{id}"), "e", Some("to"), true).unwrap();
+    }
+    apply_note_payload(
+        &db,
+        &remote_note("mine", None, None),
+        "u-mine",
+        "e",
+        None,
+        true,
+    )
+    .unwrap();
+
+    for etag in ["e1", "e2"] {
+        let private = remote_asset("private", "mine", &[4]);
+        apply_asset_payload(&db, &private, "u-private", etag, None).unwrap();
+        picture_arrives(&db, "template", Some("from"));
+    }
+    assert_eq!(pictures(&db), (vec!["from".into(), "vault".into()], 0));
+    let in_share: i64 = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM assets WHERE space_id = 'to'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(in_share, 0);
+}
+
+/// What the note waits for, and whether it may have it, is asked again as
+/// the picture arrives.
+#[test]
+fn a_note_stops_waiting_when_the_copy_is_not_to_be_made() {
+    let cases: [(&str, &str, i64); 5] = [
+        (
+            "may only read the target",
+            "UPDATE spaces SET role = 'read_only' WHERE id = 'to'",
+            1,
+        ),
+        (
+            "shows it no more",
+            "UPDATE notes SET body = '' WHERE title = 'Made'",
+            1,
+        ),
+        ("is gone", "DELETE FROM notes WHERE title = 'Made'", 0),
+        (
+            "lost its template",
+            "DELETE FROM notes WHERE id = 'template'",
+            0,
+        ),
+        (
+            "lost the share of its template",
+            "DELETE FROM notes WHERE space_id = 'from';
+             DELETE FROM collections WHERE space_id = 'from';
+             DELETE FROM sync_items WHERE space_id = 'from';
+             DELETE FROM spaces WHERE id = 'from'",
+            0,
+        ),
+    ];
+    for (case, change, waiting) in cases {
+        let db = template_without_its_picture();
+        make_from_template(&db, Some("to-top"));
+        db.with_conn(|c| Ok(c.execute_batch(change)?)).unwrap();
+        assert_eq!(pictures(&db), (vec![], waiting), "{case}");
+        if waiting > 0 {
+            picture_arrives(&db, "template", Some("from"));
+            assert_eq!(pictures(&db), (vec!["from".into()], 0), "{case}");
+        }
+    }
+}
+
+/// The same attachment reaching this device in another space than the
+/// template's says nothing about what the template's members may see.
+#[test]
+fn a_picture_that_arrives_in_another_space_is_not_what_the_note_waits_for() {
+    let db = template_without_its_picture();
+    make_from_template(&db, Some("to-top"));
+    apply_note_payload(&db, &note_with_asset("mine", "pic"), "u", "e", None, true).unwrap();
+    picture_arrives(&db, "mine", None);
+    assert_eq!(pictures(&db), (vec!["vault".into()], 1));
+}
+
+/// Two devices of one account each make a note from the template before its
+/// picture is here. The vault ends with one copy, which both notes show on
+/// both devices. Against a development sync server, see `space_format`.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn two_devices_that_wait_for_one_picture_make_one_copy() {
+    use super::quarantine::{shared_space, signup, vault_items};
+    use super::restored_folder::Device;
+    let account = signup("awaited-picture");
+    let author = Device::new(&account);
+    let share = shared_space(&author.db, &account.0, &account.1, "top");
+    author.add_note("template", "top");
+    author.change("UPDATE notes SET body = '![](asset:mindstream/pic)' WHERE id = 'template'");
+    let devices = [Device::new(&account), Device::new(&account)];
+    for device in [&author, &devices[0], &devices[1]] {
+        device.sync();
+    }
+    let made = devices
+        .each_ref()
+        .map(|device| make_from_template(&device.db, None));
+    author.change(&format!(
+        "INSERT INTO assets (id, owning_note_id, mime_type, bytes, size, created, modified,
+                             content_hash, space_id)
+         VALUES ('pic', 'template', 'image/png', x'010203', 3, 1, 1, 'h', '{share}')"
+    ));
+    author.sync();
+    for _ in 0..3 {
+        for device in &devices {
+            device.sync();
+        }
+    }
+
+    for device in &devices {
+        assert_eq!(pictures(&device.db).0.len(), 2);
+        assert_eq!(device.unsent(), 0);
+        for note in &made {
+            device
+                .db
+                .with_conn(|c| mindstream_storage_core::assets::load_for_note(c, note, "pic"))
+                .unwrap();
+        }
+    }
+    let vault = vault_items(&author.db, &account.0);
+    let copies = vault.list(None).unwrap();
+    let copies = copies.data().iter().filter(|item| {
+        !item.is_deleted() && ItemMeta::of(item).item_type.as_deref() == Some(ITEM_TYPE_ASSET)
+    });
+    assert_eq!(copies.count(), 1);
+}
