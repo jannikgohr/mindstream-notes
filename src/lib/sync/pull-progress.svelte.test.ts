@@ -81,6 +81,40 @@ describe('an empty vault', () => {
     expect(notesUnread()).toContain("Couldn't get");
   });
 
+  it.each([true, false])(
+    'waits for the sync after the one that ran when a folder was joined, went through: %s',
+    (through) => {
+      loadTree(3);
+      signIn();
+      pullProgress.running(true);
+      pullProgress.expect();
+      if (through) pullProgress.completed(false);
+      pullProgress.running(false);
+      expect(pullProgress.failed).toBe(false);
+      expect(pullProgress.awaited).toBe(true);
+
+      pullProgress.running(true);
+      expect(pullProgress.awaited).toBe(true);
+      pullProgress.completed(false);
+      pullProgress.running(false);
+      expect(pullProgress.awaited).toBe(false);
+      expect(notesUnread()).toBeNull();
+    }
+  );
+
+  it('counts the second of two syncs that overlap when a folder is joined', () => {
+    loadTree(3);
+    signIn();
+    pullProgress.running(true);
+    pullProgress.expect();
+    pullProgress.completed(false);
+    expect(pullProgress.awaited).toBe(true);
+    pullProgress.completed(false);
+    expect(pullProgress.awaited).toBe(false);
+    pullProgress.running(false);
+    expect(notesUnread()).toBeNull();
+  });
+
   it('is not called empty before it is known who is signed in', () => {
     loadTree(0);
     pullProgress.scheduled = null;

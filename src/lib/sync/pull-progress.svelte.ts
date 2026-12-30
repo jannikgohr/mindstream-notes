@@ -45,6 +45,9 @@ class PullProgress {
   /** The sync that runs has brought folders or notes. */
   #brought = $state(false);
   #expected = $state(wasExpected());
+  /** A sync that started before the user did what brings the notes. In the
+   *  browser the next one can overlap it, without an end in between. */
+  #early: 'runs' | 'completed' | null = null;
   /** How the last sync since the sign-in ended. */
   #last = $state<'completed' | 'failed' | null>(null);
   /** `tree.loads` when a sync ended that the tree has yet to show. */
@@ -56,6 +59,7 @@ class PullProgress {
    *  account now that has none yet. */
   expect(notes = true): void {
     this.#last = null;
+    this.#early = notes && this.#running ? 'runs' : null;
     this.#setExpected(notes);
   }
   #setExpected(expected: boolean) {
@@ -121,7 +125,8 @@ class PullProgress {
     } else {
       // A sync that went through has said so before. One that started before
       // this window listened counts, too.
-      if (this.#last !== 'completed') this.#last = 'failed';
+      if (this.#last !== 'completed' && !this.#early) this.#last = 'failed';
+      this.#early = null;
       this.#brought = false;
     }
     this.#running = running;
@@ -134,6 +139,10 @@ class PullProgress {
   completed(treeChanged: boolean): void {
     if (treeChanged && (this.#brought || this.#wanted))
       this.#loadsAtEnd = tree.loads;
+    if (this.#early === 'runs') {
+      this.#early = 'completed';
+      return;
+    }
     this.#last = 'completed';
     this.#setExpected(false);
   }
