@@ -390,6 +390,8 @@ export default function ExcalidrawIsland({
         excalidrawAPI={handleApi}
         onChange={handleChange}
         generateIdForFile={generateIdForFile}
+        // Also called for what is pasted or comes from a library.
+        onDuplicate={withoutGeneratedHtml}
         viewModeEnabled={readOnly}
         theme={theme}
         langCode={excalidrawLangCode(language)}
