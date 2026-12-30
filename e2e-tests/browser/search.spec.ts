@@ -67,7 +67,8 @@ test('lists recent notes before typing and narrows them with filters', async ({
     dialog.getByRole('textbox', { name: 'Search notes' })
   ).toBeFocused();
 
-  await dialog.getByRole('button', { name: 'Clear filters' }).click();
+  // One in the filter panel, one under the message.
+  await dialog.getByRole('button', { name: 'Clear filters' }).last().click();
   await expect(dialog.getByText('Sprint planning')).toBeVisible();
 });
 
@@ -103,4 +104,18 @@ test('completes type: words with Tab and removes the pill with Backspace', async
   await expect(input).toHaveValue('');
   await expect(pill).toHaveCount(0);
   await expect(dialog.getByText('Recent notes')).toBeVisible();
+});
+
+test('clears a command search that finds nothing, from the keyboard', async ({
+  page
+}) => {
+  await page.getByRole('button', { name: 'Command palette' }).click();
+  const input = page.getByRole('textbox', { name: 'Command palette' });
+  await input.fill('zebra');
+  await expect(page.getByText('No commands match “zebra”.')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Clear search' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(input).toHaveValue('');
+  await expect(input).toBeFocused();
 });

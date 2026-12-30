@@ -5,6 +5,7 @@
    * key, and other digits if it gave them one of its own.
    */
   import { onMount } from 'svelte';
+  import FieldError from '$lib/components/FieldError.svelte';
   import { ownKeyFingerprint } from '$lib/api/sharing';
   import KeyFingerprint from '$lib/sharing/KeyFingerprint.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
@@ -32,6 +33,6 @@
   {#if fingerprint}
     <KeyFingerprint value={fingerprint} />
   {:else if failed}
-    <p class="text-xs text-destructive">{tUi('account.key.unavailable')}</p>
+    <FieldError>{tUi('account.key.unavailable')}</FieldError>
   {/if}
 </div>

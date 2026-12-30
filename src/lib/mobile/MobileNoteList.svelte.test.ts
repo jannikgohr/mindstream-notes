@@ -137,6 +137,23 @@ describe('MobileNoteList selection bar in the Shared tab', () => {
   });
 });
 
+describe('MobileNoteList with nothing in a shared folder', () => {
+  it('speaks of the folder, and of adding a note only where that is allowed', () => {
+    seed(
+      [sharedFolder('team', 'read_write'), sharedFolder('board', 'read_only')],
+      []
+    );
+    tree.ready = true;
+    mobileState.currentFolderId = 'team';
+    render(MobileNoteList, { onOpenNote: () => {} });
+    expect(screen.getByText(/button to add a note/)).toBeTruthy();
+
+    mobileState.currentFolderId = 'board';
+    flushSync();
+    expect(screen.getByText(/view only/)).toBeTruthy();
+  });
+});
+
 describe('MobileNoteList trash', () => {
   it('deletes only the notes a tag filter shows', async () => {
     seed(

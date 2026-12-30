@@ -8,6 +8,7 @@
    * takes an account on the link's server.
    */
   import { Link, X } from '@lucide/svelte';
+  import FieldError from '$lib/components/FieldError.svelte';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
   import {
@@ -149,12 +150,18 @@
             spellcheck={false}
             placeholder={tUi('sharing.join.linkPlaceholder')}
             class="h-8"
+            readonly={pending}
             oninput={edited}
           />
         </label>
         {#if preview === null}
           <div class="flex justify-end">
-            <Button size="sm" type="submit" disabled={!shaped || pending}>
+            <Button
+              size="sm"
+              type="submit"
+              disabled={!shaped || pending}
+              busy={pending}
+            >
               {tUi('sharing.join.look')}
             </Button>
           </div>
@@ -187,7 +194,13 @@
         </div>
         {#if preview.signed_in && !preview.already_member}
           <div class="flex justify-end">
-            <Button size="sm" type="button" disabled={pending} onclick={join}>
+            <Button
+              size="sm"
+              type="button"
+              disabled={pending}
+              busy={pending}
+              onclick={join}
+            >
               {tUi('sharing.join.join')}
             </Button>
           </div>
@@ -195,11 +208,11 @@
       {/if}
 
       {#if error}
-        <p
-          class="rounded-md border border-destructive/30 bg-destructive/10 px-2 py-1.5 text-xs text-destructive"
+        <FieldError
+          class="rounded-md border border-destructive/30 bg-destructive/10 px-2 py-1.5"
         >
           {error}
-        </p>
+        </FieldError>
       {/if}
     </div>
   </div>

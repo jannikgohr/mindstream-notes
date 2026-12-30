@@ -3,6 +3,8 @@
   import { useNavOverlay } from '$lib/mobile/state.svelte';
   import { Check, ChevronDown, Search, X } from '@lucide/svelte';
   import { tooltip } from '$lib/actions/tooltip';
+  import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
+  import { shortName } from '$lib/utils';
 
   interface Item {
     value: string;
@@ -16,7 +18,8 @@
     onChange: (next: string) => void;
     unsetLabel: string;
     searchLabel?: string;
-    emptyLabel?: string;
+    /** Said under the unset choice while there is nothing to pick from. */
+    noItemsLabel: string;
     ariaLabel?: string;
   }
   let {
@@ -25,7 +28,7 @@
     onChange,
     unsetLabel,
     searchLabel = 'Search…',
-    emptyLabel = 'No matches',
+    noItemsLabel,
     ariaLabel
   }: Props = $props();
 
@@ -149,7 +152,7 @@
           <button
             type="button"
             class="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-            aria-label={searchLabel}
+            aria-label={tUi('search.clear')}
             onclick={() => {
               query = '';
               highlighted = 0;
@@ -195,11 +198,16 @@
               <Check class="size-3.5 shrink-0 text-muted-foreground" />
             {/if}
           </button>
-        {:else}
-          <p class="px-2 py-3 text-center text-xs text-muted-foreground">
-            {emptyLabel}
-          </p>
         {/each}
+        {#if items.length === 0 || filteredItems.length === 0}
+          <p
+            class="px-2 py-3 text-center text-xs text-muted-foreground [overflow-wrap:anywhere]"
+          >
+            {items.length === 0
+              ? noItemsLabel
+              : tUiFormat('picker.empty', { query: shortName(query.trim()) })}
+          </p>
+        {/if}
       </div>
     </div>
   {/if}

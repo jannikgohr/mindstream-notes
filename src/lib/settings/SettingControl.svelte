@@ -16,6 +16,7 @@
   import { CircleHelp, Eye, EyeOff, Loader2 } from '@lucide/svelte';
   import { tooltip } from '$lib/actions/tooltip';
   import { pushToast } from '$lib/components/toast.svelte';
+  import FieldError from '$lib/components/FieldError.svelte';
   import { Button } from '$lib/components/ui/button';
   import { authSession } from '$lib/api/auth.svelte';
   import { isCommandError, toErrorMessage } from '$lib/api/errors';
@@ -32,6 +33,7 @@
     SETTING_ACTIONS
   } from './registry.svelte';
   import { tDescription, tLabel, tUi, tUiFormat, tValue } from './i18n.svelte';
+  import { notesUnread } from '$lib/stores/tree.svelte';
   import { trashPaused } from '$lib/trash/notice.svelte';
   import { TRASH_RETENTION } from '$lib/trash/setting';
   import SettingSelect from './SettingSelect.svelte';
@@ -281,16 +283,12 @@
       >
     {/if}
     {#if warning}
-      <p class="mt-1 text-xs text-destructive" role="status">{warning}</p>
+      <FieldError class="mt-1" role="status">{warning}</FieldError>
     {/if}
     {#if secretProblem}
-      <p
-        id="{setting.id}-problem"
-        class="mt-1 text-xs text-destructive"
-        role="alert"
-      >
+      <FieldError id="{setting.id}-problem" class="mt-1">
         {secretProblem}
-      </p>
+      </FieldError>
     {/if}
 
     <!--
@@ -429,6 +427,7 @@
           <input
             type={secretVisible ? 'text' : 'password'}
             bind:value={secretDraft}
+            oninput={() => (secretError = null)}
             onkeydown={(e) => {
               if (e.key === 'Enter') saveSecret();
             }}
@@ -558,7 +557,7 @@
         onChange={commit}
         unsetLabel={tUi('picker.none')}
         searchLabel={tUi('picker.search')}
-        emptyLabel={tUi('picker.empty')}
+        noItemsLabel={notesUnread() ?? tUi('picker.noFolders')}
         ariaLabel={label}
       />
     {:else if setting.type === 'tag'}
@@ -568,7 +567,7 @@
         onChange={commit}
         unsetLabel={tUi('picker.none')}
         searchLabel={tUi('picker.search')}
-        emptyLabel={tUi('picker.empty')}
+        noItemsLabel={notesUnread() ?? tUi('picker.noTags')}
         ariaLabel={label}
       />
     {:else if setting.type === 'note'}
@@ -578,7 +577,7 @@
         onChange={commit}
         unsetLabel={tUi('picker.none')}
         searchLabel={tUi('picker.search')}
-        emptyLabel={tUi('picker.empty')}
+        noItemsLabel={notesUnread() ?? tUi('picker.noNotes')}
         ariaLabel={label}
       />
     {:else if setting.type === 'color'}
@@ -620,14 +619,11 @@
       <Button
         variant={s.variant ?? 'default'}
         size="sm"
-        aria-busy={running}
+        busy={running}
         aria-disabled={running}
         class="aria-disabled:cursor-wait aria-disabled:opacity-60"
         onclick={fireAction}
       >
-        {#if running}
-          <Loader2 class="animate-spin" aria-hidden="true" />
-        {/if}
         {label}
       </Button>
     {/if}

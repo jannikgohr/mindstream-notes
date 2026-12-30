@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Share2, TriangleAlert, X } from '@lucide/svelte';
   import { tooltip } from '$lib/actions/tooltip';
+  import FieldError from '$lib/components/FieldError.svelte';
   import { Button } from '$lib/components/ui/button';
   import { acceptShare, declineShare } from '$lib/api/sharing';
   import { runSync } from '$lib/sync/runner';
@@ -135,7 +136,7 @@
         </div>
       {/if}
       {#if error}
-        <p class="mt-1 text-xs text-destructive">{error}</p>
+        <FieldError class="mt-1">{error}</FieldError>
       {/if}
       <div class="mt-2 flex items-center gap-1.5">
         <Button

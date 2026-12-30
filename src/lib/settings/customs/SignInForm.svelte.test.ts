@@ -12,6 +12,7 @@ import {
   waitFor
 } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { tick } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { CommandErrorCode } from '$lib/api/core';
 import type { ServerCheckResult } from '$lib/api/auth.svelte';
@@ -24,10 +25,10 @@ Object.defineProperty(Comment, Symbol.hasInstance, {
 const etebaseLogin = vi.fn();
 const etebaseLogout = vi.fn();
 const upsertNotification = vi.fn();
-const auth = vi.hoisted(() => ({
+const auth = $state({
   initialised: true,
   current: null as null | { username: string; server_url: string }
-}));
+});
 const adoptSession = vi.fn();
 const accountSignup = vi.fn();
 const accountRecover = vi.fn();
@@ -37,7 +38,14 @@ const settings = new SvelteMap<string, unknown>();
 
 vi.mock('$lib/api/auth.svelte', () => ({
   MANAGED_SERVER_URL: 'https://managed.example.test/',
-  authSession: auth,
+  authSession: {
+    get initialised() {
+      return auth.initialised;
+    },
+    get current() {
+      return auth.current;
+    }
+  },
   adoptSession: (session: unknown) => adoptSession(session),
   checkEtebaseServerUrl: (url: string) => checkEtebaseServerUrl(url),
   etebaseLogin: (input: unknown) => etebaseLogin(input),
@@ -68,6 +76,7 @@ vi.mock('../store.svelte', () => ({
 }));
 
 import { pendingReveal } from '$lib/account/pending-reveal.svelte';
+import { runSync } from '$lib/sync/runner';
 import SignInForm from './SignInForm.svelte';
 
 const SESSION = { username: 'ann', server_url: 'https://notes.example.test/' };
@@ -79,6 +88,8 @@ function refused(reason: string) {
 async function type(label: string, value: string) {
   await fireEvent.input(screen.getByLabelText(label), { target: { value } });
 }
+
+const leave = (label: string) => fireEvent.blur(screen.getByLabelText(label));
 
 const button = (name: string) =>
   screen.getByRole('button', { name }) as HTMLButtonElement;
@@ -291,7 +302,31 @@ describe('checking the server URL', () => {
     await type('Server URL', 'http://notes.example.com');
 
     expect(screen.queryByTestId('account-error')).toBeNull();
+  });
+
+  it('names a bad address once the field is left, and until it is right', async () => {
+    render(SignInForm);
+    await type('Server URL', 'http://notes.example.com');
+    expect(screen.queryByText(/Use https:\/\//)).toBeNull();
+
+    await leave('Server URL');
     expect(screen.getByText(/Use https:\/\//)).toBeTruthy();
+    expect(checkEtebaseServerUrl).not.toHaveBeenCalled();
+
+    await type('Server URL', 'https://notes.example.com');
+    expect(screen.queryByText(/Use https:\/\//)).toBeNull();
+  });
+
+  it('names a bad address when the form is sent, and sends nothing', async () => {
+    settings.set('account.serverUrl', 'http://notes.example.com');
+    render(SignInForm);
+    await type('Username', 'ann');
+    await type('Password', 'hunter22');
+    expect(screen.queryByText(/Use https:\/\//)).toBeNull();
+
+    await fireEvent.click(button('Sign in'));
+    expect(screen.getByText(/Use https:\/\//)).toBeTruthy();
+    expect(etebaseLogin).not.toHaveBeenCalled();
   });
 });
 
@@ -334,6 +369,18 @@ describe('signing in', () => {
       password: 'hunter22',
       code: '123456'
     });
+  });
+
+  it('drops what the server refused once the form is changed', async () => {
+    etebaseLogin.mockRejectedValueOnce(refused('login_bad_signature'));
+    render(SignInForm);
+    await type('Username', 'ann');
+    await type('Password', 'not it');
+    await fireEvent.click(button('Sign in'));
+    await screen.findByTestId('account-error');
+
+    await type('Password', 'hunter22');
+    expect(screen.queryByTestId('account-error')).toBeNull();
   });
 
   it('says so when the code is wrong', async () => {
@@ -529,16 +576,44 @@ describe('creating an account', () => {
     await openSignup();
     await type('Username', 'ann');
     await type('Email', 'ann@example.test');
-    await type('Password', 'short');
-    expect(screen.getByText('Use at least 8 characters.')).toBeTruthy();
+    const tooShort = () => screen.queryByText('Use at least 8 characters.');
+    const mismatch = () =>
+      screen.queryByText('The two passwords are not the same.');
 
+    await type('Password', 'short');
+    expect(tooShort()).toBeNull();
+    await leave('Password');
+    expect(tooShort()).toBeTruthy();
     await type('Password', 'correct horse');
+    expect(tooShort()).toBeNull();
+
     await type('Repeat password', 'correct house');
+    expect(mismatch()).toBeNull();
+    await fireEvent.click(button('Create account'));
+    expect(mismatch()).toBeTruthy();
     expect(
-      screen.getByText('The two passwords are not the same.')
-    ).toBeTruthy();
-    expect(button('Create account').disabled).toBe(true);
+      screen.getByLabelText('Repeat password').getAttribute('aria-invalid')
+    ).toBe('true');
     expect(accountSignup).not.toHaveBeenCalled();
+
+    await type('Repeat password', 'correct horse');
+    expect(mismatch()).toBeNull();
+    expect(button('Create account').disabled).toBe(false);
+  });
+
+  it('asks a server about itself once its address is typed out', async () => {
+    await openSignup();
+    await waitFor(() => expect(accountServerInfo).toHaveBeenCalled());
+    accountServerInfo.mockClear();
+
+    await type('Server URL', 'https://notes.ex');
+    await type('Server URL', 'https://notes.example.org');
+    expect(accountServerInfo).not.toHaveBeenCalled();
+    await leave('Server URL');
+    await waitFor(() => expect(accountServerInfo).toHaveBeenCalledOnce());
+    expect(accountServerInfo.mock.calls[0][0].serverUrl).toBe(
+      'https://notes.example.org'
+    );
   });
 
   it('says so when the address is not a sync server', async () => {
@@ -547,6 +622,9 @@ describe('creating an account', () => {
     expect((await screen.findByTestId('account-error')).textContent).toMatch(
       /does not answer like a Mindstream sync server/
     );
+    // It is about the address, not about the name.
+    await type('Username', 'ann');
+    expect(screen.getByTestId('account-error')).toBeTruthy();
   });
 });
 
@@ -605,6 +683,22 @@ describe('recovering', () => {
       ''
     );
     expect(screen.queryByLabelText('Recovery key')).toBeNull();
+  });
+});
+
+describe('a session that ends during a sync', () => {
+  it('leaves the error of that sync out of the sign-in form', async () => {
+    auth.current = SESSION;
+    vi.mocked(runSync).mockImplementationOnce(async () => {
+      auth.current = null;
+      throw new Error('session expired');
+    });
+    render(SignInForm);
+    await fireEvent.click(button('Sync now'));
+    await vi.mocked(runSync).mock.results[0].value.catch(() => {});
+    await screen.findByTestId('account-form');
+    await tick();
+    expect(screen.queryByText(/session expired/)).toBeNull();
   });
 });
 

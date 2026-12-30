@@ -9,6 +9,7 @@
    */
   import { onMount } from 'svelte';
   import { Check, Copy, Link, Trash2 } from '@lucide/svelte';
+  import FieldError from '$lib/components/FieldError.svelte';
   import { Button } from '$lib/components/ui/button';
   import {
     createShareLink,
@@ -139,7 +140,11 @@
   });
 </script>
 
-<section class="space-y-2" data-testid="share-links">
+<section
+  class="space-y-2"
+  data-testid="share-links"
+  onchange={() => (error = null)}
+>
   <div class="flex items-center gap-1.5 text-xs font-medium">
     <Link class="size-3.5 text-primary" />
     <span>{tUi('sharing.links.heading')}</span>
@@ -172,7 +177,7 @@
   {/if}
 
   {#if loadFailed}
-    <p class="text-xs text-destructive">{tUi('sharing.links.loadFailed')}</p>
+    <FieldError>{tUi('sharing.links.loadFailed')}</FieldError>
   {:else if links.length > 0}
     <ul class="space-y-1">
       {#each links as link (link.uid)}
@@ -238,7 +243,13 @@
         <option value={count}>{days_(count)}</option>
       {/each}
     </select>
-    <Button type="button" size="sm" disabled={pending} onclick={create}>
+    <Button
+      type="button"
+      size="sm"
+      disabled={pending}
+      busy={pending}
+      onclick={create}
+    >
       {tUi('sharing.links.create')}
     </Button>
   </div>
@@ -249,6 +260,6 @@
     </label>
   {/if}
   {#if error}
-    <p class="text-xs text-destructive">{error}</p>
+    <FieldError>{error}</FieldError>
   {/if}
 </section>

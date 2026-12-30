@@ -201,6 +201,11 @@ describe('making a link', () => {
     expect(await screen.findByText(/too many links already/)).toBeTruthy();
     expect(screen.queryByTestId('share-link-text')).toBeNull();
     expect(button('Create link').disabled).toBe(false);
+
+    await fireEvent.change(screen.getAllByRole('combobox')[0], {
+      target: { value: 'read_write' }
+    });
+    expect(screen.queryByText(/too many links already/)).toBeNull();
   });
 
   it('copies the new link', async () => {

@@ -47,8 +47,9 @@ export interface UserMentionBridge {
     caretRect: CaretRect | null;
     /** Index in the popup's filtered list currently highlighted. */
     highlight: number;
-    /** Candidates who can view the note. Populated by the host (NoteEditor). */
-    users: MentionUser[];
+    /** Candidates who can view the note. Populated by the host (NoteEditor),
+     *  null until it has them. */
+    users: MentionUser[] | null;
   };
   /**
    * Popup calls this to commit a selected user. Plugin replaces the
@@ -77,7 +78,7 @@ export function createUserMentionBridge(): UserMentionBridge {
     query: '',
     caretRect: null as CaretRect | null,
     highlight: 0,
-    users: [] as MentionUser[]
+    users: null as MentionUser[] | null
   });
 
   return createTypeaheadHandlers(state, (_user: { username: string }) => {});

@@ -60,6 +60,6 @@ test('switches between desktop note sources', async ({ page }) => {
 
   await page.getByRole('button', { name: 'Favourites', exact: true }).click();
   await expect(
-    page.getByText('Favourite notes will appear here.')
+    page.getByText('Point at a note and click its star')
   ).toBeVisible();
 });

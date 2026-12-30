@@ -17,7 +17,10 @@ vi.mock('@floating-ui/dom', () => ({
   shift: vi.fn(),
   size: vi.fn()
 }));
-vi.mock('$lib/settings/i18n.svelte', () => ({ tUi: (key: string) => key }));
+vi.mock('$lib/settings/i18n.svelte', () => ({
+  tUi: (key: string) => key,
+  tUiFormat: (key: string) => key
+}));
 
 const caret = { top: 1, left: 1, right: 2, bottom: 2, width: 1, height: 1 };
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -36,6 +39,27 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+});
+
+describe('nobody to offer', () => {
+  it.each([
+    ['the people are not here yet', null, 'loading'],
+    ['nobody else can open the note', [], 'empty'],
+    [
+      'nobody has that name',
+      [{ username: 'ada', accessLevel: null, isSelf: true }],
+      'noMatch'
+    ]
+  ])('says that %s', async (_, users, key) => {
+    const bridge = createUserMentionBridge();
+    render(UserMentionMenu, { bridge });
+    bridge.state.users = users;
+    bridge.state.query = 'zoe';
+    bridge.state.caretRect = caret;
+    bridge.state.open = true;
+    await tick();
+    expect(menu()?.textContent?.trim()).toBe(`editor.userMention.menu.${key}`);
+  });
 });
 
 describe('typeahead popup positioning', () => {

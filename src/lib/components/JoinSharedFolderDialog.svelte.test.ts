@@ -66,6 +66,8 @@ async function look(text = LINK) {
   await waitFor(() => expect(openShareLink).toHaveBeenCalled());
 }
 
+const field = () => screen.getByLabelText('Invite link') as HTMLInputElement;
+
 beforeEach(() => {
   openShareLink.mockReset().mockResolvedValue(preview());
   claimShareLink.mockReset().mockResolvedValue(undefined);
@@ -101,6 +103,20 @@ describe('looking at a link', () => {
     expect(shown.textContent).toContain('Can edit');
     expect(shown.textContent).toContain('notes.example.test');
     expect(claimShareLink).not.toHaveBeenCalled();
+  });
+
+  it('keeps the link as it is while it is looked at', async () => {
+    let answer!: (shown: ShareLinkPreview) => void;
+    openShareLink.mockReturnValue(
+      new Promise<ShareLinkPreview>((resolve) => (answer = resolve))
+    );
+    render(JoinSharedFolderDialog);
+    await look();
+    expect(field().readOnly).toBe(true);
+
+    answer(preview());
+    await screen.findByTestId('join-link-preview');
+    expect(field().readOnly).toBe(false);
   });
 
   it('opens with the link it was given', () => {

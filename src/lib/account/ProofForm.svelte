@@ -5,7 +5,7 @@
    * protected. The server checks both, so a refusal comes back from there
    * and is shown here.
    */
-  import { Loader2 } from '@lucide/svelte';
+  import FieldError from '$lib/components/FieldError.svelte';
   import { Button } from '$lib/components/ui/button';
   import { tUi } from '$lib/settings/i18n.svelte';
   import { describeRefusal } from './refusal';
@@ -59,6 +59,7 @@
 >
   <form
     class="grid gap-2"
+    oninput={() => (error = null)}
     onsubmit={(e) => {
       e.preventDefault();
       void submit();
@@ -94,9 +95,7 @@
       </label>
     {/if}
     {#if error}
-      <p class="text-xs text-destructive" data-testid="account-proof-error">
-        {error}
-      </p>
+      <FieldError data-testid="account-proof-error">{error}</FieldError>
     {/if}
     <div class="flex flex-wrap items-center gap-2">
       <Button
@@ -104,13 +103,9 @@
         size="sm"
         variant={destructive ? 'destructive' : 'default'}
         disabled={!canSubmit}
+        {busy}
       >
-        <span class="inline-flex items-center">
-          {#if busy}
-            <Loader2 class="mr-1.5 size-3.5 animate-spin" />
-          {/if}
-          {submitLabel}
-        </span>
+        {submitLabel}
       </Button>
       <Button
         type="button"

@@ -2,7 +2,6 @@
   import {
     ChevronDown,
     Download,
-    LoaderCircle,
     MonitorPlay,
     RotateCcw,
     Server
@@ -92,11 +91,12 @@
           size="sm"
           class="text-muted-foreground"
           disabled={busy}
+          {busy}
+          busyLabel={tUi('browser.demo.resetting')}
           onclick={reset}
         >
-          {#if busy}<LoaderCircle class="animate-spin" aria-hidden="true" />
-          {:else}<RotateCcw aria-hidden="true" />{/if}
-          {tUi(busy ? 'browser.demo.resetting' : 'browser.demo.reset')}
+          <RotateCcw aria-hidden="true" />
+          {tUi('browser.demo.reset')}
         </Button>
         <Button
           variant="ghost"

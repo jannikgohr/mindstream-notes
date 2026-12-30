@@ -6,12 +6,21 @@ import {
   waitFor
 } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi
+} from 'vitest';
 import type { NoteSummary, SearchHit } from '$lib/api';
 import { searchNotes } from '$lib/api';
 import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
+import { tree } from '$lib/stores/tree.svelte';
 import SearchDialog from './SearchDialog.svelte';
-import { closeSearch, openSearch } from './store.svelte';
+import { closeSearch, openSearch, searchDialog } from './store.svelte';
 
 vi.mock('$lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/api')>()),
@@ -192,7 +201,7 @@ describe('a search that fails', () => {
     expect((await screen.findByRole('alert')).textContent).toContain(
       'disk I/O error'
     );
-    expect(screen.queryByText('No notes match your search.')).toBeNull();
+    expect(screen.queryByText(/No notes match/)).toBeNull();
 
     vi.mocked(searchNotes).mockResolvedValueOnce(hits('one', 1));
     await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
@@ -201,5 +210,51 @@ describe('a search that fails', () => {
     );
     expect(screen.queryByRole('alert')).toBeNull();
     expect(document.activeElement).toBe(input);
+  });
+});
+
+describe('a search that finds nothing', () => {
+  const input = () =>
+    screen.getByRole('textbox', { name: 'Search notes' }) as HTMLInputElement;
+
+  beforeEach(() => {
+    vi.mocked(searchNotes).mockResolvedValue([]);
+  });
+  afterEach(() => {
+    closeSearch();
+    cleanup();
+  });
+
+  it('names what was searched and clears it, in the field', async () => {
+    render(SearchDialog);
+    openSearch();
+    await screen.findByRole('textbox', { name: 'Search notes' });
+    await fireEvent.input(input(), { target: { value: 'zebra' } });
+    await screen.findByText(/“zebra”/);
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+    expect(input().value).toBe('');
+    expect(screen.queryByText(/“zebra”/)).toBeNull();
+  });
+
+  it('does not blame a filter for notes that were never read', async () => {
+    tree.error = 'disk I/O error';
+    searchDialog.filtersOpen = true;
+    onTestFinished(() => {
+      tree.error = null;
+      searchDialog.filtersOpen = false;
+    });
+    render(SearchDialog);
+    openSearch();
+    await fireEvent.click(
+      await screen.findByRole('button', { name: 'Favourites' })
+    );
+    await screen.findByText(/disk I\/O error/);
+    expect(screen.queryByText('No notes match these filters.')).toBeNull();
+
+    await fireEvent.click(
+      screen.getAllByRole('button', { name: 'Clear filters' })[0]
+    );
+    expect(document.activeElement).toBe(input());
   });
 });

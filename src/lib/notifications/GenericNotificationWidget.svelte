@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Loader2, X } from '@lucide/svelte';
+  import { X } from '@lucide/svelte';
   import { tooltip } from '$lib/actions/tooltip';
   import CopyDetailsButton from '$lib/components/CopyDetailsButton.svelte';
   import { Button } from '$lib/components/ui/button';
@@ -81,11 +81,9 @@
               size="sm"
               variant="outline"
               disabled={busy}
+              {busy}
               onclick={handleOpen}
             >
-              {#if busy}
-                <Loader2 class="animate-spin" />
-              {/if}
               {action}
             </Button>
           {/if}

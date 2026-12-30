@@ -11,6 +11,7 @@
   import { accountSaveSecretFile } from '$lib/api/account';
   import type { SecretFile } from '$lib/api/account';
   import { isTauri } from '$lib/api/core';
+  import FieldError from '$lib/components/FieldError.svelte';
   import { Button } from '$lib/components/ui/button';
   import { isMobile } from '$lib/platform';
   import { tUi } from '$lib/settings/i18n.svelte';
@@ -114,9 +115,9 @@
     </label>
   </div>
   {#if saveFailed}
-    <p class="text-xs text-destructive" data-testid="secret-reveal-save-failed">
+    <FieldError data-testid="secret-reveal-save-failed">
       {tUi('account.reveal.saveFailed')}
-    </p>
+    </FieldError>
   {/if}
   <div>
     <Button

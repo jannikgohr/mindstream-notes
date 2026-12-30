@@ -6,19 +6,16 @@
    * server checks both. A forgotten password goes through the recovery key
    * on the sign-in form.
    */
-  import { Loader2 } from '@lucide/svelte';
   import {
     accountChangePassword,
     type SecurityOverview
   } from '$lib/api/account';
+  import FieldError from '$lib/components/FieldError.svelte';
   import { Button } from '$lib/components/ui/button';
-  import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
+  import { tUi } from '$lib/settings/i18n.svelte';
+  import { newPasswordCheck } from './field-checks.svelte';
   import { describeRefusal, refusalReason } from './refusal';
-  import {
-    FIELD_CLASS,
-    FIELD_LABEL_CLASS,
-    MIN_PASSWORD_LENGTH
-  } from './styles';
+  import { FIELD_CLASS, FIELD_LABEL_CLASS } from './styles';
 
   interface Props {
     overview: SecurityOverview;
@@ -27,6 +24,7 @@
 
   let { overview, onChanged }: Props = $props();
 
+  const uid = $props.id();
   let open = $state(false);
   let currentPassword = $state('');
   let password = $state('');
@@ -37,24 +35,15 @@
   let wrongPassword = $state<string | null>(null);
   let changed = $state(false);
 
-  const problem = $derived.by(() => {
-    if (password.length === 0) return null;
-    if (password.length < MIN_PASSWORD_LENGTH) {
-      return tUiFormat('account.password.tooShort', {
-        count: MIN_PASSWORD_LENGTH
-      });
-    }
-    if (passwordAgain.length > 0 && password !== passwordAgain) {
-      return tUi('account.password.mismatch');
-    }
-    return null;
-  });
+  const newPassword = newPasswordCheck(
+    () => password,
+    () => passwordAgain
+  );
 
   const canSubmit = $derived(
     !busy &&
       currentPassword.length > 0 &&
-      password.length >= MIN_PASSWORD_LENGTH &&
-      password === passwordAgain &&
+      newPassword.filled &&
       (!overview.authenticator || code.trim().length > 0)
   );
 
@@ -70,6 +59,8 @@
 
   async function submit() {
     if (!canSubmit) return;
+    newPassword.tell();
+    if (!newPassword.good) return;
     busy = true;
     error = null;
     wrongPassword = null;
@@ -119,6 +110,7 @@
     <div class="rounded-md border border-border bg-background/60 p-3">
       <form
         class="grid gap-2"
+        oninput={() => (error = null)}
         onsubmit={(e) => {
           e.preventDefault();
           void submit();
@@ -133,12 +125,14 @@
             autocomplete="current-password"
             aria-label={tUi('account.currentPassword')}
             aria-invalid={wrongPassword !== null}
+            aria-describedby={wrongPassword ? `${uid}-current` : undefined}
             bind:value={currentPassword}
+            oninput={() => (wrongPassword = null)}
             disabled={busy}
             class={FIELD_CLASS}
           />
           {#if wrongPassword}
-            <span class="text-xs text-destructive">{wrongPassword}</span>
+            <FieldError id="{uid}-current">{wrongPassword}</FieldError>
           {/if}
           {#if overview.recoveryKey}
             <span class="text-xs text-muted-foreground">
@@ -153,9 +147,15 @@
             autocomplete="new-password"
             aria-label={tUi('account.newPassword')}
             bind:value={password}
+            aria-invalid={newPassword.tooShort !== null}
+            aria-describedby={newPassword.tooShort ? `${uid}-new` : undefined}
+            onblur={newPassword.left}
             disabled={busy}
             class={FIELD_CLASS}
           />
+          {#if newPassword.tooShort}
+            <FieldError id="{uid}-new">{newPassword.tooShort}</FieldError>
+          {/if}
         </label>
         <label class="grid gap-1">
           <span class={FIELD_LABEL_CLASS}>{tUi('account.passwordAgain')}</span>
@@ -164,9 +164,17 @@
             autocomplete="new-password"
             aria-label={tUi('account.passwordAgain')}
             bind:value={passwordAgain}
+            aria-invalid={newPassword.mismatch !== null}
+            aria-describedby={newPassword.mismatch
+              ? `${uid}-repeat`
+              : undefined}
+            onblur={newPassword.left}
             disabled={busy}
             class={FIELD_CLASS}
           />
+          {#if newPassword.mismatch}
+            <FieldError id="{uid}-repeat">{newPassword.mismatch}</FieldError>
+          {/if}
         </label>
         {#if overview.authenticator}
           <label class="grid gap-1">
@@ -185,17 +193,12 @@
             </span>
           </label>
         {/if}
-        {#if problem || error}
-          <p class="text-xs text-destructive">{problem ?? error}</p>
+        {#if error}
+          <FieldError>{error}</FieldError>
         {/if}
         <div class="flex flex-wrap items-center gap-2">
-          <Button type="submit" size="sm" disabled={!canSubmit}>
-            <span class="inline-flex items-center">
-              {#if busy}
-                <Loader2 class="mr-1.5 size-3.5 animate-spin" />
-              {/if}
-              {tUi('account.password.change')}
-            </span>
+          <Button type="submit" size="sm" disabled={!canSubmit} {busy}>
+            {tUi('account.password.change')}
           </Button>
           <Button
             type="button"

@@ -14,6 +14,7 @@
   } from '@lucide/svelte';
   import NoteOutline from './NoteOutline.svelte';
   import { Button } from '$lib/components/ui/button';
+  import EmptyState from './EmptyState.svelte';
   import FavouriteStar from './FavouriteStar.svelte';
   import TagsSection from '$lib/components/TagsSection.svelte';
   import NoteHistorySection from '$lib/components/NoteHistorySection.svelte';
@@ -40,7 +41,7 @@
   import { formatNoteDateTime } from '$lib/date-time';
   import { findShareScopeCollectionId } from '$lib/notes/share-users';
   import { tUi, tUiCount } from '$lib/settings/i18n.svelte';
-  import { getSettingValue } from '$lib/settings/store.svelte';
+  import { getSettingValue, openSettings } from '$lib/settings/store.svelte';
   import { ui } from '$lib/state.svelte';
   import { setNoteFavourite, tree } from '$lib/stores/tree.svelte';
   import { tooltip } from '$lib/actions/tooltip';
@@ -514,8 +515,17 @@
       {/if}
 
       {#if !showMetadata && !(showHistory && noteHistoryEnabled(note.note_kind)) && !(supportsNoteLinks && showLinks)}
-        <Surface as="p" variant="panel" class="text-xs text-muted-foreground">
-          {tUi('sidebar.sections.empty')}
+        <Surface variant="panel">
+          <EmptyState
+            title={tUi('sidebar.sections.empty')}
+            message={tUi('sidebar.sections.empty.hint')}
+            actions={[
+              {
+                label: tUi('sidebar.sections.settings'),
+                run: () => openSettings('appearance')
+              }
+            ]}
+          />
         </Surface>
       {/if}
     {:else}

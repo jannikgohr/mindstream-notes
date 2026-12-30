@@ -8,7 +8,6 @@
    * then it issues backup codes, which have to be shown before the user
    * moves on.
    */
-  import { Loader2 } from '@lucide/svelte';
   import {
     accountBeginAuthenticator,
     accountConfirmAuthenticator,
@@ -17,6 +16,7 @@
     type AuthenticatorSetup,
     type SecurityOverview
   } from '$lib/api/account';
+  import FieldError from '$lib/components/FieldError.svelte';
   import { Button } from '$lib/components/ui/button';
   import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import ProofForm from './ProofForm.svelte';
@@ -145,6 +145,7 @@
     >
       <form
         class="grid gap-2"
+        oninput={() => (error = null)}
         onsubmit={(e) => {
           e.preventDefault();
           void confirm();
@@ -182,20 +183,16 @@
           />
         </label>
         {#if error}
-          <p class="text-xs text-destructive">{error}</p>
+          <FieldError>{error}</FieldError>
         {/if}
         <div class="flex flex-wrap items-center gap-2">
           <Button
             type="submit"
             size="sm"
             disabled={busy || confirmCode.trim().length === 0}
+            {busy}
           >
-            <span class="inline-flex items-center">
-              {#if busy}
-                <Loader2 class="mr-1.5 size-3.5 animate-spin" />
-              {/if}
-              {tUi('account.twoFactor.confirm.submit')}
-            </span>
+            {tUi('account.twoFactor.confirm.submit')}
           </Button>
           <Button
             type="button"

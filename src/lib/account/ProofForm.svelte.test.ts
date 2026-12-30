@@ -72,6 +72,10 @@ describe('ProofForm', () => {
     );
     // And the form is usable again.
     expect(submitButton().disabled).toBe(false);
+    await fireEvent.input(screen.getByLabelText('Password'), {
+      target: { value: 'hunter22' }
+    });
+    expect(screen.queryByTestId('account-proof-error')).toBeNull();
   });
 
   it('cancels without submitting', async () => {

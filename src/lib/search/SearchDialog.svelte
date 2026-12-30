@@ -23,6 +23,7 @@
   } from '@lucide/svelte';
   import { Search as SearchIcon } from '@jis3r/icons';
   import CuedIcon from '$lib/components/icons/CuedIcon.svelte';
+  import EmptyState from '$lib/components/EmptyState.svelte';
   import { searchNotes, type SearchHit } from '$lib/api';
   import { toErrorMessage } from '$lib/api/errors';
   import { splitByRanges } from '$lib/api/search-matcher';
@@ -33,7 +34,7 @@
   import { NoteKindEnum } from '$lib/api/notes';
   import { folderPathLabel } from '$lib/notes/folder-path';
   import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
-  import { tree } from '$lib/stores/tree.svelte';
+  import { notesUnread, tree } from '$lib/stores/tree.svelte';
   import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import { closeSearch, searchDialog } from './store.svelte';
   import {
@@ -60,6 +61,7 @@
   import { kindLabel } from './kind-label';
   import SearchFilterPanel from './SearchFilterPanel.svelte';
   import SearchSuggestions from './SearchSuggestions.svelte';
+  import { shortName } from '$lib/utils';
 
   const RECENT_LIMIT = 20;
   const SUGGESTION_LIMIT = 50;
@@ -245,6 +247,16 @@
     void setQuery(text, next);
   }
 
+  function clearFilters() {
+    setFilters(EMPTY_NOTE_SEARCH_FILTERS);
+    // The button goes away, and the focus with it.
+    inputEl?.focus();
+  }
+
+  function clearQuery() {
+    void setQuery('', 0);
+  }
+
   function addTagWord() {
     const head = query.trimEnd();
     const text = `${head}${head ? ' ' : ''}tag:`;
@@ -316,7 +328,6 @@
 
   function retry() {
     attempt += 1;
-    // The button goes away, and the focus with it.
     inputEl?.focus();
   }
 
@@ -560,7 +571,7 @@
             title={tUi('search.filter.clear')}
             aria-label={tUi('search.filter.clear')}
             onmousedown={(e) => e.preventDefault()}
-            onclick={() => setFilters(EMPTY_NOTE_SEARCH_FILTERS)}
+            onclick={clearFilters}
           >
             <RotateCcw class="size-4" />
           </button>
@@ -607,15 +618,25 @@
             onRetry={retry}
           />
         {:else if rows.length === 0}
-          <p class="px-4 py-8 text-center text-sm text-muted-foreground">
-            {#if filtering}
-              {tUi('search.filter.noMatches')}
-            {:else if browsing}
-              {tUi('search.empty')}
-            {:else}
-              {tUi('search.noResults')}
-            {/if}
-          </p>
+          <EmptyState
+            class="px-4 py-8 text-sm"
+            message={browsing
+              ? filtering
+                ? (notesUnread() ?? tUi('search.filter.noMatches'))
+                : tUi('search.empty')
+              : tUiFormat(
+                  filtering ? 'search.noResults.filtered' : 'search.noResults',
+                  { query: shortName(searchText) }
+                )}
+            actions={[
+              ...(browsing
+                ? []
+                : [{ label: tUi('search.clear'), run: clearQuery }]),
+              ...(filtering
+                ? [{ label: tUi('search.filter.clear'), run: clearFilters }]
+                : [])
+            ]}
+          />
         {:else}
           {#if browsing}
             <h3

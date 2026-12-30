@@ -31,6 +31,7 @@
     sameServer,
     serverName
   } from '$lib/sharing/invite-link';
+  import FieldError from '$lib/components/FieldError.svelte';
   import { Button } from '$lib/components/ui/button';
   import { CheckCircle2, LogOut, Loader2, RefreshCw } from '@lucide/svelte';
   import {
@@ -65,10 +66,11 @@
     REASON_CODE_REQUIRED
   } from '$lib/account/refusal';
   import {
-    FIELD_CLASS,
-    FIELD_LABEL_CLASS,
-    MIN_PASSWORD_LENGTH
-  } from '$lib/account/styles';
+    checkedField,
+    leftForButton,
+    newPasswordCheck
+  } from '$lib/account/field-checks.svelte';
+  import { FIELD_CLASS, FIELD_LABEL_CLASS } from '$lib/account/styles';
   import GenericNotificationWidget from '$lib/notifications/GenericNotificationWidget.svelte';
   import { accountProblems } from '$lib/notifications/problems';
   import {
@@ -87,7 +89,8 @@
 
   type Mode = 'signin' | 'signup' | 'recover';
 
-  const serverUrlId = $props.id();
+  const uid = $props.id();
+  const serverUrlId = uid;
   /** The browser app, which signs in to the server that hosts it. Unit tests
    *  and the UI fixtures keep the app's form. */
   const inBrowser = !isTauri() && browserStorageEnabled();
@@ -110,7 +113,14 @@
   let recoveryKey = $state('');
   let busy = $state(false);
   let error = $state<string | null>(null);
+  /** The address field has been typed in and not been left yet. */
+  let typingAddress = $state(false);
+  /** Why the server said nothing about itself. Belongs to the address, so
+   *  filling in the rest of the form leaves it up. */
+  let serverInfoError = $state<string | null>(null);
   let syncing = $state(false);
+  /** Apart from `error`, which the form for signing in shows, too. */
+  let syncError = $state<string | null>(null);
   let lastReport = $state<SyncReport | null>(null);
   let checkingUrl = $state(false);
   let checkUrlStatus = $state<string | null>(null);
@@ -136,12 +146,9 @@
    *  canonical origin URL when parseable, plus an inline error
    *  string when the user typed something we can't accept. */
   const serverUrlValidation = $derived(normalizeServerUrl(serverUrlInput));
-  /** Only surface the validation error once the user has actually
-   *  typed something — an empty field is "not yet configured",
-   *  which is the prompt below, not an error. */
-  const serverUrlError = $derived(
-    serverUrlInput.trim().length > 0 ? serverUrlValidation.error : null
-  );
+  /** Null for an empty field, which is "not yet configured": the prompt
+   *  below, not an error. */
+  const serverUrlCheck = checkedField(() => serverUrlValidation.error);
 
   const serverReady = $derived(
     inBrowser
@@ -170,22 +177,9 @@
         : serverUrlValidation.url
   );
 
-  /** What is wrong with the new password, if anything worth saying yet. */
-  const passwordProblem = $derived.by(() => {
-    if (mode === 'signin' || password.length === 0) return null;
-    if (password.length < MIN_PASSWORD_LENGTH) {
-      return tUiFormat('account.password.tooShort', {
-        count: MIN_PASSWORD_LENGTH
-      });
-    }
-    if (passwordAgain.length > 0 && password !== passwordAgain) {
-      return tUi('account.password.mismatch');
-    }
-    return null;
-  });
-
-  const newPasswordReady = $derived(
-    password.length >= MIN_PASSWORD_LENGTH && password === passwordAgain
+  const newPassword = newPasswordCheck(
+    () => (mode === 'signin' ? '' : password),
+    () => passwordAgain
   );
 
   /** A server that takes anyone needs no code. One this app could not ask
@@ -205,20 +199,23 @@
     signupLink !== null && !sameServer(signupLink.serverUrl, formServerUrl)
   );
 
+  /** Everything the form asks for is there. Whether it is right is said on
+   *  leaving a field and on submitting. */
   const canSubmit = $derived.by(() => {
-    if (busy || !serverReady || username.trim().length === 0) return false;
+    if (busy || username.trim().length === 0) return false;
+    if (!serverReady && !serverUrlValidation.error) return false;
     switch (mode) {
       case 'signin':
         return password.length > 0;
       case 'signup':
         return (
-          newPasswordReady &&
+          newPassword.filled &&
           email.trim().length > 0 &&
           !signupLinkElsewhere &&
           (!signupCodeRequired || signupCode.trim().length > 0)
         );
       case 'recover':
-        return newPasswordReady && recoveryKey.trim().length > 0;
+        return newPassword.filled && recoveryKey.trim().length > 0;
     }
   });
 
@@ -229,13 +226,16 @@
   });
 
   // The signup form asks for a code only where the server wants one, so
-  // it has to ask the server first. Asked again when the address changes.
+  // it has to ask the server first. Asked again when the address changes,
+  // but not while it is typed: a part of an address can be one, too.
   $effect(() => {
-    if (mode !== 'signup' || !serverReady) {
+    if (mode !== 'signup' || !serverReady || typingAddress) {
       serverInfo = null;
+      serverInfoError = null;
       return;
     }
     const asked = target;
+    serverInfoError = null;
     let stale = false;
     accountServerInfo(asked)
       .then((info) => {
@@ -244,7 +244,7 @@
       .catch((err) => {
         if (stale) return;
         serverInfo = null;
-        error = describeRefusal(err);
+        serverInfoError = describeRefusal(err);
       });
     return () => {
       stale = true;
@@ -372,8 +372,12 @@
 
   async function submit() {
     if (!canSubmit) return;
+    typingAddress = false;
+    serverUrlCheck.tell();
+    newPassword.tell();
+    if (!serverReady || (mode !== 'signin' && !newPassword.good)) return;
     busy = true;
-    error = null;
+    error = syncError = null;
     try {
       if (mode === 'signin') await signIn();
       else if (mode === 'signup') await signUp();
@@ -398,7 +402,7 @@
 
   async function signOut() {
     busy = true;
-    error = null;
+    error = syncError = null;
     try {
       // A notification, since the form may give way to another panel now.
       if (await etebaseLogout())
@@ -424,11 +428,11 @@
   async function triggerSync() {
     if (syncing) return;
     syncing = true;
-    error = null;
+    error = syncError = null;
     try {
       lastReport = await runSync();
     } catch (err) {
-      error = describeRefusal(err);
+      syncError = describeRefusal(err);
     } finally {
       syncing = false;
     }
@@ -444,7 +448,7 @@
     checkUrlStatus = null;
     checkUrlOk = false;
     checkUrlError = null;
-    error = null;
+    typingAddress = true;
     void setSettingValue('account.serverUrl', target.value);
   }
 
@@ -531,37 +535,35 @@
         </div>
       </div>
       <div class="flex flex-wrap items-center gap-2 pt-1">
-        <Button size="sm" onclick={triggerSync} disabled={syncing || busy}>
-          {#if syncing}
-            <Loader2 class="mr-1.5 size-3.5 animate-spin" />
-            {tUi('account.session.syncing')}
-          {:else}
-            <RefreshCw class="mr-1.5 size-3.5" />
-            {tUi('account.session.syncNow')}
-          {/if}
+        <Button
+          size="sm"
+          onclick={triggerSync}
+          disabled={syncing || busy}
+          busy={syncing}
+          busyLabel={tUi('account.session.syncing')}
+        >
+          <RefreshCw class="mr-1.5 size-3.5" />
+          {tUi('account.session.syncNow')}
         </Button>
         <Button
           size="sm"
           variant="destructive"
           onclick={signOut}
           disabled={busy || syncing}
+          {busy}
+          busyLabel={tUi('account.session.loggingOut')}
         >
-          {#if busy}
-            <Loader2 class="mr-1.5 size-3.5 animate-spin" />
-            {tUi('account.session.loggingOut')}
-          {:else}
-            <LogOut class="mr-1.5 size-3.5" />
-            {tUi('account.session.logOut')}
-          {/if}
+          <LogOut class="mr-1.5 size-3.5" />
+          {tUi('account.session.logOut')}
         </Button>
       </div>
-      {#if lastReport && !error}
+      {#if lastReport && !syncError && !error}
         <p class="text-xs text-muted-foreground">
           {summariseSyncReport(lastReport)}
         </p>
       {/if}
-      {#if error}
-        <p class="text-xs text-destructive">{error}</p>
+      {#if syncError ?? error}
+        <FieldError>{syncError ?? error}</FieldError>
       {/if}
     </div>
   {:else if inBrowser && hosted === undefined}
@@ -578,6 +580,7 @@
         class="grid grid-cols-1 gap-2"
         data-testid="account-form"
         data-mode={mode}
+        oninput={() => (error = null)}
         onsubmit={(e) => {
           e.preventDefault();
           void submit();
@@ -601,13 +604,21 @@
             <div class="flex gap-2">
               <input
                 id={serverUrlId}
-                type="url"
+                type="text"
                 inputmode="url"
                 autocomplete="url"
+                autocapitalize="none"
+                spellcheck="false"
                 aria-label={tUi('account.serverUrl')}
+                aria-invalid={serverUrlCheck.shown !== null}
+                aria-describedby={serverUrlCheck.shown
+                  ? `${uid}-server-problem`
+                  : undefined}
                 value={serverUrlInput}
                 oninput={onServerUrlInput}
                 onblur={(event) => {
+                  typingAddress = false;
+                  if (!leftForButton(event)) serverUrlCheck.tell();
                   if (event.relatedTarget !== checkUrlButton) void checkUrl();
                 }}
                 placeholder="https://collab.example.com"
@@ -640,20 +651,19 @@
                 {/if}
               </Button>
             </div>
+            {#if serverUrlCheck.shown}
+              <FieldError id="{uid}-server-problem">
+                {serverUrlCheck.shown}
+              </FieldError>
+            {/if}
             <div role="status" class="text-xs">
-              {#if checkUrlError}
-                <p class="text-destructive">{checkUrlError}</p>
+              {#if checkUrlError || (checkUrlStatus && !checkUrlOk)}
+                <FieldError role={undefined}>
+                  {checkUrlError ?? checkUrlStatus}
+                </FieldError>
               {:else if checkUrlStatus}
-                <p
-                  class="flex items-start gap-1 {checkUrlOk
-                    ? 'text-muted-foreground'
-                    : 'text-destructive'}"
-                >
-                  <CheckCircle2
-                    class="mt-0.5 size-3.5 shrink-0 {checkUrlOk
-                      ? 'text-primary'
-                      : 'text-destructive'}"
-                  />
+                <p class="flex items-start gap-1 text-muted-foreground">
+                  <CheckCircle2 class="mt-0.5 size-3.5 shrink-0 text-primary" />
                   <span>{checkUrlStatus}</span>
                 </p>
               {/if}
@@ -742,9 +752,19 @@
               mode === 'recover' ? 'account.newPassword' : 'account.password'
             )}
             bind:value={password}
+            aria-invalid={newPassword.tooShort !== null}
+            aria-describedby={newPassword.tooShort
+              ? `${uid}-password-problem`
+              : undefined}
+            onblur={newPassword.left}
             disabled={busy}
             class={FIELD_CLASS}
           />
+          {#if newPassword.tooShort}
+            <FieldError id="{uid}-password-problem">
+              {newPassword.tooShort}
+            </FieldError>
+          {/if}
         </label>
 
         {#if mode !== 'signin'}
@@ -756,13 +776,20 @@
               autocomplete="new-password"
               aria-label={tUi('account.passwordAgain')}
               bind:value={passwordAgain}
+              aria-invalid={newPassword.mismatch !== null}
+              aria-describedby={newPassword.mismatch
+                ? `${uid}-repeat-problem`
+                : undefined}
+              onblur={newPassword.left}
               disabled={busy}
               class={FIELD_CLASS}
             />
+            {#if newPassword.mismatch}
+              <FieldError id="{uid}-repeat-problem">
+                {newPassword.mismatch}
+              </FieldError>
+            {/if}
           </label>
-          {#if passwordProblem}
-            <p class="text-xs text-destructive">{passwordProblem}</p>
-          {/if}
         {/if}
 
         {#if mode === 'signup' && signupCodeShown}
@@ -792,11 +819,11 @@
                name and a click on it does not land in the field. -->
           {#if signupLinkElsewhere && signupLink}
             <div class="grid gap-1" data-testid="signup-link-elsewhere">
-              <p class="text-xs text-destructive">
+              <FieldError>
                 {tUiFormat('account.signupLink.elsewhere', {
                   server: serverName(signupLink.serverUrl)
                 })}
-              </p>
+              </FieldError>
               <!-- A browser talks to the server that hosts it alone. -->
               {#if !inBrowser}
                 <button
@@ -855,21 +882,20 @@
         {/if}
 
         <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <Button type="submit" size="sm" disabled={!canSubmit}>
-            {#if busy}
-              <Loader2 class="mr-1.5 size-3.5 animate-spin" />
-              {tUi(`account.${mode}.busy`)}
-            {:else}
-              {tUi(`account.${mode}.submit`)}
-            {/if}
+          <Button
+            type="submit"
+            size="sm"
+            disabled={!canSubmit}
+            {busy}
+            busyLabel={tUi(`account.${mode}.busy`)}
+          >
+            {tUi(`account.${mode}.submit`)}
           </Button>
-          {#if error}
-            <span class="text-xs text-destructive" data-testid="account-error">
-              {error}
-            </span>
-          {:else if !inBrowser && serverType === 'self-hosted' && serverUrlError}
-            <span class="text-xs text-destructive">{serverUrlError}</span>
-          {:else if !inBrowser && serverType === 'self-hosted' && !serverUrlValidation.url}
+          {#if error ?? serverInfoError}
+            <FieldError data-testid="account-error">
+              {error ?? serverInfoError}
+            </FieldError>
+          {:else if !inBrowser && serverType === 'self-hosted' && !serverUrlInput.trim()}
             <span class="text-xs text-muted-foreground">
               {tUi('account.server.enterFirst')}
             </span>

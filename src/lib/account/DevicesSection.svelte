@@ -18,6 +18,7 @@
     accountSessions,
     type DeviceSession
   } from '$lib/api/account';
+  import FieldError from '$lib/components/FieldError.svelte';
   import { Button } from '$lib/components/ui/button';
   import { i18n, tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import { deviceLabel, formatDeviceTime, orderDevices } from './devices';
@@ -127,6 +128,7 @@
               variant="ghost"
               onclick={() => end(device.id)}
               disabled={ending !== null}
+              busy={ending === device.id}
               aria-label={tUiFormat('account.devices.signOutNamed', {
                 device:
                   deviceLabel(device.deviceName) ||
@@ -134,11 +136,7 @@
               })}
             >
               <span class="inline-flex items-center">
-                {#if ending === device.id}
-                  <Loader2 class="mr-1.5 size-3.5 animate-spin" />
-                {:else}
-                  <LogOut class="mr-1.5 size-3.5" />
-                {/if}
+                <LogOut class="mr-1.5 size-3.5" />
                 {tUi('account.devices.signOut')}
               </span>
             </Button>
@@ -153,18 +151,14 @@
           variant="secondary"
           onclick={() => end('others')}
           disabled={ending !== null}
+          busy={ending === 'others'}
         >
-          <span class="inline-flex items-center">
-            {#if ending === 'others'}
-              <Loader2 class="mr-1.5 size-3.5 animate-spin" />
-            {/if}
-            {tUi('account.devices.signOutOthers')}
-          </span>
+          {tUi('account.devices.signOutOthers')}
         </Button>
       </div>
     {/if}
   {/if}
   {#if error}
-    <p class="text-xs text-destructive">{error}</p>
+    <FieldError>{error}</FieldError>
   {/if}
 </div>
