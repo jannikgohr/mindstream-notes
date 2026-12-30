@@ -9,9 +9,10 @@
 //! index holds its text in the first form (NFC), put there by [`install`]'s
 //! SQL function in the view it is filled from, and terms are brought to it.
 //!
-//! The last note changed waits in `note_search_stale` until [`settle`] or a
-//! change to another note indexes it. Whatever reads `note_search` settles
-//! first, or adds the notes marked there to what it finds.
+//! The last note changed waits in `note_search_stale` until the vault is quiet
+//! ([`settle_when_quiet`]), a search needs it or another note changes.
+//! Whatever reads `note_search` settles first, or adds the notes marked there
+//! to what it finds.
 //!
 //! FTS5 ranks the hits from its trigram index with bm25, title weighted ten
 //! times the body, so no note body is read to rank them. Before that order
@@ -106,12 +107,16 @@ pub fn install(conn: &Connection) -> AppResult<()> {
     Ok(())
 }
 
+/// Whether a note is marked stale.
+fn stale(conn: &Connection) -> AppResult<bool> {
+    Ok(conn
+        .prepare_cached("SELECT 1 FROM note_search_stale")?
+        .exists([])?)
+}
+
 /// Index the notes marked stale. Cheap when none is.
 pub fn settle(conn: &Connection) -> AppResult<()> {
-    let settled = !conn
-        .prepare_cached("SELECT 1 FROM note_search_stale")?
-        .exists([])?;
-    if settled {
+    if !stale(conn)? {
         return Ok(());
     }
     let tx = conn
@@ -130,6 +135,29 @@ pub fn settle(conn: &Connection) -> AppResult<()> {
         tx.commit()?;
     }
     Ok(())
+}
+
+/// [`settle`] ahead of the next search, once nothing has written between two
+/// calls. `seen` is what the last call returned: `None` when no note waits to
+/// be indexed, else how many changes `conn` had made.
+pub fn settle_when_quiet(conn: &Connection, seen: Option<u64>) -> AppResult<Option<u64>> {
+    if !stale(conn)? {
+        return Ok(None);
+    }
+    let changes = conn.total_changes();
+    if seen != Some(changes) {
+        return Ok(Some(changes));
+    }
+    settle(conn)?;
+    Ok(None)
+}
+
+/// [`settle`] for a search. A full disk leaves the index as it is, and that
+/// still answers. Returns whether it is up to date.
+fn settle_or_log(conn: &Connection) -> bool {
+    settle(conn)
+        .inspect_err(|err| log::warn!("[search] the last change is not indexed: {err}"))
+        .is_ok()
 }
 
 /// Take `notes`, which the caller is about to delete, out of the index in one
@@ -214,11 +242,12 @@ pub struct RunningSearch {
     rowids: std::vec::IntoIter<i64>,
     batch: Vec<SearchHit>,
     found: usize,
+    can_settle: bool,
 }
 
 impl RunningSearch {
     pub fn start(conn: &Connection, query: &str, filters: &SearchFilters) -> AppResult<Self> {
-        settle(conn)?;
+        let can_settle = settle_or_log(conn);
         let query = nfc(query);
         let terms: Vec<String> = query.split_whitespace().map(fold_case).collect();
         let rowids = if terms.is_empty() {
@@ -232,6 +261,7 @@ impl RunningSearch {
             rowids: rowids.into_iter(),
             batch: Vec::new(),
             found: 0,
+            can_settle,
         })
     }
 
@@ -244,7 +274,7 @@ impl RunningSearch {
         on_batch: &mut dyn FnMut(Vec<SearchHit>),
     ) -> AppResult<bool> {
         // In the browser, a sync writes notes between two runs.
-        settle(conn)?;
+        self.can_settle = self.can_settle && settle_or_log(conn);
         let mut text = conn.prepare_cached(NOTE_TEXT)?;
         let mut load = conn.prepare_cached(LOAD_NOTE)?;
         let mut load_tags =
@@ -1071,7 +1101,7 @@ mod tests {
         }
         conn.execute("DELETE FROM notes WHERE id = 'first'", [])
             .unwrap();
-        assert_eq!(stale(&conn), ["third"]);
+        assert_eq!(marked(&conn), ["third"]);
         let path = std::env::temp_dir().join(format!("{}.db", uuid::Uuid::new_v4()));
         conn.execute("VACUUM INTO ?1", [path.to_str().unwrap()])
             .unwrap();
@@ -1083,7 +1113,7 @@ mod tests {
         assert_eq!(ids(found.unwrap()), ["third"]);
     }
 
-    fn stale(conn: &Connection) -> Vec<String> {
+    fn marked(conn: &Connection) -> Vec<String> {
         conn.prepare("SELECT id FROM notes JOIN note_search_stale ON note = notes.rowid")
             .unwrap()
             .query_map([], |row| row.get(0))
@@ -1123,11 +1153,71 @@ mod tests {
         for query in ["first", "second", "open"] {
             assert!(found(query).is_empty(), "{query}");
         }
-        assert!(stale(&conn).is_empty());
+        assert!(marked(&conn).is_empty());
         let again = crate::db::statements_of(&mut conn, |conn| {
             search(conn, "third", &SearchFilters::default()).unwrap()
         });
         assert_eq!(index_writes(&again), 0);
+    }
+
+    #[test]
+    fn a_full_disk_leaves_a_search_the_index_it_has() {
+        let conn = vault();
+        let at = "2026-01-01T00:00:00Z";
+        note(&conn, "edited", "Plan", "first words", at);
+        note(&conn, "other", "Other", "words too", at);
+        settle(&conn).unwrap();
+        let long: String = (0..20_000).map(|i| format!("w{i} ")).collect();
+        conn.execute("UPDATE notes SET body = ?1 WHERE id = 'edited'", [&long])
+            .unwrap();
+        let pages: i64 = conn
+            .query_row("PRAGMA page_count", [], |row| row.get(0))
+            .unwrap();
+        let limit = |pages: i64| {
+            conn.query_row(&format!("PRAGMA max_page_count = {pages}"), [], |_| Ok(()))
+                .unwrap()
+        };
+        let found = |query| {
+            let mut found = ids(search(&conn, query, &SearchFilters::default()).unwrap());
+            found.sort();
+            found
+        };
+
+        limit(pages);
+        assert!(settle(&conn).is_err(), "the disk is full");
+        assert_eq!(found("words"), ["edited", "other"]);
+        assert!(found("w19999").is_empty());
+        assert_eq!(marked(&conn), ["edited"]);
+
+        limit(1 << 30);
+        assert_eq!(found("words"), ["other"]);
+        assert_eq!(found("w19999"), ["edited"]);
+    }
+
+    #[test]
+    fn a_changed_note_is_indexed_once_the_vault_is_quiet() {
+        let conn = vault();
+        let at = "2026-01-01T00:00:00Z";
+        let look = |seen| settle_when_quiet(&conn, seen).unwrap();
+        assert_eq!(look(None), None);
+
+        note(&conn, "open", "Open", "first words", at);
+        let first = look(None);
+        assert!(first.is_some());
+        // Someone is still writing it.
+        conn.execute("UPDATE notes SET body = 'more' WHERE id = 'open'", [])
+            .unwrap();
+        let second = look(first);
+        assert_ne!(second, first);
+        assert_eq!(marked(&conn), ["open"]);
+        // Any other write counts too.
+        conn.execute("INSERT INTO favourites(id, created) VALUES ('x', 1)", [])
+            .unwrap();
+        let third = look(second);
+        assert!(third.is_some());
+
+        assert_eq!(look(third), None);
+        assert!(marked(&conn).is_empty());
     }
 
     /// Whatever writes the notes, a search has one of them to index at most,
@@ -1138,7 +1228,7 @@ mod tests {
         let at = "2026-01-01T00:00:00Z";
         for id in ["a", "b", "c", "d"] {
             note(&conn, id, id, &format!("body of {id}"), at);
-            assert_eq!(stale(&conn), [id]);
+            assert_eq!(marked(&conn), [id]);
         }
         for (sql, left) in [
             (
@@ -1178,7 +1268,7 @@ mod tests {
             ("DELETE FROM notes WHERE id IN ('a', 'b')", vec![]),
         ] {
             conn.execute(sql, []).unwrap();
-            assert_eq!(stale(&conn), left, "{sql}");
+            assert_eq!(marked(&conn), left, "{sql}");
             let tx = conn.unchecked_transaction().unwrap();
             settle(&tx).unwrap();
             let differ: i64 = tx

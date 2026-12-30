@@ -1,8 +1,10 @@
 //! Native commands for the shared search implementation.
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
-use crate::db::Db;
+use crate::db::{off_main, Db};
 use crate::error::{AppResult, CommandError, CommandResult};
+use mindstream_storage_core::search::settle_when_quiet;
 pub use mindstream_storage_core::search::{MatchRange, SearchFilters, SearchHit};
 use rusqlite::Connection;
 use tauri::ipc::Channel;
@@ -17,6 +19,27 @@ pub fn search(conn: &Connection, query: &str) -> AppResult<Vec<SearchHit>> {
 /// keystroke starts a search, so a newer one stops the one before it rather
 /// than queueing behind it for the connection.
 static LATEST_SEARCH: AtomicU64 = AtomicU64::new(0);
+
+/// Longer than an editor goes between two saves while someone types
+/// (`WAIT_LIMIT_MS` in src/lib/editor/save-scheduler.ts). `QUIET_MS` in
+/// src/lib/browser/sqlite.worker.ts is the same.
+const QUIET: Duration = Duration::from_secs(12);
+
+/// Indexes the last note changed while nobody writes, so that the next search
+/// does not have to.
+pub fn spawn_idle_settle<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
+    tauri::async_runtime::spawn(async move {
+        let mut seen = None;
+        loop {
+            tokio::time::sleep(QUIET).await;
+            let look = move |db: &Db| db.with_conn(|conn| Ok(settle_when_quiet(conn, seen)?));
+            seen = off_main(app.clone(), look).await.unwrap_or_else(|err| {
+                log::debug!("[search] nothing indexed ahead of a search: {err}");
+                None
+            });
+        }
+    });
+}
 
 // ---------- Tauri command ----------
 

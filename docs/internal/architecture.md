@@ -159,9 +159,12 @@ is refused with a message to update the app, and stays where it is.
 
 The search index (`note_search`) can be one note behind. Indexing a 200 KB
 note takes about ten times as long as saving it, so the triggers only mark a
-changed note in `note_search_stale`. The next search indexes it
-(`search::settle`), or the triggers do when another note changes. Code that
-reads `note_search` itself has to settle first.
+changed note in `note_search_stale`. It is indexed once nothing has written to
+the vault for 12 seconds or more (`search::settle_when_quiet`, called by a loop
+in the app and a timer in the browser's storage worker). A search that comes
+sooner indexes it first (`search::settle`), and so do the triggers when another
+note changes. When a search can't, as on a full disk, it answers from the index
+as it is. Code that reads `note_search` itself has to settle first.
 
 The triggers call an SQL function, `nfc`, which `migrations::run` registers on
 the connection. A connection that writes a note's title, text or tags, or
