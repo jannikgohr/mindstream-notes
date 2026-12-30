@@ -1200,7 +1200,7 @@
   let storedRevision: StoredRevision = { id: '' };
 
   function captureSave(): (() => Promise<void>) | null {
-    if (!yDoc || isTrashed) return null;
+    if (!yDoc) return null;
     const capturedNoteId = noteId;
     const renderSnapshot = captureKanbanSave(yDoc);
     const acknowledge = captureBrowserAcknowledgement(capturedNoteId);
@@ -1214,7 +1214,6 @@
       savingState = 'saving';
       try {
         const captured = await renderSnapshot();
-        if (isTrashed) return;
         const saved = await apiSaveNote(
           {
             id: capturedNoteId,
@@ -1248,6 +1247,7 @@
   }
 
   function restoreSnapshot(body: string): void {
+    if (isTrashed) throw new Error(tUi('history.restoreReadOnly'));
     if (!yDoc) return;
     const parsed = parseHistorySnapshot(body, 'kanban');
     if (parsed.noteKind !== 'kanban') return;

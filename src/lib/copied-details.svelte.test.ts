@@ -41,7 +41,7 @@ import {
   explainSaveFailure,
   reportClosedUnsaved,
   reportSaveFailure
-} from '$lib/notes/save-failures';
+} from '$lib/notes/save-failures.svelte';
 import GenericNotificationWidget from '$lib/notifications/GenericNotificationWidget.svelte';
 import { notificationState } from '$lib/notifications/store.svelte';
 import {

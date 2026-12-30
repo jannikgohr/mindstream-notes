@@ -327,6 +327,7 @@
 
   /** Apply a history version back into the live source editor and persist it. */
   function restoreHistorySnapshot(snapshot: string): void {
+    if (isReadOnly) throw new Error(tUi('history.restoreReadOnly'));
     source = snapshot;
     // `setText` is tagged External, so it doesn't echo back as a user edit.
     sourceEditor?.setText(snapshot);
@@ -760,7 +761,7 @@
   }
 
   function captureSave(): (() => Promise<void>) | null {
-    if (isReadOnly) return null;
+    if (isReadOnlyScope) return null;
     const capturedNoteId = noteId;
     const capturedSource = source;
     const acknowledge = captureBrowserAcknowledgement(capturedNoteId);

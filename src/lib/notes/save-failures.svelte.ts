@@ -11,7 +11,10 @@ import {
 } from '$lib/notifications/store.svelte';
 import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
 import { setSaveFailure, saveFailures } from '$lib/stores/note-status.svelte';
+import { deletedNotesAnswered } from '$lib/stores/deleted-notes.svelte';
+import { tree } from '$lib/stores/tree.svelte';
 import { shortName } from '$lib/utils';
+import { noteIsGone, noteIsMissing } from './note-is-gone';
 import { currentNoteId } from './replaced-ids';
 import { describeStorageFailure } from './storage-failure';
 
@@ -74,24 +77,27 @@ export async function reportClosedUnsaved(
   error: unknown,
   save: () => Promise<void>
 ): Promise<void> {
-  const { tree } = await import('$lib/stores/tree.svelte');
   const showAgain = reported.get(save);
   if (showAgain) return showAgain(error);
   const note = () => tree.notesById[currentNoteId(noteId)];
-  // Deleted for good. There is nothing left to save it to.
-  if (!note()) return;
+  if (noteIsMissing(noteId) && !noteIsGone(noteId)) {
+    // `noteIsGone` has asked storage.
+    await deletedNotesAnswered();
+  }
+  if (noteIsGone(noteId)) return;
   const title = () => shortName(note()?.title ?? '');
   const id = `save-failed:${++unsaved}`;
   const createdAt = Date.now();
   const settle = () => {
     reported.set(save, () => {});
     stopWaiting();
+    stopWatching();
     removeNotification(id);
   };
   let trying: Promise<void> | null = null;
   const tryAgain = () => (trying ??= attempt().finally(() => (trying = null)));
   const attempt = async () => {
-    if (!note()) return settle();
+    if (noteIsGone(noteId)) return settle();
     try {
       await save();
     } catch (err) {
@@ -134,4 +140,9 @@ export async function reportClosedUnsaved(
   };
   reported.set(save, show);
   show(error);
+  const stopWatching = $effect.root(() => {
+    $effect(() => {
+      if (noteIsGone(noteId)) settle();
+    });
+  });
 }

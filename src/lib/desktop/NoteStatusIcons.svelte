@@ -24,7 +24,7 @@
   } from '@lucide/svelte';
   import { tooltip } from '$lib/actions/tooltip';
   import { tUi } from '$lib/settings/i18n.svelte';
-  import { explainSaveFailure } from '$lib/notes/save-failures';
+  import { explainSaveFailure } from '$lib/notes/save-failures.svelte';
   import { getNoteStatus, saveFailures } from '$lib/stores/note-status.svelte';
   import { waitSign } from '$lib/wait-sign.svelte';
 

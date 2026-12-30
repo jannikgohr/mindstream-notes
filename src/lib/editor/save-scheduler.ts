@@ -1,9 +1,14 @@
 import {
   reportClosedUnsaved,
   reportSaveFailure
-} from '$lib/notes/save-failures';
+} from '$lib/notes/save-failures.svelte';
 import { clearSaveFailure } from '$lib/stores/note-status.svelte';
-import { flushIncludes, onAppSuspend } from './suspend-flush';
+import { noteIsGone } from '$lib/notes/note-is-gone';
+import {
+  flushIncludes,
+  onAppSuspend,
+  onHeldEditsWanted
+} from './suspend-flush';
 
 export const SAVE_DEBOUNCE_MS = 800;
 
@@ -12,10 +17,14 @@ export const SAVE_DEBOUNCE_MS = 800;
 export function createSaveScheduler(options: {
   /** The note these saves are of. A failed one is reported on it. */
   noteId?: () => string;
+  /** Whether the editor takes edits. One made before the note went to the
+   *  trash is still saved after that. */
   canSave: () => boolean;
+  /** Take in the edits the editor holds back, such as for a debounce. */
   beforeFlush?: () => void;
   /** Synchronous browser recovery snapshot before the save debounce starts. */
   checkpoint?: () => void;
+  /** Null when the edits can no longer be stored, which drops them. */
   capture: () => (() => Promise<void>) | null;
   delayMs?: () => number;
   onError?: (error: unknown) => void;
@@ -39,11 +48,11 @@ export function createSaveScheduler(options: {
   async function save(untilIdle: boolean): Promise<void> {
     options.beforeFlush?.();
     while (true) {
-      const shouldSave = pending && options.canSave();
+      const noteId = options.noteId?.();
+      const shouldSave = pending && !(noteId && noteIsGone(noteId));
       cancel();
       if (shouldSave) {
         const version = ++captureVersion;
-        const noteId = options.noteId?.();
         let persist: (() => Promise<void>) | null;
         try {
           // Capture before the first await so teardown may release the document.
@@ -87,8 +96,8 @@ export function createSaveScheduler(options: {
     }
   }
   function schedule() {
-    cancel();
     if (disposed || !options.canSave()) return;
+    cancel();
     pending = true;
     try {
       options.checkpoint?.();
@@ -124,7 +133,18 @@ export function createSaveScheduler(options: {
     get pending() {
       return pending;
     },
-    subscribeSuspend: () => onAppSuspend(() => flush()),
+    subscribeSuspend() {
+      const stopSuspend = onAppSuspend(
+        () => flush(),
+        () => flushOnce()
+      );
+      const stopHeld =
+        options.beforeFlush && onHeldEditsWanted(options.beforeFlush);
+      return () => {
+        stopSuspend();
+        stopHeld?.();
+      };
+    },
     destroy() {
       // Start the final capture while the component's document still exists.
       const last = flush().catch(() => {});

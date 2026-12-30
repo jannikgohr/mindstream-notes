@@ -41,7 +41,7 @@
   import {
     reportClosedUnsaved,
     reportSaveFailure
-  } from '$lib/notes/save-failures';
+  } from '$lib/notes/save-failures.svelte';
   import { resolveShareScopeUsers } from '$lib/notes/share-users';
   import {
     bumpNoteHistory,
@@ -1525,7 +1525,7 @@
   }
 
   function currentNoteSaveInput() {
-    if (isReadOnly || !getMarkdown) return null;
+    if (isReadOnlyScope || unknownContent || !getMarkdown) return null;
     const markdown = savedMarkdown(getMarkdown());
     return {
       id: noteId,

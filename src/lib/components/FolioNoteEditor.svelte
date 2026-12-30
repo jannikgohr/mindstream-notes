@@ -464,7 +464,7 @@
   }
 
   function saveInput() {
-    if (isReadOnly || !session) return null;
+    if (isReadOnlyScope || foreign || !session) return null;
     return {
       id: noteId,
       body: session.markdown(),

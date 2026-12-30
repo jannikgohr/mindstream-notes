@@ -42,7 +42,9 @@ vi.mock('$lib/api', () => ({
 }));
 
 vi.mock('$lib/editor/suspend-flush', () => ({
-  flushPendingEditorSaves: (...args: unknown[]) => saveEditorsMock(...args)
+  flushPendingEditorSaves: (...args: unknown[]) => saveEditorsMock(...args),
+  flushEditorSavesOnce: (...args: unknown[]) => saveEditorsMock(...args),
+  takeInHeldEdits: () => {}
 }));
 
 vi.mock('$lib/sync/runner', () => ({
@@ -143,6 +145,7 @@ beforeEach(() => {
   }));
   createNoteMock.mockReset().mockResolvedValue(undefined);
   moveManyMock.mockReset().mockResolvedValue(change(1, 1));
+  saveEditorsMock.mockReset().mockResolvedValue(undefined);
   trashManyMock.mockReset().mockResolvedValue(change(2, 0));
   restoreManyMock.mockReset().mockResolvedValue(change(0, 2));
   purgeManyMock.mockReset().mockResolvedValue(change(3, 4));
@@ -253,10 +256,7 @@ describe('saving open editors before the trash', () => {
       live: { id: 'live', name: 'Live', parent_collection_id: null } as never
     };
   }
-  beforeEach(() => {
-    saveEditorsMock.mockReset();
-    folders();
-  });
+  beforeEach(folders);
 
   it('saves before a note, a folder or a batch goes into the trash', async () => {
     const order: string[] = [];
@@ -266,7 +266,7 @@ describe('saving open editors before the trash', () => {
       return change(1, 0);
     });
     await trashNote('note_x');
-    expect(order).toEqual(['save', 'move']);
+    expect(order).toEqual(['save', 'move', 'save']);
     folders();
     await moveNoteTo('note_x', 'binned');
     folders();
@@ -275,7 +275,34 @@ describe('saving open editors before the trash', () => {
     await trashMany([{ kind: 'note', id: 'note_x' }]);
     folders();
     await moveManyTo([{ kind: 'note', id: 'note_x' }], 'binned');
-    expect(saveEditorsMock).toHaveBeenCalledTimes(5);
+    expect(saveEditorsMock).toHaveBeenCalledTimes(10);
+  });
+
+  it('saves what is typed while the note goes into the trash, before the editor turns read-only', async () => {
+    tree.notesById = { note_x: { id: 'note_x', trashed: false } as never };
+    tree.ready = true;
+    const saved: boolean[] = [];
+    saveEditorsMock.mockImplementation(async () => {
+      saved.push(tree.isLive('note_x'));
+    });
+    trashManyMock.mockResolvedValueOnce({
+      changed: {
+        collections: [],
+        notes: [{ id: 'note_x', trashed: true, parent_collection_id: null }]
+      },
+      removed: { collections: [], notes: [] }
+    });
+    await trashNote('note_x');
+    expect(saved).toEqual([true, true]);
+    expect(tree.isLive('note_x')).toBe(false);
+  });
+
+  it('shows the note in the trash even when that second save fails', async () => {
+    saveEditorsMock
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('disk full'));
+    await trashNote('note_x');
+    expect(loadTreeMock).toHaveBeenCalledOnce();
   });
 
   it('does not save for a move between ordinary folders', async () => {
