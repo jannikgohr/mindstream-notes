@@ -24,22 +24,31 @@ fn load(state: &[u8]) -> Option<Doc> {
     Some(doc)
 }
 
+/// The names of the roots `state` has, `None` when it does not decode.
+fn roots(state: &[u8]) -> Option<Vec<String>> {
+    use yrs::updates::decoder::Decode;
+    use yrs::{ReadTxn, Transact};
+    let update = yrs::Update::decode_v1(state).ok()?;
+    let doc = yrs::Doc::new();
+    doc.transact_mut().apply_update(update).ok()?;
+    let txn = doc.transact();
+    Some(txn.root_refs().map(|(name, _)| name.to_string()).collect())
+}
+
 /// Whether `state` holds Folio's block tree rather than another editor's
 /// document. Folio keeps its blocks in a map named `blocks` and their order
 /// in an array named `root`. No other note layout has either.
 pub fn is_layout(state: &[u8]) -> bool {
-    use yrs::updates::decoder::Decode;
-    use yrs::{ReadTxn, Transact};
-    let Ok(update) = yrs::Update::decode_v1(state) else {
-        return false;
-    };
-    let doc = yrs::Doc::new();
-    if doc.transact_mut().apply_update(update).is_err() {
-        return false;
-    }
-    let txn = doc.transact();
-    let mut names = txn.root_refs().map(|(name, _)| name);
-    names.any(|name| name == "blocks" || name == "root")
+    roots(state).is_some_and(|names| names.iter().any(|n| n == "blocks" || n == "root"))
+}
+
+/// Whether `state` holds Folio's block tree and the classic editor's
+/// document both: what an editor of one saves after taking in the other's.
+pub fn is_mixed(state: &[u8]) -> bool {
+    roots(state).is_some_and(|names| {
+        names.iter().any(|n| n == "blocks" || n == "root")
+            && names.iter().any(|n| n == "prosemirror")
+    })
 }
 
 /// The first state of a Folio note with `markdown`, the same bytes on every
@@ -100,6 +109,13 @@ mod tests {
         assert!(!is_layout(&crate::yrs_doc::editor_state_for_tests("text")));
         assert!(!is_layout(&crate::yrs_doc::seed("note", "text")));
         assert!(!is_layout(&[]));
+        let mixed = crate::yrs_doc::merge_remote(
+            &crate::yrs_doc::editor_state_for_tests("text"),
+            &seed("text\n"),
+        );
+        assert!(is_mixed(&mixed));
+        assert!(!is_mixed(&seed("text\n")));
+        assert!(!is_mixed(&crate::yrs_doc::editor_state_for_tests("text")));
     }
 
     #[test]

@@ -1181,7 +1181,8 @@ pub fn save(conn: &mut Connection, input: UpdateNote) -> AppResult<SavedNote> {
 
 /// Refuse an editor state of the other layout than the note's: an editor that
 /// was open while the note was converted. Refused as a note of another
-/// version is, so the editor keeps the edit as a copy.
+/// version is, so the editor keeps the edit as a copy. So is a state with
+/// both layouts, which neither editor shows all of.
 fn ensure_layout(conn: &Connection, id: &str, state: &[u8]) -> AppResult<()> {
     let found: Option<(String, Option<i64>)> = conn
         .query_row(
@@ -1194,7 +1195,8 @@ fn ensure_layout(conn: &Connection, id: &str, state: &[u8]) -> AppResult<()> {
         return Ok(());
     };
     if kind != NoteKind::Markdown.as_str()
-        || yrs_doc::folio::is_layout(state) == crate::note_schema::is_folio(&kind, schema)
+        || (yrs_doc::folio::is_layout(state) == crate::note_schema::is_folio(&kind, schema)
+            && !yrs_doc::folio::is_mixed(state))
     {
         return Ok(());
     }
@@ -2177,6 +2179,39 @@ mod folio_tests {
         assert!(
             matches!(err, AppError::Refused { reason, .. } if reason == crate::note_schema::REASON)
         );
+    }
+
+    /// An editor of one kind that took in the other's document, from a pull
+    /// or a live room, saves both. Neither editor would show the other's
+    /// text, so the save is kept as a copy instead.
+    #[test]
+    fn a_save_holding_both_editors_documents_is_refused() {
+        let mut conn = vault();
+        let mixed = yrs_doc::merge_remote(
+            &yrs_doc::editor_state_for_tests("Classic"),
+            &yrs_doc::folio::seed("Folio\n"),
+        );
+        for folio in [true, false] {
+            let id = create_markdown(&conn, "Text\n", folio).summary.id;
+            let err = update(
+                &mut conn,
+                UpdateNote {
+                    id: id.clone(),
+                    title: None,
+                    body: Some("Classic\n".into()),
+                    parent_collection_id: None,
+                    position: None,
+                    tags: None,
+                    yrs_state: Some(mixed.clone()),
+                    base_revision: None,
+                },
+            )
+            .unwrap_err();
+            assert!(
+                matches!(err, AppError::Refused { reason, .. } if reason == crate::note_schema::REASON),
+                "folio: {folio}"
+            );
+        }
     }
 
     #[test]
