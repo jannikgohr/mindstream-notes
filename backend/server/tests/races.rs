@@ -9,7 +9,7 @@ mod common;
 
 use std::time::Duration;
 
-use common::keyed::{new_key, public, refused, Extra, Person};
+use common::keyed::{new_key, public, refused, Authenticator, Extra, Person};
 use common::raw::{Device, Frame, ADMIN, JOINED, READ_WRITE, UPDATE};
 use common::wait_until_blocked;
 use mindstream_server::admin;
@@ -310,6 +310,117 @@ async fn sign_in_waits_for_a_password_change_in_progress_and_then_fails() {
         .await
         .unwrap();
     assert_eq!(sessions, 0);
+}
+
+/// A device that is signed out while its change to the account waits its turn
+/// changes nothing, and signs nobody else out.
+#[tokio::test]
+async fn change_by_a_device_that_was_signed_out_meanwhile_is_refused() {
+    let _turn = ONE_AT_A_TIME.lock().await;
+    let pool = pool().await;
+    for change in [
+        "confirm",
+        "password",
+        "recovery",
+        "sign out all",
+        "sign out one",
+    ] {
+        let laptop = Person::signup(common::server(), "signed-out", false).await;
+        let phone = laptop
+            .login(&laptop.login, &Extra::none(), "Phone")
+            .await
+            .unwrap();
+        let started = phone
+            .signed(
+                Method::POST,
+                "/mindstream/totp/enroll/",
+                "enrollTotp",
+                &phone.login,
+                &Extra::none(),
+            )
+            .await
+            .value();
+        let code = Authenticator::new(started["secret"].as_str().unwrap()).code();
+        let sessions: Vec<(i64, String)> = sqlx::query_as(
+            "SELECT s.id, s.device_name FROM sessions s JOIN accounts a ON a.id = s.account_id
+             WHERE a.username = $1 ORDER BY s.id",
+        )
+        .bind(&laptop.name)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let [(laptop_session, _), (phone_session, _)] = &sessions[..] else {
+            panic!("two devices are signed in, not {sessions:?}");
+        };
+
+        // The laptop signs the phone out and has not committed yet.
+        let mut sign_out = pool.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM accounts WHERE username = $1 FOR NO KEY UPDATE")
+            .bind(&laptop.name)
+            .execute(&mut *sign_out)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM sessions WHERE id = $1")
+            .bind(phone_session)
+            .execute(&mut *sign_out)
+            .await
+            .unwrap();
+
+        let late = async {
+            match change {
+                "confirm" => {
+                    let body = serde_json::json!({ "code": code });
+                    phone.post("/mindstream/totp/confirm/", &body).await
+                }
+                "password" => {
+                    phone
+                        .signed(
+                            Method::POST,
+                            "/authentication/change_password/",
+                            "changePassword",
+                            &phone.login,
+                            &Extra::password(&new_key()),
+                        )
+                        .await
+                }
+                "recovery" => {
+                    phone
+                        .signed(
+                            Method::PUT,
+                            "/mindstream/recovery/",
+                            "setRecovery",
+                            &phone.login,
+                            &Extra::none().with_recovery(&new_key()),
+                        )
+                        .await
+                }
+                "sign out all" => phone.post("/mindstream/sessions/revoke-others/", &()).await,
+                _ => {
+                    phone
+                        .delete(&format!("/mindstream/sessions/{laptop_session}/"))
+                        .await
+                }
+            }
+        };
+        let commit = async {
+            wait_until_blocked(&pool, "FOR NO KEY UPDATE").await;
+            sign_out.commit().await.unwrap();
+        };
+        let (late, ()) = tokio::join!(late, commit);
+        assert_eq!(
+            late.outcome(),
+            refused(401, "authentication_failed"),
+            "{change}"
+        );
+        assert!(laptop.signed_in().await, "{change}");
+        assert!(
+            laptop
+                .login(&laptop.login, &Extra::none(), "Tablet")
+                .await
+                .is_ok(),
+            "{change}: the password alone still signs in"
+        );
+    }
 }
 
 async fn incoming(device: &Device) -> Vec<String> {
