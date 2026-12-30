@@ -14,6 +14,7 @@ export {
   activeEditor,
   searchActiveNote,
   runActiveEditorCommand,
+  canInsertMarkdownInto,
   insertMarkdownIntoActiveNote,
   SEARCH_ACTIVE_NOTE_COMMAND,
   APP_UNDO_COMMAND,

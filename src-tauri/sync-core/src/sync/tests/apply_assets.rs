@@ -187,6 +187,97 @@ fn a_note_made_from_a_template_gets_the_picture_that_arrives_after_it() {
     }
 }
 
+fn insert_from_template(db: &Db, id: &str, folder: Option<&str>, text: &str) {
+    let space = folder.map_or("vault", |_| "to");
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO notes (id, title, body, created, modified, parent_collection_id, space_id)
+             VALUES (?1, ?1, '', 1, 1, ?2, ?3)",
+            rusqlite::params![id, folder, space],
+        )?;
+        let waits =
+            mindstream_storage_core::sharing::bring_inserted_assets(c, id, "template", text)?;
+        assert_eq!(
+            waits,
+            c.query_row("SELECT EXISTS(SELECT 1 FROM awaited_assets)", [], |r| r
+                .get::<_, bool>(0))?
+        );
+        c.execute("UPDATE notes SET body = ?2 WHERE id = ?1", [id, text])?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// Text of the template that goes into a note of another space brings its
+/// picture along, whether that is here already or has yet to arrive.
+#[test]
+fn text_inserted_from_a_template_brings_the_picture_it_shows() {
+    let text = "Hi ![](asset:mindstream/pic)";
+    for (folder, space) in [(None, "vault"), (Some("to-top"), "to")] {
+        for late in [false, true] {
+            let db = template_without_its_picture();
+            if !late {
+                picture_arrives(&db, "template", Some("from"));
+            }
+            insert_from_template(&db, "open", folder, text);
+            if late {
+                assert_eq!(pictures(&db), (vec![], 1));
+                picture_arrives(&db, "template", Some("from"));
+            }
+            assert_eq!(pictures(&db), (vec!["from".into(), space.into()], 0));
+            let shown = db
+                .with_conn(|c| mindstream_storage_core::assets::load_for_note(c, "open", "pic"))
+                .unwrap();
+            assert_eq!(shown.bytes, [1, 2, 3]);
+        }
+    }
+}
+
+/// It arrives after the insert and before the note is saved: nothing there
+/// shows it yet. The palette asks once more when the note is saved.
+#[test]
+fn a_picture_that_arrives_before_the_inserted_text_is_saved_comes_when_asked_again() {
+    use mindstream_storage_core::sharing::bring_inserted_assets;
+    let text = "![](asset:mindstream/pic)";
+    let db = template_without_its_picture();
+    insert_from_template(&db, "open", None, text);
+    db.with_conn(|c| Ok(c.execute("UPDATE notes SET body = '' WHERE id = 'open'", [])?))
+        .unwrap();
+    picture_arrives(&db, "template", Some("from"));
+    assert_eq!(pictures(&db), (vec!["from".into()], 0));
+
+    db.with_conn(|c| {
+        c.execute("UPDATE notes SET body = ?1 WHERE id = 'open'", [text])?;
+        assert!(!bring_inserted_assets(c, "open", "template", text)?);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(pictures(&db), (vec!["from".into(), "vault".into()], 0));
+}
+
+/// The text can name more than the template shows, when a placeholder put it
+/// there, and less, when the template's document holds more than was rendered.
+#[test]
+fn inserted_text_brings_only_what_both_it_and_the_template_show() {
+    let db = template_without_its_picture();
+    let other = remote_asset("other", "template", &[4]);
+    apply_asset_payload(&db, &other, "u-other", "e", Some("from")).unwrap();
+    picture_arrives(&db, "template", Some("from"));
+    let text = "![](asset:mindstream/other) ![](asset:mindstream/unknown)";
+    insert_from_template(&db, "open", None, text);
+    let (copies, waiting): (i64, i64) = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT (SELECT COUNT(*) FROM assets WHERE space_id = 'vault'),
+                        (SELECT COUNT(*) FROM awaited_assets)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!((copies, waiting), (0, 0));
+}
+
 /// Next to its template, the note shows the one picture they share.
 #[test]
 fn a_note_made_in_the_space_of_its_template_waits_for_nothing() {

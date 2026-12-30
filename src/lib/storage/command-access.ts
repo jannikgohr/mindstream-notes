@@ -288,7 +288,8 @@ const COMMAND_ACCESS: Record<`${TauriCommandName}`, CommandAccess> = {
   trash_note: 'write',
   convert_note: 'write',
   update_collection: 'write',
-  upload_drawing_asset: 'write'
+  upload_drawing_asset: 'write',
+  bring_inserted_assets: 'write'
 };
 
 /** True when `command` has to wait for the vault access gate. */

@@ -12,7 +12,9 @@
  * lands so the caller can schedule a Y.Doc flush; a file whose upload has not
  * finished is simply absent from the next flush and gets written by a later
  * one. That keeps the flush path synchronous. One that finishes after the
- * drawing closed goes into the stored drawing by way of `storeLate`.
+ * drawing closed goes into the stored drawing by way of `storeLate`. One that
+ * fails while the drawing is open leaves the drawing unsaved: `onFailed` asks
+ * for a save, and every save tries again with `storeFailed`.
  */
 
 import { fetchDrawingAsset, uploadDrawingAsset } from '$lib/api/assets';
@@ -24,7 +26,10 @@ import type {
 import { base64ToBytes, bytesToBase64 } from '$lib/editor/base64';
 import { trackLateWrite } from '$lib/notes/pending-saves';
 import { currentNoteId } from '$lib/notes/replaced-ids';
-import { reportClosedUnsaved } from '$lib/notes/save-failures.svelte';
+import {
+  ImageNotStored,
+  reportClosedUnsaved
+} from '$lib/notes/save-failures.svelte';
 
 /** What the Y.Doc stores in place of a file's bytes. */
 export interface PersistedFileRef {
@@ -120,6 +125,11 @@ export interface ExcalidrawFileStoreOptions {
    *  has been handed on, or the upload has failed. It rejects only if the
    *  drawing has closed, for nothing tries again then. */
   onUpload?: (landed: Promise<void>) => void;
+  /** Called when an image that only this window has could not be stored. */
+  onFailed?: () => void;
+  /** Whether the drawing shows the image. One that was deleted again needs no
+   *  storing. */
+  isShown?: (fileId: string) => boolean;
   /** Takes the reference of an upload that lands after `destroy`. */
   storeLate?: (fileId: string, ref: PersistedFileRef) => Promise<void>;
 }
@@ -129,6 +139,13 @@ export class ExcalidrawFileStore {
   private readonly refs = new Map<string, PersistedFileRef>();
   /** By fileId what is in flight, so onChange storms don't re-upload. */
   private readonly uploading = new Map<string, Promise<void>>();
+  /** Uploads that failed while the drawing was open. */
+  private readonly failed = new Map<
+    string,
+    { file: BinaryFileData; error: unknown }
+  >();
+  /** Images an old version stored in the document itself. They are safe. */
+  private readonly inline = new Set<string>();
   /** assetId → dataURL, so re-resolving a scene doesn't refetch bytes. */
   private readonly dataUrls = new Map<string, string>();
   private destroyed = false;
@@ -137,6 +154,8 @@ export class ExcalidrawFileStore {
 
   destroy(): void {
     this.destroyed = true;
+    for (const [fileId, { file }] of this.shownFailures())
+      void this.start(fileId, file);
     for (const landed of this.uploading.values())
       trackLateWrite(this.opts.noteId, landed);
   }
@@ -145,6 +164,7 @@ export class ExcalidrawFileStore {
   adopt(refs: Record<string, PersistedFileRef>): void {
     for (const [fileId, ref] of Object.entries(refs)) {
       this.refs.set(fileId, ref);
+      this.failed.delete(fileId);
     }
   }
 
@@ -166,19 +186,47 @@ export class ExcalidrawFileStore {
 
   /**
    * Upload any file we don't have a reference for. Fire-and-forget: callers
-   * get told via `onRefsChanged`.
+   * get told via `onRefsChanged`. One that failed waits for `storeFailed`.
    */
   ensureUploaded(files: BinaryFiles): void {
     if (this.destroyed) return;
     for (const [fileId, file] of Object.entries(files)) {
-      if (this.refs.has(fileId) || this.uploading.has(fileId)) continue;
-      if (!file?.dataURL) continue;
-      const landed = this.upload(fileId, file).finally(() =>
-        this.uploading.delete(fileId)
-      );
-      this.uploading.set(fileId, landed);
-      this.opts.onUpload?.(landed);
+      if (this.refs.has(fileId) || this.failed.has(fileId)) continue;
+      if (!file?.dataURL || this.uploading.has(fileId)) continue;
+      void this.start(fileId, file);
     }
+  }
+
+  /** Try the images that could not be stored again. Throws if one of them
+   *  still cannot be. */
+  async storeFailed(): Promise<void> {
+    const again = this.shownFailures();
+    await Promise.allSettled(
+      again.map(([fileId, { file }]) => this.start(fileId, file))
+    );
+    // Once the drawing has closed, the upload reports its failure itself.
+    if (this.destroyed) return;
+    for (const [fileId] of again) {
+      const failure = this.failed.get(fileId);
+      if (failure) throw new ImageNotStored(failure.error);
+    }
+  }
+
+  private shownFailures() {
+    return [...this.failed].filter(
+      ([fileId]) => this.opts.isShown?.(fileId) ?? true
+    );
+  }
+
+  private start(fileId: string, file: BinaryFileData): Promise<void> {
+    const running = this.uploading.get(fileId);
+    if (running) return running;
+    const landed = this.upload(fileId, file).finally(() =>
+      this.uploading.delete(fileId)
+    );
+    this.uploading.set(fileId, landed);
+    this.opts.onUpload?.(landed);
+    return landed;
   }
 
   private async upload(fileId: string, file: BinaryFileData): Promise<void> {
@@ -210,12 +258,21 @@ export class ExcalidrawFileStore {
     };
     try {
       await store();
+      this.failed.delete(fileId);
     } catch (err) {
       console.warn('[freeform] failed to store image %s:', fileId, err);
-      // An open drawing tries again with its next change.
-      if (!this.destroyed) return;
-      void reportClosedUnsaved(noteId, err, store);
-      throw err;
+      if (this.inline.has(fileId)) return;
+      if (this.destroyed) {
+        void reportClosedUnsaved(noteId, new ImageNotStored(err), () =>
+          store().catch((error: unknown) => {
+            throw new ImageNotStored(error);
+          })
+        );
+        throw err;
+      }
+      const known = this.failed.has(fileId);
+      this.failed.set(fileId, { file, error: err });
+      if (!known) this.opts.onFailed?.();
     }
   }
 
@@ -234,6 +291,7 @@ export class ExcalidrawFileStore {
     for (const [fileId, value] of Object.entries(stored)) {
       if (isLegacyInlineFile(value)) legacy[fileId] = value;
     }
+    for (const fileId of Object.keys(legacy)) this.inline.add(fileId);
     if (Object.keys(legacy).length > 0) this.ensureUploaded(legacy);
     return files;
   }

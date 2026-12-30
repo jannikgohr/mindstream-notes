@@ -839,6 +839,7 @@
     "editor.saveFailed.title": "Diese Notiz ist nicht gespeichert",
     "editor.saveFailed.stillTitle": "Diese Notiz ist immer noch nicht gespeichert",
     "editor.saveFailed.message": "{reason} Deine Änderungen sind noch da. Versuche es noch einmal, bevor du die App schließt.",
+    "editor.saveFailed.image": "Eines der Bilder konnte nicht gespeichert werden.",
     "editor.saveFailed.unknown": "Beim Speichern ist etwas schiefgegangen.",
     "editor.closedUnsaved.title": "„{title}“ wurde geschlossen und war noch nicht gespeichert",
     "editor.closedUnsaved.message": "{reason} Die App behält deine letzten Änderungen daran, aber nur, solange sie läuft.",

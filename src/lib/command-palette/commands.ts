@@ -21,6 +21,7 @@
 import {
   activeEditor,
   allHotkeyCommands,
+  canInsertMarkdownInto,
   displayBinding,
   emitCommand,
   getBinding,
@@ -36,6 +37,8 @@ import {
 } from '$lib/plugins/menu';
 import { tUi } from '$lib/settings/i18n.svelte';
 import { pushToast } from '$lib/components/toast.svelte';
+import { bringInsertedAssets } from '$lib/api/assets';
+import { flushEditorSavesOnce } from '$lib/editor/suspend-flush';
 import { toErrorMessage } from '$lib/api/errors';
 
 export type PaletteSection = 'application' | 'templates';
@@ -98,6 +101,21 @@ function hasText(entry: TemplateMenuEntry): boolean {
   );
 }
 
+/** Insert text of the note `sourceId`, with the pictures it shows. */
+async function insertFromNote(
+  body: string,
+  sourceId: string,
+  targetId: string
+): Promise<void> {
+  if (!canInsertMarkdownInto(targetId)) return;
+  const waiting = await bringInsertedAssets(targetId, sourceId, body);
+  if (!insertMarkdownIntoActiveNote(body, targetId) || !waiting) return;
+  // A picture that arrives before the note is saved finds nothing there that
+  // shows it, and is passed over.
+  await flushEditorSavesOnce();
+  await bringInsertedAssets(targetId, sourceId, body);
+}
+
 /** Template create/insert actions as palette entries. */
 function templateCommands(): PaletteCommand[] {
   // Capture the active editor now (when the palette is built), not when an
@@ -127,7 +145,11 @@ function templateCommands(): PaletteCommand[] {
         keywords: entry.description,
         run: () =>
           renderTemplateEntryBody(entry)
-            .then((body) => insertMarkdownIntoActiveNote(body, targetNoteId))
+            .then(async (body) => {
+              if (entry.kind === 'user' && targetNoteId)
+                await insertFromNote(body, entry.noteId, targetNoteId);
+              else insertMarkdownIntoActiveNote(body, targetNoteId);
+            })
             .catch((err) => {
               console.error(
                 '[command-palette] template insert failed',

@@ -82,6 +82,15 @@ mark a capture `remote` only when every change since the last one came from a
 peer or a sync merge. Drawing canvases take live peer edits through Excalidraw's own
 scene, which reaches the Yjs doc as a local write, so those count as `local`.
 
+A pull can also remove words that were saved here since the last version, as a
+restore on another device does. No later version would have them, so the saved
+text becomes a `local` version and what came a `remote` one after it
+(`keep_overwritten`). In a live room the peer's update is there before the
+pull, so the Markdown editor stores the same version when one deletes at least
+10 characters typed here since the last (`src/lib/history/removed-text.ts`).
+This covers text notes, for pulls also plugin documents. Drawings, handwriting,
+PDFs and the room of a Folio note go without — _known limitation_.
+
 ### The "Undo restore" affordance is local and ephemeral — _by design_
 
 After a restore, the one-click Undo is held in the per-note bridge store
@@ -488,11 +497,13 @@ the same text see the same ids throughout.
   learn of the move and put them up in the note's new space — _known
   limitation_. An attachment that names a note of another space stays out.
 - **A note made from a template of another space** gets copies of what it
-  shows and that space has here. What a sync has yet to bring there is
+  shows and that space has here. So does an open note that a template's text
+  is inserted into, for what both the text and the template show
+  (`bring_inserted_assets`). What a sync has yet to bring there is
   written down (`awaited_assets`) and copied as it arrives
   (`bring_awaited_asset`). Only this record counts, never what a note names:
   a member of a shared folder could name a file of a space they cannot see.
-  It stays on the device that made the note, and goes with the note, the
+  It stays on the device that wrote it down, and goes with the note, the
   template or the template's space.
 - Dedup by content hash stays inside one space (`find_asset_in_scope`), and
   `pdf_page_text` is per space too.

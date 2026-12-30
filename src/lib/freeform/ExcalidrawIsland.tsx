@@ -67,13 +67,14 @@ export interface ExcalidrawIslandProps {
   keepThenClear: (clear: () => boolean) => Promise<void>;
   /** Gets the storing of every image as it starts. */
   onUpload: (landed: Promise<void>) => void;
+  /** Called when an image could not be stored. */
+  onImageFailed: () => void;
   /** Surfaces the Excalidraw API up to the Svelte parent, which feeds
    *  it to the excalidraw-room client. Receives null on unmount.
-   *  `writeWaiting` puts a change into the document that waits for the
-   *  throttle. */
+   *  `bridge` is what keeps the document in step with the canvas. */
   onApiReady?: (
     api: ExcalidrawImperativeAPI | null,
-    writeWaiting?: () => void
+    bridge?: BindHandle
   ) => void;
 }
 
@@ -186,6 +187,7 @@ export default function ExcalidrawIsland({
   onAllowEmbedHost,
   keepThenClear,
   onUpload,
+  onImageFailed,
   onApiReady
 }: ExcalidrawIslandProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -220,10 +222,11 @@ export default function ExcalidrawIsland({
         yDoc,
         api,
         noteId,
-        onUpload
+        onUpload,
+        onImageFailed
       });
       setApiReady(true);
-      onApiReadyRef.current?.(api, bindRef.current.flush);
+      onApiReadyRef.current?.(api, bindRef.current);
     },
     [yDoc]
   );

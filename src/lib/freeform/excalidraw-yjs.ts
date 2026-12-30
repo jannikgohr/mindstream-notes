@@ -84,11 +84,17 @@ export interface BindOptions {
   /** Gets the storing of every image as it starts. When it is over the
    *  document has the reference, or the stored drawing if this one closed. */
   onUpload?: (landed: Promise<void>) => void;
+  /** Called when an image could not be stored, which leaves the drawing
+   *  unsaved. */
+  onImageFailed?: () => void;
 }
 
 export interface BindHandle {
   /** Writes the change that waits for the throttle, if there is one. */
   flush(): void;
+  /** Tries the images again that could not be stored. Throws if one of them
+   *  still cannot be. */
+  storeFailedImages(): Promise<void>;
   destroy(): void;
 }
 
@@ -439,7 +445,8 @@ export function bindExcalidrawToLocalYDoc({
   yDoc,
   api,
   noteId,
-  onUpload
+  onUpload,
+  onImageFailed
 }: BindOptions): BindHandle {
   let applyingRemote = false;
   let destroyed = false;
@@ -449,6 +456,11 @@ export function bindExcalidrawToLocalYDoc({
   const fileStore = new ExcalidrawFileStore({
     noteId,
     onUpload,
+    onFailed: onImageFailed,
+    isShown: (fileId) =>
+      [...elementsMap(yDoc).values()].some(
+        (el) => el.type === 'image' && el.fileId === fileId && !el.isDeleted
+      ),
     storeLate: (fileId, ref) => addStoredFile(noteId, fileId, ref),
     onRefsChanged: () => {
       if (destroyed) return;
@@ -743,6 +755,7 @@ export function bindExcalidrawToLocalYDoc({
 
   return {
     flush,
+    storeFailedImages: () => fileStore.storeFailed(),
     destroy() {
       if (destroyed) return;
       flush();

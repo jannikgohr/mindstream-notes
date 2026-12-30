@@ -92,6 +92,7 @@ export enum TauriCommandName {
   ExportCopyAsset = 'export_copy_asset',
   ExportFinish = 'export_finish',
   ExportWrite = 'export_write',
+  BringInsertedAssets = 'bring_inserted_assets',
   FetchDrawingAsset = 'fetch_drawing_asset',
   FetchAssetBytes = 'fetch_asset_bytes',
   UploadAssetBytes = 'upload_asset_bytes',

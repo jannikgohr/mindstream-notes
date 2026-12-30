@@ -148,6 +148,31 @@ describe('note history — Tauri parse path', () => {
     expect(summary?.action).toBe('created');
   });
 
+  it('stores the snapshots of a note one after the other, also past a failed one', async () => {
+    const sent: { reject: (error: Error) => void; body: string }[] = [];
+    invoke.mockImplementation(
+      (_command, args: { noteId: string; markdown: string }) =>
+        new Promise((_resolve, reject) => {
+          sent.push({ reject, body: `${args.noteId} ${args.markdown}` });
+        })
+    );
+    const capture = (noteId: string, body: string) => {
+      const captured = captureNoteVersion(noteId, 'markdown', 'edited', body);
+      captured.catch(() => {});
+      return captured;
+    };
+    const first = capture('n1', 'before');
+    void capture('n1', 'after');
+    void capture('n2', 'other');
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent.map(({ body }) => body)).toEqual(['n1 before', 'n2 other']);
+
+    sent[0].reject(new Error('disk full'));
+    await expect(first).rejects.toThrow('disk full');
+    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[2].body).toBe('n1 after');
+  });
+
   it('rejects a version with an unknown action or note kind', async () => {
     invoke.mockResolvedValueOnce({ ...SUMMARY, action: 'destroyed' });
     await expect(loadNoteVersion('v1')).rejects.toThrow(

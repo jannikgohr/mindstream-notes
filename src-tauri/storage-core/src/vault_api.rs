@@ -101,6 +101,11 @@ pub enum VaultRequest {
         note_id: String,
         id: String,
     },
+    BringInsertedAssets {
+        note_id: String,
+        source_note_id: String,
+        text: String,
+    },
     ImportPdfNote {
         input: assets::ImportPdfNote,
     },
@@ -399,6 +404,16 @@ pub fn dispatch_json(conn: &mut Connection, request: VaultRequest) -> AppResult<
         PurgeMany { items } => result(tree_change::purge_many(conn, items)?),
         UploadDrawingAsset { input } => result(assets::upload(conn, input)?),
         FetchDrawingAsset { note_id, id } => result(assets::load_for_note(conn, &note_id, &id)?),
+        BringInsertedAssets {
+            note_id,
+            source_note_id,
+            text,
+        } => result(crate::sharing::bring_inserted_assets(
+            conn,
+            &note_id,
+            &source_note_id,
+            &text,
+        )?),
         ImportPdfNote { input } => result(assets::import_pdf_note_inner(conn, input)?),
         ImportInkPdfNote { input } => result(assets::import_ink_pdf_note_inner(conn, input)?),
         SweepUnreferencedMarkdownAssets {} => {

@@ -78,7 +78,8 @@
   import {
     readSceneFromYDoc,
     replaceSceneInYDoc,
-    writeShownElements
+    writeShownElements,
+    type BindHandle
   } from '$lib/freeform/excalidraw-yjs';
   import { EXCALIDRAW_IMAGE_ACCEPT } from '$lib/file-drop';
   import { toErrorMessage } from '$lib/api/errors';
@@ -114,7 +115,7 @@
 
   let yDoc: Y.Doc | null = null;
   let excalidrawApi: ExcalidrawImperativeAPI | null = null;
-  let writeWaiting: (() => void) | undefined;
+  let bridge: BindHandle | undefined;
   let untrackSelection: (() => void) | null = null;
 
   let collabOnline = $state(false);
@@ -302,6 +303,7 @@
           onAllowEmbedHost: handleAllowEmbedHost,
           keepThenClear,
           onUpload: waitForImage,
+          onImageFailed: scheduleSave,
           onApiReady: handleExcalidrawApi
         })
       );
@@ -457,6 +459,7 @@
         onAllowEmbedHost: handleAllowEmbedHost,
         keepThenClear,
         onUpload: waitForImage,
+        onImageFailed: scheduleSave,
         onApiReady: handleExcalidrawApi
       })
     );
@@ -472,10 +475,10 @@
 
   function handleExcalidrawApi(
     api: ExcalidrawImperativeAPI | null,
-    write?: () => void
+    bound?: BindHandle
   ): void {
     excalidrawApi = api;
-    writeWaiting = write;
+    bridge = bound;
     untrackSelection?.();
     untrackSelection = api
       ? trackDrawingSelection(noteId, () =>
@@ -610,7 +613,7 @@
 
   function currentFreeformSnapshot(): string {
     if (!yDoc) return serializeYjsSnapshot('freeform', new Uint8Array());
-    writeWaiting?.();
+    bridge?.flush();
     if (excalidrawApi) writeShownElements(yDoc, excalidrawApi);
     return serializeYjsSnapshot('freeform', Y.encodeStateAsUpdate(yDoc));
   }
@@ -670,6 +673,8 @@
         }
         acknowledge();
         markNoteSaved(capturedNoteId);
+        // A closed drawing has seen to its images itself.
+        if (yDoc) await bridge?.storeFailedImages();
         savingState = saveScheduler.pending ? 'pending' : 'saved';
       } catch (err) {
         savingState = 'error';
@@ -683,7 +688,7 @@
   const saveScheduler = createSaveScheduler({
     noteId: () => noteId,
     canSave: () => !isTrashed && !!yDoc,
-    beforeFlush: () => writeWaiting?.(),
+    beforeFlush: () => bridge?.flush(),
     checkpoint: () => {
       if (yDoc && !isTrashed) checkpointBrowserDocument(noteId, yDoc);
     },

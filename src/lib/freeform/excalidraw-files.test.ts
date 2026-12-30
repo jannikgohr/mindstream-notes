@@ -153,10 +153,25 @@ describe('ExcalidrawFileStore', () => {
     await flush();
     expect(store.hasAllRefs(files)).toBe(false);
 
-    // The in-flight guard must have been released so a retry can happen.
+    // onChange keeps firing. Only a save tries again.
     store.ensureUploaded(files);
-    await flush();
+    expect(uploadDrawingAsset).toHaveBeenCalledTimes(1);
+    await store.storeFailed();
     expect(store.hasAllRefs(files)).toBe(true);
+    warn.mockRestore();
+  });
+
+  it('forgets a failed upload once another device has stored the image', async () => {
+    uploadDrawingAsset.mockRejectedValue(new Error('disk full'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const store = new ExcalidrawFileStore({ noteId: 'note-1' });
+    store.ensureUploaded({ 'file-1': file('file-1') });
+    await flush();
+    store.adopt({
+      'file-1': { assetId: 'asset_1', mimeType: 'image/png', created: 1 }
+    });
+    await store.storeFailed();
+    expect(uploadDrawingAsset).toHaveBeenCalledTimes(1);
     warn.mockRestore();
   });
 

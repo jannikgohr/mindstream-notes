@@ -93,6 +93,24 @@ export async function uploadDrawingAsset(
   );
 }
 
+/**
+ * Copy the attachments `text` shows from the space of the note it was taken
+ * from to the space of the note it is about to go into. Resolves to whether
+ * one of them has yet to arrive on this device.
+ */
+export function bringInsertedAssets(
+  noteId: string,
+  sourceNoteId: string,
+  text: string
+): Promise<boolean> {
+  return invokeOrFallback<boolean>(
+    TauriCommandName.BringInsertedAssets,
+    { noteId, sourceNoteId, text },
+    () => mockApi.bringInsertedAssets(),
+    (value) => assertBoolean(value, 'bring_inserted_assets response')
+  );
+}
+
 export async function importPdfNote(input: ImportPdfNoteInput): Promise<Note> {
   const { file, ...metadata } = input;
   if (isTauri())
