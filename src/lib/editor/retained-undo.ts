@@ -132,18 +132,28 @@ export async function handOverUndoHistories(): Promise<void> {
   await invokeOrFallback(
     TauriCommandName.RetainUndoHistory,
     { history: JSON.stringify(Object.fromEntries(histories)) },
-    () => keepInSession(JSON.stringify(Object.fromEntries(histories))),
+    () => keepInSession(histories),
     (value) => assertVoid(value, 'retain undo history')
   );
 }
 
-function keepInSession(history: string): void {
-  try {
-    sessionStorage.setItem(SESSION_KEY, history);
-  } catch (err) {
-    // An older handoff would otherwise come back after a discard.
-    sessionStorage.removeItem(SESSION_KEY);
-    throw err;
+/** What does not fit goes without its longest histories. */
+function keepInSession(histories: Map<string, unknown>): void {
+  const texts = [...histories]
+    .map(
+      ([key, history]) => `${JSON.stringify(key)}:${JSON.stringify(history)}`
+    )
+    .sort((a, b) => a.length - b.length);
+  for (;;) {
+    try {
+      sessionStorage.setItem(SESSION_KEY, `{${texts.join(',')}}`);
+      return;
+    } catch (err) {
+      if (texts.pop()) continue;
+      // An older handoff would otherwise come back after a discard.
+      sessionStorage.removeItem(SESSION_KEY);
+      throw err;
+    }
   }
 }
 
