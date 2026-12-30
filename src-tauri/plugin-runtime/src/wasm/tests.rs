@@ -143,7 +143,7 @@ impl Call {
             setup: CallSetup {
                 plugin_id: "com.test.conformance".into(),
                 permissions: self.permissions.clone(),
-                notes: self.notes.clone(),
+                notes: self.notes.clone().into(),
                 native_tools: self.tools.clone(),
                 data_root: self.data_root.clone(),
                 cancel: self.cancel.clone(),

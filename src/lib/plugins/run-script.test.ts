@@ -53,6 +53,8 @@ import {
   setPluginEnabled
 } from './registry.svelte';
 import { browserNativeToolStatus, runPluginScript } from './run-script';
+import { indexGraph } from './schema-graph';
+import type { ViewNode } from './view-schema';
 import { tree as liveTree } from '$lib/stores/tree.svelte';
 
 // The real store; the rows here carry only the fields the host reads.
@@ -80,11 +82,13 @@ function note(id: string, title: string, extra: Record<string, unknown> = {}) {
 }
 
 const posted: PluginResponse[] = [];
+const requests: PluginRequest[] = [];
 
 /** Runs the Worker's handler in-process, behind the clone a real one applies. */
 class InlineWorker {
   onmessage: ((event: { data: PluginResponse }) => void) | null = null;
   postMessage(request: PluginRequest) {
+    requests.push(request);
     void handlePluginRequest(structuredClone(request), (data) => {
       posted.push(data);
       this.onmessage?.({ data: structuredClone(data) });
@@ -119,6 +123,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   posted.length = 0;
+  requests.length = 0;
   resetPluginRunner();
   vi.unstubAllGlobals();
   resetPluginRegistry();
@@ -148,6 +153,40 @@ it("starts a call's deadline only after the call before it is done", async () =>
     'ended',
     'output'
   ]);
+});
+
+it('sends the notes again only after one changed', async () => {
+  settings[`plugins.${TEMPLATES}.source-folder`] = 'root';
+  settings[`plugins.${TEMPLATES}.source-tag`] = 'template';
+  const labels = async () => {
+    requests.length = 0;
+    const menu = (await runPluginScript(TEMPLATES, 'newFromTemplate', {})) as {
+      items: { label: string }[];
+    };
+    const sent = requests.flatMap((r) => ('call' in r ? [r.call.notes] : []));
+    return {
+      labels: menu.items.map((item) => item.label),
+      sent: sent.map((notes) => notes?.length)
+    };
+  };
+  expect(await labels()).toEqual({ labels: ['Alpha', 'Zulu'], sent: [3] });
+  expect(await labels()).toEqual({
+    labels: ['Alpha', 'Zulu'],
+    sent: [undefined]
+  });
+
+  liveTree.patchNote('a', note('a', 'Beta', { tags: ['template'] }) as never);
+  expect(await labels()).toEqual({ labels: ['Beta', 'Zulu'], sent: [3] });
+
+  liveTree.patchCollection('child', {
+    ...liveTree.collectionsById.child,
+    parent_collection_id: null
+  });
+  expect(await labels()).toEqual({ labels: ['Beta'], sent: [3] });
+
+  // A new Worker has no notes yet.
+  resetPluginRunner();
+  expect(await labels()).toEqual({ labels: ['Beta'], sent: [3] });
 });
 
 describe('Templates', () => {
@@ -199,6 +238,56 @@ describe('Templates', () => {
     await expect(
       runPluginScript(TEMPLATES, 'newFromTemplate', {})
     ).rejects.toThrow(`plugin ${TEMPLATES} is not enabled`);
+  });
+});
+
+describe('Graph', () => {
+  const GRAPH = 'com.mindstream.graph';
+  type Graph = Extract<ViewNode, { type: 'graph' }>;
+  async function local(depth: number, focus?: string) {
+    settings[`plugins.${GRAPH}.depth`] = depth;
+    const { view } = (await runPluginScript(GRAPH, 'render', {
+      activeNoteId: 'a',
+      state: focus ? { focus } : null
+    })) as { view: { children: Graph[] } };
+    return view.children[0];
+  }
+  const tagsOf = (graph: Graph) =>
+    graph.nodes.map((n) => n.id).filter((id) => id.startsWith('tag:'));
+
+  beforeEach(() => {
+    settings[`plugins.${GRAPH}.color-by`] = 'tag';
+    tree.notesById = {
+      a: note('a', 'Alpha', { tags: ['x', 'y'] }),
+      b: note('b', 'Beta', { tags: ['x', 'z'] }),
+      c: note('c', 'Gamma', { tags: ['z'] }),
+      d: note('d', 'Delta', { tags: ['w'] })
+    };
+  });
+
+  it('names only the tags one step from the open note', async () => {
+    expect(tagsOf(await local(1))).toEqual(['tag:x', 'tag:y']);
+    expect(tagsOf(await local(1, 'tag:z'))).toEqual(['tag:z']);
+    expect(tagsOf(await local(2))).toHaveLength(4);
+  });
+
+  it.each([
+    ['the open note', undefined, ''],
+    ['a clicked tag', 'tag:z', ''],
+    ['the open note, searched by a tag', undefined, 'z']
+  ])('draws the same around %s without the others', async (_, focus, query) => {
+    settings[`plugins.${GRAPH}.search`] = query;
+    // The notes linked to the open one share a tag it does not have.
+    const outgoing = new Map([
+      ['a', ['b', 'c']],
+      ['d', ['b']]
+    ]);
+    const every = await local(2, focus);
+    const near = await local(1, focus);
+    expect(tagsOf(near).length).toBeLessThan(tagsOf(every).length);
+    expect(indexGraph(near, outgoing)).toEqual(
+      indexGraph({ ...every, depth: 1 }, outgoing)
+    );
   });
 });
 

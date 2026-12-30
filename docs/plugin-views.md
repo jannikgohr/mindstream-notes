@@ -178,7 +178,7 @@ A `graph` draws `nodes` and the links between them. It needs only
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `nodes`      | `[{ id, label?, group? }]`. A node without `label` is a note, by its id. One with a `label` is the plugin's own, such as a tag, drawn as a ring. `group` picks a colour |
 | `links`      | `[[id, id], …]`: extra links between any two nodes                                                                                                                      |
-| `onSelect`   | the event sent with a clicked node's id as `value`                                                                                                                      |
+| `onSelect`   | the event sent with a node's id as `value` when it is clicked, or Enter is pressed on it                                                                                |
 | `focus`      | a node id: draw only what is within `depth` links of it. An empty `focus`, or one not in `nodes`, draws nothing                                                         |
 | `depth`      | 1 to 5, default 1                                                                                                                                                       |
 | `orphans`    | `false` leaves out nodes without links. Default `true`                                                                                                                  |

@@ -1,9 +1,14 @@
 //! An attachment keeps its id in every space, and nothing in a note is
 //! rewritten when the note moves.
 
+use std::rc::Rc;
+
 use super::fixtures::remote_note;
+use super::quarantine::{shared_space, signup};
+use super::restored_folder::{all_hold, note, Device};
 use super::*;
 use mindstream_storage_core::moves::MoveKey;
+use mindstream_storage_core::tree_batch::move_many_items;
 
 const VAULT: &str = "vault_uid";
 const X: &str = "asset_x";
@@ -335,6 +340,96 @@ fn an_attachment_moved_out_and_back_takes_back_the_item_a_pull_kept() {
             ("uid_y".to_string(), "retiring".to_string())
         ]
     );
+}
+
+/// Two devices of an account with the notes D and N in the folder F, both
+/// showing one attachment, which names D, and a note P to delete: its delete
+/// goes up after the pull and before anything of an attachment.
+fn two_devices(name: &str) -> (Rc<Device<'static>>, Rc<Device<'static>>) {
+    let account: &'static (Account, String) = Box::leak(Box::new(signup(name)));
+    let (here, there) = (Rc::new(Device::new(account)), Rc::new(Device::new(account)));
+    shared_space(&here.db, &account.0, &account.1, "T");
+    here.add_folder("F", None);
+    for id in ["D", "N", "P"] {
+        here.add_note(id, "F");
+    }
+    here.add_image("D");
+    here.change("UPDATE notes SET body = (SELECT body FROM notes WHERE id = 'D') WHERE id = 'N'");
+    here.db
+        .with_conn(|c| {
+            let body: String =
+                c.query_row("SELECT body FROM notes WHERE id = 'N'", [], |r| r.get(0))?;
+            crate::assets::register_body_refs(c, "N", &body)
+        })
+        .unwrap();
+    for device in [&here, &there, &here] {
+        device.sync();
+    }
+    assert_eq!(there.image(), b"image");
+    (here, there)
+}
+
+fn delete_the_attachment(device: &Device) {
+    device
+        .db
+        .with_conn(|c| {
+            let id: String = c.query_row("SELECT id FROM assets", [], |r| r.get(0))?;
+            crate::assets::delete_asset(c, "vault", &id)
+        })
+        .unwrap();
+}
+
+/// Another device deleted the attachment. This one pulls that while its notes
+/// are on the way out of the space, and they come back before the rest of
+/// the sync. The attachment goes up again, for every device.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn an_attachment_that_comes_back_to_a_deleted_item_goes_up_again() {
+    let (here, there) = two_devices("returned-asset");
+    delete_the_attachment(&there);
+    there.sync();
+    let put = |device: &Device, to: &str| {
+        let moved = |c: &mut _| {
+            let notes = [note("D"), note("N")].concat();
+            move_many_items(c, notes, Some(to.into()))
+        };
+        device.db.with_conn_mut(moved).unwrap();
+    };
+    put(&here, "T");
+    here.purge("P");
+    let back = here.clone();
+    before_next_commit(move || put(&back, "F"));
+    here.sync();
+
+    here.sync();
+    let new = Device::new(here.account);
+    new.sync();
+    assert_eq!(new.image(), b"image");
+    all_hold(&[&here, &there, &new], &["F", "F/D", "F/N", "T"]);
+}
+
+/// Another device deletes the attachment and the note it names after this
+/// one's pull. The push leaves both to the next pull, or the attachment goes
+/// up naming a note the others no longer have, and they pass it over.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn an_attachment_deleted_after_the_pull_goes_up_under_a_note_that_is_left() {
+    let (here, there) = two_devices("asset-race");
+    here.change("UPDATE assets SET rev = rev + 1");
+    here.purge("P");
+    let other = there.clone();
+    before_next_commit(move || {
+        other.purge("D");
+        delete_the_attachment(&other);
+        other.sync();
+    });
+    here.sync();
+
+    here.sync();
+    let new = Device::new(here.account);
+    new.sync();
+    assert_eq!(new.image(), b"image");
+    all_hold(&[&here, &there, &new], &["F", "F/N", "T"]);
 }
 
 /// A drawing names its files by bare id. An edit to one that came from where
