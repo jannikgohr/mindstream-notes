@@ -12,7 +12,8 @@
     tagFilterOptions,
     toggleTagFilter
   } from '$lib/stores/tag-filter.svelte';
-  import { tagsInUse } from '$lib/stores/tree.svelte';
+  import { tagsInUse, tree } from '$lib/stores/tree.svelte';
+  import { shortName } from '$lib/utils';
 
   onMount(showTagFilterControl);
 
@@ -117,14 +118,14 @@
           {#if options.length === 0}
             <EmptyState
               class="px-3 py-3"
-              title={tUi('tagFilter.empty')}
-              message={tUi('tagFilter.empty.hint')}
+              title={tUi(tree.error ? 'fileTree.error' : 'tagFilter.empty')}
+              message={tree.error ?? tUi('tagFilter.empty.hint')}
             />
           {:else}
             <EmptyState
               class="px-3 py-3"
               message={tUiFormat('search.suggest.noTags', {
-                query: query.trim()
+                query: shortName(query.trim())
               })}
               actions={[
                 {

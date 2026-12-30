@@ -61,6 +61,7 @@
   import { kindLabel } from './kind-label';
   import SearchFilterPanel from './SearchFilterPanel.svelte';
   import SearchSuggestions from './SearchSuggestions.svelte';
+  import { shortName } from '$lib/utils';
 
   const RECENT_LIMIT = 20;
   const SUGGESTION_LIMIT = 50;
@@ -622,7 +623,7 @@
               ? tUi(filtering ? 'search.filter.noMatches' : 'search.empty')
               : tUiFormat(
                   filtering ? 'search.noResults.filtered' : 'search.noResults',
-                  { query: searchText }
+                  { query: shortName(searchText) }
                 )}
             actions={[
               ...(browsing

@@ -136,7 +136,7 @@ describe('SpellcheckDictionaries', () => {
       screen.queryByText('No dictionaries installed on this device yet.')
     ).toBeNull();
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await screen.findByText('English (US)');
     expect(screen.queryByRole('alert')).toBeNull();
   });

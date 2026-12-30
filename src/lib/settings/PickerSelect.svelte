@@ -4,6 +4,7 @@
   import { Check, ChevronDown, Search, X } from '@lucide/svelte';
   import { tooltip } from '$lib/actions/tooltip';
   import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
+  import { shortName } from '$lib/utils';
 
   interface Item {
     value: string;
@@ -200,11 +201,11 @@
         {/each}
         {#if items.length === 0 || filteredItems.length === 0}
           <p
-            class="line-clamp-4 px-2 py-3 text-center text-xs text-muted-foreground [overflow-wrap:anywhere]"
+            class="px-2 py-3 text-center text-xs text-muted-foreground [overflow-wrap:anywhere]"
           >
             {items.length === 0
               ? noItemsLabel
-              : tUiFormat('picker.empty', { query: query.trim() })}
+              : tUiFormat('picker.empty', { query: shortName(query.trim()) })}
           </p>
         {/if}
       </div>

@@ -22,7 +22,7 @@
   <div class="flex max-w-full flex-col gap-1">
     {#if title}<p class="font-medium text-foreground">{title}</p>{/if}
     {#if message}
-      <p class="line-clamp-4 [overflow-wrap:anywhere]">{message}</p>
+      <p class="[overflow-wrap:anywhere]">{message}</p>
     {/if}
   </div>
   {#if actions.length > 0}

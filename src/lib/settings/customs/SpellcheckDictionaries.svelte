@@ -42,6 +42,7 @@
     Trash2
   } from '@lucide/svelte';
   import FieldError from '$lib/components/FieldError.svelte';
+  import LoadFailed from '$lib/components/LoadFailed.svelte';
   import { Button } from '$lib/components/ui/button';
   import {
     spellcheckAvailableDictionaries,
@@ -181,14 +182,11 @@
   {/each}
 
   {#if loadFailed}
-    <div class="flex flex-col items-start gap-2 px-3 py-2">
-      <FieldError>
-        {tUi('language.spellcheck.dictionaries.loadFailed')}
-      </FieldError>
-      <Button variant="outline" size="sm" onclick={load}>
-        {tUi('vault.windows.retry')}
-      </Button>
-    </div>
+    <LoadFailed
+      class="px-3 py-2"
+      message={tUi('language.spellcheck.dictionaries.loadFailed')}
+      onRetry={load}
+    />
   {:else if dictionaries && missing.length === 0 && !dictionaries.some((entry) => entry.installed)}
     <p class="px-3 py-2 text-xs text-muted-foreground">
       {tUi('language.spellcheck.dictionaries.noneInstalled')}

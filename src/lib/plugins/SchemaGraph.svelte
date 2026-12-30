@@ -16,10 +16,11 @@
   import { untrack } from 'svelte';
   import { Play, Settings2 } from '@lucide/svelte';
   import EmptyState from '$lib/components/EmptyState.svelte';
+  import LoadFailed from '$lib/components/LoadFailed.svelte';
   import { Button } from '$lib/components/ui/button';
   import { loadLinksAround, loadNoteLinks } from '$lib/notes/note-relations';
   import { tUi } from '$lib/settings/i18n.svelte';
-  import { tree } from '$lib/stores/tree.svelte';
+  import { loadTree, tree } from '$lib/stores/tree.svelte';
   import {
     DEFAULT_FORCES,
     startLayoutWorker,
@@ -1098,6 +1099,13 @@
                 }
               ]
             : []}
+        />
+      {:else if tree.error}
+        <LoadFailed
+          class="pointer-events-auto max-w-xs items-center text-center"
+          message={`${tUi('fileTree.error')}: ${tree.error}`}
+          onRetry={() => void loadTree()}
+          busy={tree.loading}
         />
       {:else}
         <EmptyState

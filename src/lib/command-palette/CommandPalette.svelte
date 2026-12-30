@@ -25,6 +25,7 @@
     type PaletteCommand,
     type PaletteSection
   } from './commands';
+  import { shortName } from '$lib/utils';
 
   // Snapshot the runnable commands for this open. Fresh per mount.
   const all = paletteCommands();
@@ -195,7 +196,7 @@
           <EmptyState
             class="px-4 py-8 text-sm"
             message={tUiFormat('commandPalette.noResults', {
-              query: query.trim()
+              query: shortName(query.trim())
             })}
             actions={[{ label: tUi('search.clear'), run: clearQuery }]}
           />

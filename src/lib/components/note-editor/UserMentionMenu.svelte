@@ -17,6 +17,7 @@
     UserMentionBridge
   } from '$lib/editor/plugins/user-mention-bridge.svelte';
   import { portalToBody, useTypeaheadPopup } from './typeahead-popup.svelte';
+  import { shortName } from '$lib/utils';
 
   interface Props {
     bridge: UserMentionBridge;
@@ -93,7 +94,7 @@
           {tUi('editor.userMention.menu.loading')}
         {:else if bridge.state.users.length > 0}
           {tUiFormat('editor.userMention.menu.noMatch', {
-            query: bridge.state.query.trim()
+            query: shortName(bridge.state.query.trim())
           })}
         {:else}
           {tUi('editor.userMention.menu.empty')}

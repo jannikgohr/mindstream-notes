@@ -566,7 +566,7 @@
     "mobile.empty.folderReadOnly": "This folder is empty. It's shared with you to view only, so you can't add notes to it.",
     "editor.userMention.menu.noMatch": "No one with access matches “{query}”.",
     "editor.userMention.menu.loading": "Loading people…",
-    "language.spellcheck.dictionaries.loadFailed": "The list of dictionaries could not be loaded.",
+    "language.spellcheck.dictionaries.loadFailed": "Couldn't load the list of dictionaries.",
     "options.settings": "Settings",
     "options.notifications": "Notifications",
     "notifications.open": "Open notifications",
