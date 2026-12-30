@@ -522,7 +522,10 @@
       // wipe the doc, broadcasting the wipe to peers via collab. So we
       // only fall back to applyTemplate when the fragment is truly empty.
       let hydratedFragment = false;
-      if (note.yrs_state.length > 0 && !note.newer_version) {
+      // Converted to a Folio note before this window's tree heard of it:
+      // shown like a newer note until NoteKindRenderer opens it in Folio.
+      const foreign = note.newer_version || note.folio;
+      if (note.yrs_state.length > 0 && !foreign) {
         try {
           Y.applyUpdate(localYDoc, new Uint8Array(note.yrs_state));
           hydratedFragment = localYDoc.getXmlFragment('prosemirror').length > 0;
@@ -585,7 +588,7 @@
           found.nodes.every((name) => name === MATH_NODE);
       };
       // A note of a newer version is not read at all, only its body shown.
-      const foundOnOpen = note.newer_version
+      const foundOnOpen = foreign
         ? { nodes: [], marks: [], attributes: [] }
         : findUnknownContent(localYDoc.getXmlFragment(EDITOR_FRAGMENT), schema);
       if (foundOnOpen) noteUnknownContent(foundOnOpen);

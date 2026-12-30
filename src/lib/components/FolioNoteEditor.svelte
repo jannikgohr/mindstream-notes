@@ -194,7 +194,10 @@
       ? collectionScopeIsReadOnly(n.parent_collection_id, tree.collectionsById)
       : false;
   });
-  const isReadOnly = $derived(isTrashed || isReadOnlyScope);
+  // Converted back to classic before this window's tree heard of it: its
+  // body is shown read-only until NoteKindRenderer opens the classic editor.
+  let foreign = $state(false);
+  const isReadOnly = $derived(isTrashed || isReadOnlyScope || foreign);
   /** The toolbar's buttons, as Folio's `commands` surface hands them out. */
   let commands = $state<CommandsState | null>(null);
   const showToolbar = $derived(commands !== null && !isReadOnly);
@@ -233,7 +236,7 @@
       const url = getRoomSocketUrl(
         (getSettingValue('account.serverUrl') as string | undefined) ?? ''
       );
-      if (!url || !session) return null;
+      if (!url || !session || foreign) return null;
       return { noteId, url, value: session };
     },
     create: (doc, connection) =>
@@ -598,6 +601,7 @@
       const note = await loadNote(noteId);
       if (closed || !host) return;
       storedRevision = { id: note.id, revision: note.revision };
+      foreign = !note.folio || note.newer_version === true;
       readLeadingHeading(note.body);
       try {
         const me = await etebaseSession();
@@ -611,7 +615,9 @@
       }
       if (closed) return;
       assetBridge = createAssetBridge(noteId);
-      const stored = new Uint8Array(note.yrs_state);
+      const stored = foreign
+        ? new Uint8Array()
+        : new Uint8Array(note.yrs_state);
       const options = {
         parent: host,
         readOnly: isReadOnly,
@@ -623,7 +629,7 @@
         ...features,
         onChange
       };
-      const parked = takeParkedCore<FolioCore>(noteId, stored);
+      const parked = foreign ? null : takeParkedCore<FolioCore>(noteId, stored);
       let attached: FolioSession | null = null;
       if (parked) {
         try {
@@ -704,11 +710,13 @@
       void listen(TauriEventName.SyncCompleted, (payload) => {
         void syncCompleted(payload.notes_pulled_ids, payload.assets_pulled_ids);
       }).then((stop) => {
-        unsubSync = stop;
+        if (closed) stop();
+        else unsubSync = stop;
       });
 
       lastSeenPushed = tree.notesById[noteId]?.pushed ?? false;
       await collabSession.setup();
+      if (closed) return;
       collabReady = true;
       unsubSession = onSessionChange(() => void collabSession.setup());
       loading = false;
