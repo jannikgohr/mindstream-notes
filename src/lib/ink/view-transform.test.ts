@@ -8,13 +8,15 @@ import {
   fitWidthView,
   minScale,
   pageToScreen,
+  placeOfView,
   resizeView,
   scaleFromDisplayInkZoom,
   screenToPage,
+  viewAtPlace,
   zoomAroundPoint,
   zoomToScale
 } from './view-transform';
-import { defaultLayout } from './page';
+import { DEFAULT_PAGE, defaultLayout, layoutForPages, pageRect } from './page';
 import type { InkView } from './view-transform';
 
 const layout = defaultLayout();
@@ -241,5 +243,50 @@ describe('zoomToScale', () => {
   it('produces a viewport that is already clamped', () => {
     const zoomed = zoomToScale(desktop, layout, 3, fit);
     expect(clampView(zoomed, layout, fit)).toEqual(zoomed);
+  });
+});
+
+describe('the place of a view', () => {
+  const pages = (...ids: string[]) =>
+    layoutForPages(ids.map((id) => ({ id, ...DEFAULT_PAGE })));
+  const before = pages('a', 'b', 'c');
+  const reading: InkView = { ...desktop, scale: 1.6, panX: -40, panY: -3200 };
+
+  it('is the same view while the pages stay', () => {
+    const place = placeOfView(reading, before);
+    expect(place.pageId).toBe('b');
+    expect(viewAtPlace(place, before, fit)).toEqual(reading);
+  });
+
+  it('follows its page when pages were added or removed before it', () => {
+    const place = placeOfView(reading, before);
+    const spot = screenToPage(reading, 600, 450);
+    const stride = DEFAULT_PAGE.height + before.pageGap;
+    for (const [after, moved] of [
+      [pages('new', 'a', 'b', 'c'), stride],
+      [pages('b', 'c'), -stride]
+    ] as const) {
+      const now = screenToPage(viewAtPlace(place, after, fit), 600, 450);
+      expect(now.x).toBeCloseTo(spot.x);
+      expect(now.y).toBeCloseTo(spot.y + moved);
+    }
+  });
+
+  it('follows its page when a wider one centres it elsewhere', () => {
+    const wide = { id: 'wide', width: DEFAULT_PAGE.width * 2, height: 900 };
+    const after = layoutForPages([...before.pages!, wide]);
+    const view = viewAtPlace(placeOfView(reading, before), after, fit);
+    const left = pageRect(after, 1)![0];
+    expect(left).toBeGreaterThan(0);
+    expect(screenToPage(view, 600, 450).x - left).toBeCloseTo(
+      screenToPage(reading, 600, 450).x
+    );
+  });
+
+  it('stays inside a note that lost the page', () => {
+    const only = pages('a');
+    const view = viewAtPlace(placeOfView(reading, before), only, fit);
+    expect(view).toEqual(clampView(view, only, fit));
+    expect(view.scale).toBe(reading.scale);
   });
 });

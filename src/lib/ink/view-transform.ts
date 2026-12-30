@@ -14,6 +14,8 @@ import { PAGE_FIT_MARGIN, PAGE_FIT_TOP_MARGIN } from '$lib/layout/page-layout';
 import {
   DEFAULT_PAGE_GAP,
   documentHeight,
+  pageRect,
+  pageTop,
   type DocumentLayout,
   type InkPoint
 } from '$lib/ink/page';
@@ -178,6 +180,44 @@ export function resizeView(
       scale,
       panX: size.width / 2 - anchor.x * scale,
       panY: PAGE_FIT_MARGIN - anchor.y * scale
+    },
+    layout,
+    options
+  );
+}
+
+/** Where the reader is, for an editor that takes over from this one. */
+export interface InkPlace {
+  view: InkView;
+  /** The page in the middle of the view, and its corner. It can move while no
+   *  editor is open: another device can add pages before it, or a wider one. */
+  pageId?: string;
+  left: number;
+  top: number;
+}
+
+export function placeOfView(view: InkView, layout: DocumentLayout): InkPlace {
+  const { y } = screenToPage(view, 0, view.height / 2);
+  let index = 0;
+  while (index + 1 < layout.pageCount && pageTop(layout, index + 1) <= y)
+    index += 1;
+  const [left, top] = pageRect(layout, index) ?? [0, 0];
+  return { view: { ...view }, pageId: layout.pages?.[index]?.id, left, top };
+}
+
+export function viewAtPlace(
+  place: InkPlace,
+  layout: DocumentLayout,
+  options: { mobileToolbar: boolean }
+): InkView {
+  const { view } = place;
+  const index = layout.pages?.findIndex(({ id }) => id === place.pageId) ?? -1;
+  const [left, top] = pageRect(layout, index) ?? [place.left, place.top];
+  return clampView(
+    {
+      ...view,
+      panX: view.panX - (left - place.left) * view.scale,
+      panY: view.panY - (top - place.top) * view.scale
     },
     layout,
     options

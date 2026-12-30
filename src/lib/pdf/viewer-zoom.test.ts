@@ -910,6 +910,24 @@ describe('holding the view while pages change size', () => {
     expect(middle().ratio).toBeCloseTo(before.ratio);
   });
 
+  it('comes back to what was in view after a size moved it mid-scroll', async () => {
+    const heights = Array(50).fill(792);
+    const { container, zoom, middle } = pageColumn(heights);
+    container.scrollTop = 21_500;
+    zoom.noteScroll();
+    const scrolledTo = middle();
+    await zoom.applyPageSize(() => (heights[20] = 1190));
+    const before = middle();
+    expect(before).not.toEqual(scrolledTo);
+
+    zoom.hide();
+    container.scrollTop = 0;
+    await zoom.holdWhile(() => {});
+
+    expect(middle().page).toBe(before.page);
+    expect(middle().ratio).toBeCloseTo(before.ratio);
+  });
+
   it('opens at the place and zoom a viewer before it saved', async () => {
     const first = pageColumn(Array(50).fill(842));
     first.container.scrollTop = 21_500;

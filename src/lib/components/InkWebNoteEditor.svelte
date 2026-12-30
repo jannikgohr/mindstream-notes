@@ -13,7 +13,7 @@
     type PreparedPdfImport
   } from '$lib/ink/pdf-backgrounds';
   import { INK_PAGES, INK_META, INK_SCHEMA } from '$lib/ink/page-document';
-  import { DEFAULT_PAGE, type InkPage } from '$lib/ink/page';
+  import { DEFAULT_PAGE, layoutForPages, type InkPage } from '$lib/ink/page';
   import { createCanvasResizeLifecycle } from '$lib/ink/canvas-resize-lifecycle';
   import {
     createSettledLayer,
@@ -42,12 +42,15 @@
     fitWidthScale,
     fitWidthView,
     pageToScreen as viewPageToScreen,
+    placeOfView,
     resizeView,
     scaleFromDisplayInkZoom,
     screenToPage as viewScreenToPage,
+    viewAtPlace,
     zoomAroundPoint,
     zoomToScale
   } from '$lib/ink/view-transform';
+  import { tabMemory } from '$lib/layout/tab-memory';
   import { createHistoryCapture } from '$lib/history/capture-scheduler';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import {
@@ -360,6 +363,7 @@
   let hasDrawnFrame = false;
   let canvasShown = false;
   let viewInitialized = false;
+  const memory = tabMemory();
   const cssColorCache = new Map<number, string>();
   let layout = defaultLayout();
   /** What the canvas shows of the page list, to tell when it changed. */
@@ -2673,6 +2677,15 @@
     pageThemeMode = settings.pageThemeMode ?? 'light';
     pageBackground = settings.pageBackground ?? 'clear';
     refreshFromDoc();
+    if (allowPageEditing && memory?.inkPlace) {
+      Object.assign(
+        view,
+        viewAtPlace(memory.inkPlace, layoutForPages(documentPages), {
+          mobileToolbar
+        })
+      );
+      viewInitialized = true;
+    }
     resizeCanvas();
     updateLiveInkOverlayStyle();
     if (
@@ -2762,6 +2775,8 @@
   });
 
   onDestroy(() => {
+    if (memory && allowPageEditing && viewInitialized)
+      memory.inkPlace = placeOfView(view, layoutForPages(documentPages));
     releaseUndo?.();
     backgroundUpgrade.abort();
     window.removeEventListener(

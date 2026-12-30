@@ -30,6 +30,7 @@
   import NoteKindRenderer from '$lib/components/NoteKindRenderer.svelte';
   import { mountWhenFirstVisible } from './mount-when-visible';
   import { createPanelLifecyclePool } from './panel-lifecycle';
+  import { notePanelElement } from './note-panel-element';
   import { keepNoteScroll } from './note-scroll';
   import { tabMemoryContext, type TabMemory } from '$lib/layout/tab-memory';
   import {
@@ -195,10 +196,9 @@
     // Constructor-parameter property syntax (`constructor(private X)`)
     // isn't recognised by Svelte's <script> TypeScript pipeline, so the
     // fields are declared explicitly and assigned in the constructor.
-    private el: HTMLElement = document.createElement('div');
+    private el = notePanelElement();
     private instance: ReturnType<typeof mount> | null = null;
     private stopLifecycle: (() => void) | null = null;
-    private stopShowing: (() => void) | null = null;
     private scroll: ReturnType<typeof keepNoteScroll> | null = null;
     private noteId: string | null = null;
     private memory: TabMemory = {};
@@ -226,13 +226,11 @@
       this.el.addEventListener('pointerdown', this.touch, true);
       this.el.addEventListener('keydown', this.touch, true);
       const scroll = (this.scroll = keepNoteScroll(this.el));
-      const showing = parameters.api.onDidVisibilityChange(({ isVisible }) => {
-        if (isVisible) {
-          scroll.restore();
-          this.memory.shown?.();
-        } else scroll.stop();
-      });
-      this.stopShowing = () => showing.dispose();
+      this.el.attached = () => {
+        scroll.restore();
+        this.memory.shown?.();
+      };
+      this.el.detached = scroll.stop;
 
       const noteKind =
         (parameters.params as { noteKind?: string } | undefined)?.noteKind ??
@@ -287,8 +285,7 @@
     dispose(): void {
       this.stopLifecycle?.();
       this.stopLifecycle = null;
-      this.stopShowing?.();
-      this.stopShowing = null;
+      this.el.attached = this.el.detached = undefined;
       this.scroll?.dispose();
       this.scroll = null;
       this.el.removeEventListener('pointerdown', this.touch, true);
