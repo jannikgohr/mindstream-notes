@@ -112,6 +112,7 @@
 
   let yDoc: Y.Doc | null = null;
   let excalidrawApi: ExcalidrawImperativeAPI | null = null;
+  let writeWaiting: (() => void) | undefined;
   let untrackSelection: (() => void) | null = null;
 
   let collabOnline = $state(false);
@@ -464,8 +465,12 @@
     void collabSession.setup();
   });
 
-  function handleExcalidrawApi(api: ExcalidrawImperativeAPI | null): void {
+  function handleExcalidrawApi(
+    api: ExcalidrawImperativeAPI | null,
+    write?: () => void
+  ): void {
     excalidrawApi = api;
+    writeWaiting = write;
     untrackSelection?.();
     untrackSelection = api
       ? trackDrawingSelection(noteId, () =>
@@ -592,6 +597,7 @@
 
   function currentFreeformSnapshot(): string {
     if (!yDoc) return serializeYjsSnapshot('freeform', new Uint8Array());
+    writeWaiting?.();
     if (excalidrawApi) writeShownElements(yDoc, excalidrawApi);
     return serializeYjsSnapshot('freeform', Y.encodeStateAsUpdate(yDoc));
   }
@@ -663,6 +669,7 @@
   const saveScheduler = createSaveScheduler({
     noteId: () => noteId,
     canSave: () => !isTrashed && !!yDoc,
+    beforeFlush: () => writeWaiting?.(),
     checkpoint: () => {
       if (yDoc && !isTrashed) checkpointBrowserDocument(noteId, yDoc);
     },

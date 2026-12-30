@@ -81,6 +81,8 @@ export interface BindOptions {
 }
 
 export interface BindHandle {
+  /** Writes the change that waits for the throttle, if there is one. */
+  flush(): void;
   destroy(): void;
 }
 
@@ -703,6 +705,7 @@ export function bindExcalidrawToLocalYDoc({
   filesMap(yDoc).observeDeep(observer);
 
   return {
+    flush,
     destroy() {
       if (destroyed) return;
       flush();

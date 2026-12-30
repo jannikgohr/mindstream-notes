@@ -66,8 +66,13 @@ export interface ExcalidrawIslandProps {
    *  whether it still could. */
   keepThenClear: (clear: () => boolean) => Promise<void>;
   /** Surfaces the Excalidraw API up to the Svelte parent, which feeds
-   *  it to the excalidraw-room client. Receives null on unmount. */
-  onApiReady?: (api: ExcalidrawImperativeAPI | null) => void;
+   *  it to the excalidraw-room client. Receives null on unmount.
+   *  `writeWaiting` puts a change into the document that waits for the
+   *  throttle. */
+  onApiReady?: (
+    api: ExcalidrawImperativeAPI | null,
+    writeWaiting?: () => void
+  ) => void;
 }
 
 function resolveTheme(
@@ -210,7 +215,7 @@ export default function ExcalidrawIsland({
       bindRef.current?.destroy();
       bindRef.current = bindExcalidrawToLocalYDoc({ yDoc, api, noteId });
       setApiReady(true);
-      onApiReadyRef.current?.(api);
+      onApiReadyRef.current?.(api, bindRef.current.flush);
     },
     [yDoc]
   );
