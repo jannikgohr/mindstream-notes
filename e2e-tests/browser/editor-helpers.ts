@@ -24,3 +24,22 @@ export async function boot(page: Page) {
     page.getByRole('button', { name: 'Welcome', exact: true })
   ).toBeVisible();
 }
+
+/**
+ * Wait until the editor is done drawing list items. It remembers the caret
+ * when it draws one and sets it again a frame later, so text typed before that
+ * lands in the wrong order: "Slashed bullet" as "lashed bulletS". Leaving a
+ * list in the middle draws the items below it again.
+ */
+export async function listItemSettled(page: Page) {
+  await expect(
+    page.locator('.ProseMirror li .children [data-content-dom]').first()
+  ).toBeAttached();
+  // The first frame can be the one the item asked for, the second is after it.
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve))
+      )
+  );
+}
