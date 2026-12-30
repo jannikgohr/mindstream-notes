@@ -183,7 +183,9 @@
   let collabOnline = $state(false);
   let collabConfigured = $state(false);
   let leadingHeading = $state('');
-  let mentionUsers: MentionUser[] = [];
+  /** Null until the people who can see the note are known. */
+  let mentionUsers = $state<MentionUser[] | null>(null);
+  let mentionUsersLoad: Promise<MentionUser[]> = Promise.resolve([]);
   /** The revision of the note as last loaded or saved here. */
   let storedRevision: { id: string; revision?: number } = { id: '' };
 
@@ -304,18 +306,20 @@
   }
 
   /** The people for `@`: those who can see the note. */
-  function completeUsers(query: string): CompletionItem[] {
-    return rankSubstringMatches(
-      mentionUsers,
-      query.trim().toLowerCase(),
-      (user) => user.username,
-      MAX_COMPLETIONS
-    ).map((user) => ({
-      label: user.username,
-      detail: mentionAccessLabel(user) || undefined,
-      icon: 'at-sign',
-      markdown: `[@${user.username}](${userHref(user.username)})`
-    }));
+  function completeUsers(query: string) {
+    const offer = (users: MentionUser[]): CompletionItem[] =>
+      rankSubstringMatches(
+        users,
+        query.trim().toLowerCase(),
+        (user) => user.username,
+        MAX_COMPLETIONS
+      ).map((user) => ({
+        label: user.username,
+        detail: mentionAccessLabel(user) || undefined,
+        icon: 'at-sign',
+        markdown: `[@${user.username}](${userHref(user.username)})`
+      }));
+    return mentionUsers ? offer(mentionUsers) : mentionUsersLoad.then(offer);
   }
 
   // mindstream draws the `[[` and `@` menus and the find bar. Folio's own
@@ -773,11 +777,13 @@
     const me = authSession.current?.username ?? null;
     const note = tree.notesById[noteId];
     let cancelled = false;
-    void resolveShareScopeUsers(
+    const load = resolveShareScopeUsers(
       note?.parent_collection_id ?? null,
       tree.collectionsById,
       me
-    ).then((users) => {
+    );
+    mentionUsersLoad = load;
+    void load.then((users) => {
       if (!cancelled) mentionUsers = users;
     });
     return () => {
@@ -1014,5 +1020,9 @@
 {/if}
 
 {#if completion}
-  <FolioCompletionMenu menu={completion.state} actions={completion.actions} />
+  <FolioCompletionMenu
+    menu={completion.state}
+    actions={completion.actions}
+    people={mentionUsers?.length ?? null}
+  />
 {/if}

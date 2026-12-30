@@ -11,14 +11,17 @@
   import { AtSign, Folder } from '@lucide/svelte';
   import type { CompletionActions, CompletionState } from 'folio-codemirror';
   import NoteKindIcon from '$lib/components/NoteKindIcon.svelte';
-  import { tUi } from '$lib/settings/i18n.svelte';
+  import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
+  import { shortName } from '$lib/utils';
   import { portalToBody } from './typeahead-popup.svelte';
 
   interface Props {
     menu: CompletionState;
     actions: CompletionActions;
+    /** How many people `@` can offer, null while they are looked up. */
+    people?: number | null;
   }
-  let { menu, actions }: Props = $props();
+  let { menu, actions, people = null }: Props = $props();
 
   const wikilink = $derived(menu.kind === 'wikilink');
   let el = $state<HTMLDivElement | null>(null);
@@ -88,12 +91,18 @@
   )}
 >
   {#if menu.items.length === 0}
-    <p class="px-3 py-3 text-sm text-muted-foreground">
-      {tUi(
-        wikilink
-          ? 'editor.wikilink.menu.empty'
-          : 'editor.userMention.menu.empty'
-      )}
+    <p class="px-3 py-3 text-sm text-muted-foreground [overflow-wrap:anywhere]">
+      {#if wikilink}
+        {tUi('editor.wikilink.menu.empty')}
+      {:else if people === null}
+        {tUi('editor.userMention.menu.loading')}
+      {:else if people > 0}
+        {tUiFormat('editor.userMention.menu.noMatch', {
+          query: shortName(menu.query.trim())
+        })}
+      {:else}
+        {tUi('editor.userMention.menu.empty')}
+      {/if}
     </p>
   {:else}
     <div
