@@ -338,9 +338,51 @@ async fn chunk_named_before_its_content_is_charged_for_that_content() {
     assert_eq!(count(&pool, "chunks", &collection).await, 0);
 }
 
-/// A write that fails after its content went to the blob store takes the
-/// blob out again. Here it fails on a revision uid the item has used
-/// before, which comes to light only once the content is stored.
+/// The blobs of a collection that rows point into.
+async fn blob_keys(pool: &sqlx::PgPool, collection: &str) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT k.blob_key FROM chunks k JOIN collections c ON c.id = k.collection_id
+         WHERE c.uid = $1 AND k.blob_key IS NOT NULL ORDER BY k.blob_key COLLATE \"C\"",
+    )
+    .bind(collection)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// Wait until what is on disk for a collection is exactly these blobs. Those
+/// of a failed request go as it unwinds, so it may take a moment.
+async fn blobs_settle(dir: &std::path::Path, collection: &str, kept: &[String]) {
+    let blobs = format!("{}/{collection}", &collection[..2]);
+    let on_disk = || -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir.join(&blobs))
+            .into_iter()
+            .flatten()
+            .map(|entry| {
+                let name = entry.unwrap().file_name();
+                format!("{blobs}/{}", name.to_string_lossy())
+            })
+            .collect();
+        names.sort();
+        names
+    };
+    let settled = async {
+        while on_disk() != kept {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    };
+    if tokio::time::timeout(std::time::Duration::from_secs(5), settled)
+        .await
+        .is_err()
+    {
+        panic!("on disk: {:?}, pointed into: {kept:?}", on_disk());
+    }
+}
+
+/// A write that fails after its content went to the blob store takes its
+/// blobs out again, and none of another write's, even one that stores the
+/// same chunk at the same moment. Here it fails on a revision uid the item
+/// has used before, which comes to light only once the content is stored.
 #[tokio::test]
 async fn failed_write_leaves_no_blob_behind() {
     let dir = std::env::temp_dir().join(format!("mindstream-failed-write-{}", new_uid()));
@@ -357,49 +399,82 @@ async fn failed_write_leaves_no_blob_behind() {
     let second = revision(&item, false, vec![chunk(2, KIB)]);
     assert_eq!(push(&device, &collection, vec![second]).await.0, 200);
 
-    let mut again = revision(&item, false, vec![chunk(3, 100 * KIB)]);
+    let shared: Vec<_> = (3..23).map(|seed| chunk(seed, 30 * KIB)).collect();
+    // One of its own, so that it has something to store in either order.
+    let own = vec![chunk(23, 30 * KIB)];
+    let mut again = revision(&item, false, [shared.clone(), own].concat());
     again.content.uid = used_before;
-    assert_eq!(
-        push(&device, &collection, vec![again]).await,
-        (409, "item_failed".to_owned())
+    let other = revision(&new_uid(), false, shared);
+    let (failed, stored) = tokio::join!(
+        push(&device, &collection, vec![again]),
+        push(&device, &collection, vec![other]),
     );
+    assert_eq!(failed, (409, "item_failed".to_owned()));
+    assert_eq!(stored.0, 200);
 
-    // What is on disk comes down to the one blob a row points into. The
-    // other goes as the failed request unwinds, so it may take a moment.
+    let kept = blob_keys(&pool().await, &collection).await;
+    assert_eq!(kept.len(), 1 + 20);
+    blobs_settle(&dir, &collection, &kept).await;
+}
+
+/// Two writes that store the same new chunks at the same moment both go
+/// through, and the chunks are stored once.
+#[tokio::test]
+async fn the_same_chunks_sent_twice_at_once_are_stored_once() {
+    let dir = std::env::temp_dir().join(format!("mindstream-same-chunks-{}", new_uid()));
+    let url = {
+        let dir = dir.clone();
+        common::start_server(move |config| config.blob_dir = dir)
+    };
+    let device = Device::signup(&url, "same-chunks").await;
+    let collection = device.create_collection().await;
+    let shared: Vec<_> = (0..20).map(|seed| chunk(seed, 30 * KIB)).collect();
+    let (one, other) = tokio::join!(
+        push(
+            &device,
+            &collection,
+            vec![revision(&new_uid(), false, shared.clone())]
+        ),
+        push(
+            &device,
+            &collection,
+            vec![revision(&new_uid(), false, shared.clone())]
+        ),
+    );
+    assert_eq!((one.0, other.0), (200, 200));
+    let kept = blob_keys(&pool().await, &collection).await;
+    assert_eq!(kept.len(), 20);
+    blobs_settle(&dir, &collection, &kept).await;
+}
+
+/// Content the disk does not take fails the whole write, and nothing of it
+/// is committed.
+#[tokio::test]
+async fn write_the_disk_refuses_commits_nothing() {
+    let dir = std::env::temp_dir().join(format!("mindstream-no-disk-{}", new_uid()));
+    let url = {
+        let dir = dir.clone();
+        common::start_server(move |config| config.blob_dir = dir)
+    };
+    let device = Device::signup(&url, "no-disk").await;
+    let collection = device.create_collection().await;
     let pool = pool().await;
-    let kept: Vec<String> = sqlx::query_scalar(
-        "SELECT k.blob_key FROM chunks k JOIN collections c ON c.id = k.collection_id
-         WHERE c.uid = $1 AND k.blob_key IS NOT NULL",
+    let before = bytes_used(&pool, &collection).await;
+
+    // A file where the collection's directory would be.
+    std::fs::create_dir_all(dir.join(&collection[..2])).unwrap();
+    std::fs::write(dir.join(&collection[..2]).join(&collection), b"").unwrap();
+    let chunks = (0..20).map(|seed| chunk(seed, 30 * KIB)).collect();
+    let refused = push(
+        &device,
+        &collection,
+        vec![revision(&new_uid(), false, chunks)],
     )
-    .bind(&collection)
-    .fetch_all(&pool)
-    .await
-    .unwrap();
-    assert_eq!(kept.len(), 1);
-    let blobs = format!("{}/{collection}", &collection[..2]);
-    let on_disk = || -> Vec<String> {
-        std::fs::read_dir(dir.join(&blobs))
-            .map(|entries| {
-                entries
-                    .map(|entry| {
-                        let name = entry.unwrap().file_name();
-                        format!("{blobs}/{}", name.to_string_lossy())
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    let settled = async {
-        while on_disk() != kept {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-    };
-    if tokio::time::timeout(std::time::Duration::from_secs(5), settled)
-        .await
-        .is_err()
-    {
-        panic!("on disk: {:?}, pointed into: {kept:?}", on_disk());
-    }
+    .await;
+    assert_eq!(refused.0, 500);
+    assert_eq!(count(&pool, "chunks", &collection).await, 0);
+    assert_eq!(count(&pool, "revisions", &collection).await, 0);
+    assert_eq!(bytes_used(&pool, &collection).await, before);
 }
 
 /// Deleting an item gives its storage back: the content goes, its earlier
@@ -1344,4 +1419,103 @@ async fn responses_are_held_to_the_room_the_server_has() {
     let body = answer.bytes().await.unwrap();
     assert_eq!(body.len() as u64, length);
     assert!(body.len() > PAGE / 2, "only {} bytes", body.len());
+}
+
+/// What a list answers with: the uids of its items in order, whether each is
+/// deleted, the cursor, and whether that is all.
+async fn list_page(
+    device: &Device,
+    collection: &str,
+    query: &str,
+) -> (Vec<(String, String, bool)>, Option<String>, bool) {
+    #[derive(Deserialize)]
+    struct Listed {
+        data: Vec<ListedItem>,
+        stoken: Option<String>,
+        done: bool,
+    }
+    #[derive(Deserialize)]
+    struct ListedItem {
+        uid: String,
+        content: ListedRevision,
+    }
+    #[derive(Deserialize)]
+    struct ListedRevision {
+        uid: String,
+        deleted: bool,
+    }
+    let path = format!("/collection/{collection}/item/?prefetch=medium&{query}");
+    let (status, body) = device.call_bytes::<()>(Method::GET, &path, None).await;
+    assert_eq!(status, 200);
+    let listed: Listed = rmp_serde::from_slice(&body).unwrap();
+    let items = listed
+        .data
+        .into_iter()
+        .map(|item| (item.uid, item.content.uid, item.content.deleted))
+        .collect();
+    (items, listed.stoken, listed.done)
+}
+
+/// A list goes through a collection in the order its items last changed,
+/// each at its current revision, for every member alike. A change that
+/// lands between two pages comes at the end, once.
+#[tokio::test]
+async fn pages_of_items_come_in_the_order_they_last_changed() {
+    let owner = Device::signup(common::server(), "list-order").await;
+    let guest = Device::signup(common::server(), "list-order-guest").await;
+    let collection = owner.create_collection().await;
+    owner.share(&collection, &guest, READ_ONLY).await;
+
+    let uids: Vec<String> = (0..7).map(|_| new_uid()).collect();
+    let mut current = Vec::new();
+    let write = async |uid: &String, deleted: bool| {
+        let item = revision(uid, deleted, Vec::new());
+        let row = (uid.clone(), item.content.uid.clone(), deleted);
+        assert_eq!(push(&owner, &collection, vec![item]).await.0, 200);
+        row
+    };
+    for uid in &uids {
+        current.push(write(uid, false).await);
+    }
+    // Item 1 has three revisions, 3 is deleted.
+    for (at, deleted) in [(1, false), (3, true), (1, false)] {
+        let row = write(&uids[at], deleted).await;
+        current.retain(|(uid, ..)| *uid != uids[at]);
+        current.push(row);
+    }
+
+    for device in [&owner, &guest] {
+        let (first, cursor, done) = list_page(device, &collection, "limit=3").await;
+        assert_eq!((&first[..], done), (&current[..3], false));
+        let cursor = format!("limit=4&stoken={}", cursor.unwrap());
+        let (rest, end, done) = list_page(device, &collection, &cursor).await;
+        assert_eq!((&rest[..], done), (&current[3..], true));
+        // Nothing after the last page, and the cursor stays.
+        let after = format!("limit=4&stoken={}", end.clone().unwrap());
+        let nothing = list_page(device, &collection, &after).await;
+        assert_eq!(nothing, (Vec::new(), end, true));
+    }
+    let (all, _, done) = list_page(&owner, &collection, "limit=20&withCollection=true").await;
+    assert_eq!((all[0].0.as_str(), done), (collection.as_str(), true));
+    assert_eq!(all[1..], current);
+
+    // One item that was listed and one that was not change after the first
+    // page. Both come once more, at the end.
+    let (first, cursor, _) = list_page(&owner, &collection, "limit=3").await;
+    let (listed, unlisted) = (first[0].0.clone(), current[4].0.clone());
+    let mut rest: Vec<_> = current[3..].to_vec();
+    rest.retain(|(uid, ..)| *uid != unlisted);
+    rest.push(write(&unlisted, false).await);
+    rest.push(write(&listed, true).await);
+    let mut seen = Vec::new();
+    let mut cursor = cursor.unwrap();
+    loop {
+        let page = list_page(&owner, &collection, &format!("limit=2&stoken={cursor}")).await;
+        seen.extend(page.0);
+        cursor = page.1.unwrap();
+        if page.2 {
+            break;
+        }
+    }
+    assert_eq!(seen, rest);
 }
