@@ -36,6 +36,7 @@ import {
 } from '$lib/plugins/menu';
 import { tUi } from '$lib/settings/i18n.svelte';
 import { pushToast } from '$lib/components/toast.svelte';
+import { bringInsertedAssets } from '$lib/api/assets';
 import { toErrorMessage } from '$lib/api/errors';
 
 export type PaletteSection = 'application' | 'templates';
@@ -127,7 +128,11 @@ function templateCommands(): PaletteCommand[] {
         keywords: entry.description,
         run: () =>
           renderTemplateEntryBody(entry)
-            .then((body) => insertMarkdownIntoActiveNote(body, targetNoteId))
+            .then(async (body) => {
+              if (entry.kind === 'user' && targetNoteId)
+                await bringInsertedAssets(targetNoteId, entry.noteId, body);
+              insertMarkdownIntoActiveNote(body, targetNoteId);
+            })
             .catch((err) => {
               console.error(
                 '[command-palette] template insert failed',

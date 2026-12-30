@@ -875,7 +875,7 @@ pub fn create_from(conn: &Connection, mut input: CreateNote, source: &str) -> Ap
     let note = create_as(&tx, id.clone(), input, document)?;
     if note.summary.space_id != from {
         crate::sharing::bring_shown_assets(&tx, &id, &from)?;
-        crate::sharing::await_assets(&tx, &id, source, &from)?;
+        crate::sharing::await_assets(&tx, &id, source, &from, crate::assets::shown_by(&tx, &id)?)?;
     }
     let note = load(&tx, &id)?;
     tx.commit()?;

@@ -23,6 +23,7 @@ const h = vi.hoisted(() => ({
   insertMarkdown: vi.fn(),
   runTemplateEntry: vi.fn(),
   renderTemplateEntryBody: vi.fn(),
+  bringAssets: vi.fn(),
   pushToast: vi.fn()
 }));
 
@@ -44,6 +45,8 @@ vi.mock('$lib/plugins/menu', () => ({
   runTemplateEntry: h.runTemplateEntry,
   renderTemplateEntryBody: h.renderTemplateEntryBody
 }));
+
+vi.mock('$lib/api/assets', () => ({ bringInsertedAssets: h.bringAssets }));
 
 vi.mock('$lib/components/toast.svelte', () => ({ pushToast: h.pushToast }));
 
@@ -67,6 +70,7 @@ beforeEach(() => {
   h.insertMarkdown.mockReset();
   h.runTemplateEntry.mockReset();
   h.renderTemplateEntryBody.mockReset();
+  h.bringAssets.mockReset();
 });
 afterEach(() => vi.clearAllMocks());
 
@@ -216,6 +220,21 @@ describe('template commands', () => {
     await vi.waitFor(() =>
       expect(h.insertMarkdown).toHaveBeenCalledWith('BODY', 'n1')
     );
+  });
+
+  it('"insert" run() brings the pictures of a user template before its text', async () => {
+    h.active = { kind: 'markdown', noteId: 'open' };
+    h.renderTemplateEntryBody.mockResolvedValue('BODY');
+    h.bringAssets.mockImplementation(async () => {
+      expect(h.insertMarkdown).not.toHaveBeenCalled();
+    });
+    const insert = (id: string) =>
+      paletteCommands()
+        .find((c) => c.id === `template.insert.${id}`)
+        ?.run();
+    await insert('user:n1');
+    expect(h.bringAssets).toHaveBeenCalledWith('open', 'n1', 'BODY');
+    expect(h.insertMarkdown).toHaveBeenCalledWith('BODY', 'open');
   });
 
   it('"insert" run() shows a template that fails to render', async () => {

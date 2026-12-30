@@ -121,6 +121,27 @@ pub async fn fetch_drawing_asset<R: tauri::Runtime>(
 }
 
 #[tauri::command]
+pub async fn bring_inserted_assets<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    note_id: String,
+    source_note_id: String,
+    text: String,
+) -> CommandResult<()> {
+    crate::db::save_in_turn(app, move |db| {
+        db.with_conn(|c| {
+            mindstream_storage_core::sharing::bring_inserted_assets(
+                c,
+                &note_id,
+                &source_note_id,
+                &text,
+            )
+            .map_err(Into::into)
+        })
+    })
+    .await
+}
+
+#[tauri::command]
 pub fn import_pdf_note(db: tauri::State<'_, Db>, input: ImportPdfNote) -> CommandResult<Note> {
     db.with_conn(|c| import_pdf_note_inner(c, input))
         .map_err(Into::into)

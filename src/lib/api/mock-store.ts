@@ -564,6 +564,7 @@ export const mockApi = {
     if (!a) throw new Error(`asset ${id} not found`);
     return { ...a, bytes: a.bytes.slice() };
   },
+  async bringInsertedAssets(): Promise<void> {},
   async importPdfNote(input: ImportPdfNoteInput): Promise<Note> {
     const note = await this.createNote({
       title: input.title,

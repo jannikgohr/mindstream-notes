@@ -761,6 +761,7 @@ pub fn run() {
                 // Assets (freeform drawing attachments)
                 assets::upload_drawing_asset,
                 assets::fetch_drawing_asset,
+                assets::bring_inserted_assets,
                 assets::binary::fetch_asset_bytes,
                 assets::binary::upload_asset_bytes,
                 assets::binary::import_pdf_note_bytes,

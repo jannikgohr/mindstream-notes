@@ -91,6 +91,10 @@ export interface BrowserCommands {
     { input: Omit<UploadAssetInput, 'file'> & JsonBytes },
     AssetSummary
   >;
+  bring_inserted_assets: Operation<
+    { noteId: string; sourceNoteId: string; text: string },
+    void
+  >;
   fetch_drawing_asset: Operation<
     { noteId: string; id: string },
     AssetSummary & { bytes: Uint8Array | number[] }
@@ -253,6 +257,7 @@ const commands = {
   restore_many: true,
   purge_many: true,
   upload_drawing_asset: true,
+  bring_inserted_assets: true,
   fetch_drawing_asset: true,
   import_pdf_note: true,
   import_ink_pdf_note: true,

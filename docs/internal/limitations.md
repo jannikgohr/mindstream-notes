@@ -488,11 +488,13 @@ the same text see the same ids throughout.
   learn of the move and put them up in the note's new space — _known
   limitation_. An attachment that names a note of another space stays out.
 - **A note made from a template of another space** gets copies of what it
-  shows and that space has here. What a sync has yet to bring there is
+  shows and that space has here. So does an open note that a template's text
+  is inserted into, for what both the text and the template show
+  (`bring_inserted_assets`). What a sync has yet to bring there is
   written down (`awaited_assets`) and copied as it arrives
   (`bring_awaited_asset`). Only this record counts, never what a note names:
   a member of a shared folder could name a file of a space they cannot see.
-  It stays on the device that made the note, and goes with the note, the
+  It stays on the device that wrote it down, and goes with the note, the
   template or the template's space.
 - Dedup by content hash stays inside one space (`find_asset_in_scope`), and
   `pdf_page_text` is per space too.

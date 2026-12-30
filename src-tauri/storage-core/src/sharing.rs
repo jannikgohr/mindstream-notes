@@ -364,14 +364,44 @@ pub fn bring_shown_asset(conn: &Connection, note_id: &str, from: &str, id: &str)
     bring_assets(conn, note_id, from, HashSet::from([id.to_string()]))
 }
 
-/// The new note `note_id` was made from the note `source_id` of the space
-/// `from`. Write down which attachments it shows that neither space has here:
+/// Text of the note `source_id` goes into the note `note_id`. Copy into its
+/// space the attachments `text` shows, but only those the source shows too:
+/// what else a text names says nothing about where it came from. One that has
+/// yet to arrive is written down, as for a note made from another.
+pub fn bring_inserted_assets(
+    conn: &Connection,
+    note_id: &str,
+    source_id: &str,
+    text: &str,
+) -> AppResult<()> {
+    let tx = conn.unchecked_transaction()?;
+    let spaces = (
+        crate::assets::note_space(&tx, source_id)?,
+        crate::assets::note_space(&tx, note_id)?,
+    );
+    if let (Some(from), Some(to)) = spaces {
+        if from != to {
+            ensure_note_writable(&tx, note_id)?;
+            let mut ids = crate::assets::shown_in(text, None);
+            let shown = crate::assets::shown_by(&tx, source_id)?;
+            ids.retain(|id| shown.contains(id));
+            bring_assets(&tx, note_id, &from, ids.clone())?;
+            await_assets(&tx, note_id, source_id, &from, ids)?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// The note `note_id` got the attachments `ids` from the note `source_id` of
+/// the space `from`. Write down which of them neither space has here:
 /// [`bring_awaited_asset`] copies them.
 pub fn await_assets(
     conn: &Connection,
     note_id: &str,
     source_id: &str,
     from: &str,
+    ids: HashSet<String>,
 ) -> AppResult<()> {
     let mut stmt = conn.prepare(
         "INSERT OR IGNORE INTO awaited_assets (note_id, asset_id, source_id, from_space)
@@ -380,7 +410,7 @@ pub fn await_assets(
             AND NOT EXISTS(SELECT 1 FROM assets a
                             WHERE a.id = ?2 AND a.space_id IN (n.space_id, ?4))",
     )?;
-    for asset_id in crate::assets::shown_by(conn, note_id)? {
+    for asset_id in ids {
         stmt.execute(params![note_id, asset_id, source_id, from])?;
     }
     Ok(())
