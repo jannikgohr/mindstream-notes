@@ -2239,7 +2239,10 @@ fn two_devices_keeping_the_same_leftover_put_up_one_copy() {
 }
 
 /// Run `change` right before every transaction a push sends, while `on`.
-fn before_every_commit(on: std::rc::Rc<std::cell::Cell<bool>>, change: std::rc::Rc<dyn Fn()>) {
+pub(super) fn before_every_commit(
+    on: std::rc::Rc<std::cell::Cell<bool>>,
+    change: std::rc::Rc<dyn Fn()>,
+) {
     before_next_commit(move || {
         if !on.get() {
             return;
