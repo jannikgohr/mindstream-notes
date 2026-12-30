@@ -13,18 +13,18 @@ export interface Problem {
   at: number;
 }
 
-const URLS = /\b[a-z][a-z\d+.-]*:\/\/[^\s"'<>]+/gi;
+const URLS = /\b[a-z][a-z\d+.-]*:\/\/[^\s"'<>“”„«»]+/gi;
 /** From the first quote mark of any kind to the last, since a quoted text can
  *  hold more of them, and to the end where the last one was cut off. */
 const QUOTED = /["“”„«»](?:[\s\S]*["“”„«»]|[\s\S]*$)/;
-/** What names a secret or a file. An exported file is named after its note,
- *  so the rest of the line goes. */
+/** What names a secret, with the rest of its line. The last one is a file,
+ *  since an exported file is named after its note. */
 const NAMED = [
-  /([\w-]*(?:password|passphrase|secret|token|key|authorization|cookie)[\w-]*\s*[=:]).*/gi,
+  /((?:password|passphrase|secret|token|key(?!ring)|authorization|cookie)[\w-]*\s*[=:]).*/gi,
   /\b(bearer|basic)\s.*/gi,
   /\b(token)\s+(?=\S*\d)\S+/gi,
   /\b(recovery (?:code|key)s?)\b.*/gi,
-  /(\b\w*(?:path|file|filename|folder|directory)\b[^:\n]*:)\s.*/gi
+  /((?:path|file|filename)\b[^:\n]*:)\s.*\.\w+[^\w\n]*$/gim
 ];
 /** Long runs of letters and digits: keys, tokens and ids look like this. */
 const TOKENS = [

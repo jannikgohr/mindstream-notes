@@ -44,8 +44,12 @@ describe('redact', () => {
       'invalid argument: zip: invalid Zip archive: Duplicate filename: …'
     ],
     [
-      'unable to open database file: /home/ann/.local/share/notes2/mindstream.db',
-      'unable to open database file: …'
+      '“"2026" divorce notes https://n.example/case” closed before it was saved',
+      '"…" closed before it was saved'
+    ],
+    [
+      '„Siehe https://n.example/case“ wurde geschlossen',
+      '"…" wurde geschlossen'
     ]
   ])('takes secrets and note text out of %s', (raw, safe) => {
     expect(redact(raw)).toBe(safe);
@@ -55,7 +59,11 @@ describe('redact', () => {
     'database error: database or disk is full',
     'push notes: HTTP error 500: Internal server error',
     'server_protocol_too_old',
-    'io error: No such file or directory (os error 2)'
+    'could not open folder: io error: No such file or directory (os error 2)',
+    'cannot preserve /home/ann/.local/share/notes2/data.db while it is busy',
+    'fetch shared folder col_12345: HTTP error 500! Internal server error',
+    'session file corrupt: expected value at line 1 column 1',
+    'keyring: Platform secure storage failure: No unlocked collection'
   ])('keeps %s', (raw) => {
     expect(redact(raw)).toBe(raw);
   });
