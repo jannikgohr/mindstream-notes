@@ -1,9 +1,12 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import {
   flushBeforeAppClose,
+  flushEditorSavesOnce,
+  flushIncludes,
   flushPendingEditorSaves,
   onAppClose,
-  onAppSuspend
+  onAppSuspend,
+  onHeldEditsWanted
 } from './suspend-flush';
 
 function setVisibility(state: 'visible' | 'hidden') {
@@ -45,6 +48,18 @@ describe('onAppSuspend', () => {
       stopOther();
     }
     await flush();
+  });
+
+  it.each([
+    ['close', flushBeforeAppClose],
+    ['reload', flushPendingEditorSaves],
+    ['move to the trash', flushEditorSavesOnce]
+  ])('has a %s wait for an image in a held edit', async (_, flush) => {
+    const stop = onHeldEditsWanted(() =>
+      flushIncludes(Promise.reject(new Error('disk full')))
+    );
+    await expect(flush()).rejects.toThrow('disk full');
+    stop();
   });
 
   it('flushes when the document becomes hidden', () => {

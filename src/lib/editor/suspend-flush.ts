@@ -48,8 +48,10 @@ export function takeInHeldEdits(): void {
   }
 }
 
-/** Awaits every participant, even if one save fails, then throws the first. */
+/** Awaits every participant, even if one save fails, then throws the first.
+ *  An edit held back can hold an image. Taken in, it joins as another one. */
 async function flushAll(flushes: Iterable<SuspendFlush>): Promise<void> {
+  takeInHeldEdits();
   const results = await Promise.allSettled(
     [...flushes].map((flush) => Promise.resolve().then(flush))
   );

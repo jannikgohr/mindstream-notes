@@ -1342,6 +1342,7 @@
     "editor.kanban.deleteListConfirm": "Delete list",
     "editor.kanban.deleteListCancel": "Cancel",
     "editor.kanban.listMenu": "List options",
+    "editor.kanban.openCardDeleted": "“{card}” was deleted while you had it open, so its editor closed.",
     "editor.kanban.searchPlaceholder": "Search Kanban cards",
     "editor.kanban.searchResults": "{count}/{total}",
     "editor.kanban.searchClear": "Clear Kanban search",

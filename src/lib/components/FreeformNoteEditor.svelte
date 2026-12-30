@@ -3,6 +3,8 @@
   import { checkpointBrowserDocument } from '$lib/browser/document-recovery';
 
   import { createSaveScheduler } from '$lib/editor/save-scheduler';
+  import { flushIncludes } from '$lib/editor/suspend-flush';
+  import { lateWritesSettled } from '$lib/notes/pending-saves';
   /**
    * Freeform / drawing editor for `note_kind === 'freeform'` notes.
    *
@@ -235,6 +237,7 @@
         void acquireFullscreen();
         fullscreenAcquired = true;
       }
+      await lateWritesSettled(noteId);
       const note = await loadNote(noteId);
       if (!mountEl) return; // unmounted while awaiting
 
@@ -298,6 +301,7 @@
           allowedEmbedHosts: untrack(() => embedHosts),
           onAllowEmbedHost: handleAllowEmbedHost,
           keepThenClear,
+          onUpload: waitForImage,
           onApiReady: handleExcalidrawApi
         })
       );
@@ -452,6 +456,7 @@
         allowedEmbedHosts: currentEmbedHosts,
         onAllowEmbedHost: handleAllowEmbedHost,
         keepThenClear,
+        onUpload: waitForImage,
         onApiReady: handleExcalidrawApi
       })
     );
@@ -594,6 +599,14 @@
   }
 
   // ---- Save (debounced) ----
+
+  /** Closing the app or handing the drawing to another window waits until an
+   *  image is stored and the drawing names it. */
+  function waitForImage(landed: Promise<void>): void {
+    flushIncludes(
+      landed.then(() => (yDoc ? saveScheduler.flushOnce() : undefined))
+    );
+  }
 
   function currentFreeformSnapshot(): string {
     if (!yDoc) return serializeYjsSnapshot('freeform', new Uint8Array());

@@ -6,7 +6,7 @@
    * that failed says so in words, as a button that tells why.
    *
    * Mounted into dockview's plain-DOM `PopoutHeaderAction` element via
-   * Svelte 5's `mount()` — see dockview-popout-action.ts.
+   * Svelte 5's `mount()` — see dockview-popout-action.svelte.ts.
    *
    * Read-only priority: when the note is trashed, the save/collab
    * stack collapses to a single Trash2 chip so we don't claim a

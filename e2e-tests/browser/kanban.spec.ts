@@ -8,6 +8,13 @@ test.beforeEach(async ({ page }) => {
   ).toBeVisible();
 });
 
+async function newBoard(page: Page) {
+  await clickFileTreeCreateAction(page, 'New Kanban board');
+  const draft = page.getByRole('textbox', { name: 'New note' });
+  await draft.fill(`Board ${Date.now()}`);
+  await draft.press('Enter');
+}
+
 /**
  * Adds a card and waits for its editor. The editor focuses its title a moment
  * after it opens, and Escape closes it only when the focus is inside.
@@ -144,4 +151,40 @@ test('asks before deleting a list with a card added just before', async ({
   await expect(dialog).toContainText('and its 1 card?');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(lists).toHaveCount(3);
+});
+
+test('counts a card added since the board opened in the search', async ({
+  page
+}) => {
+  await newBoard(page);
+  await addCard(page);
+  await page.keyboard.type('Buy milk');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.wx-card')).toContainText('Buy milk');
+
+  await page.keyboard.press('Control+F');
+  const search = page.getByPlaceholder('Search Kanban cards');
+  await search.fill('milk');
+  await expect(page.getByText('1/1', { exact: true })).toBeVisible();
+  await search.fill('bread');
+  await expect(page.getByText('0/1', { exact: true })).toBeVisible();
+});
+
+test('undo takes back a new card with its text and closes its editor', async ({
+  page
+}) => {
+  await newBoard(page);
+  const cardEditor = await addCard(page);
+  const toolbar = page.getByRole('toolbar', { name: 'Kanban board toolbar' });
+  const card = page.locator('.wx-card');
+  // Right after the last key, one step for each letter and one for the card.
+  await page.keyboard.type('Tea');
+  for (let step = 0; step < 4; step++)
+    await toolbar.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(card).toHaveCount(0);
+  await expect(cardEditor).toBeHidden();
+
+  for (let step = 0; step < 4; step++)
+    await toolbar.getByRole('button', { name: 'Redo', exact: true }).click();
+  await expect(card).toContainText('Tea');
 });
