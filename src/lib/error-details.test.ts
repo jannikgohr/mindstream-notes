@@ -52,6 +52,14 @@ describe('redact', () => {
       '"…" closed'
     ],
     [
+      'Duplicate filename: Family/Divorce “plans.md\ninvalid type: string "x"',
+      'Duplicate filename: …\ninvalid type: string "…"'
+    ],
+    [
+      'Export file is not open: Family/Divorce/_assets/asset_1',
+      'Export file is not open: …'
+    ],
+    [
       '„Siehe https://n.example/case“ wurde geschlossen',
       '"…" wurde geschlossen'
     ]
