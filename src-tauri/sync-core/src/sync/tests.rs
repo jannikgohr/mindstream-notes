@@ -17,6 +17,7 @@ mod favourites;
 mod fixtures;
 mod foreign_parent;
 mod half_arrived;
+mod held_parent;
 mod plugin_data;
 mod pull_batches;
 mod push;
@@ -144,6 +145,23 @@ pub(super) fn before_next_commit(hook: impl FnOnce() + 'static) {
 
 pub(super) fn committing() {
     if let Some(hook) = BEFORE_COMMIT.with(|slot| slot.borrow_mut().take()) {
+        hook();
+    }
+}
+
+thread_local! {
+    /// Runs once, right before the next request that finishes a move.
+    static BEFORE_MOVE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        std::cell::RefCell::new(None);
+}
+
+/// [`before_next_commit`] for the request that sends a move.
+pub(super) fn before_next_move(hook: impl FnOnce() + 'static) {
+    BEFORE_MOVE.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+}
+
+pub(super) fn moving() {
+    if let Some(hook) = BEFORE_MOVE.with(|slot| slot.borrow_mut().take()) {
         hook();
     }
 }

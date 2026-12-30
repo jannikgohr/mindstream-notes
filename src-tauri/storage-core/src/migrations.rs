@@ -927,6 +927,22 @@ const MIGRATIONS: &[Migration] = &[
         END;
     "#,
     },
+    Migration {
+        to: 13,
+        sql: r#"
+        -- Attachments a note made here from the note `source_id` of another
+        -- space lacks, as they had not reached that space `from_space` on
+        -- this device (`sharing::bring_awaited_asset`).
+        CREATE TABLE awaited_assets (
+            note_id    TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+            asset_id   TEXT NOT NULL,
+            source_id  TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+            from_space TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+            PRIMARY KEY (note_id, asset_id)
+        ) STRICT, WITHOUT ROWID;
+        CREATE INDEX idx_awaited_assets_source ON awaited_assets(source_id);
+    "#,
+    },
 ];
 
 /// What a database file is to this app.

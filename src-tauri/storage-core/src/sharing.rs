@@ -364,6 +364,54 @@ pub fn bring_shown_asset(conn: &Connection, note_id: &str, from: &str, id: &str)
     bring_assets(conn, note_id, from, HashSet::from([id.to_string()]))
 }
 
+/// The new note `note_id` was made from the note `source_id` of the space
+/// `from`. Write down which attachments it shows that neither space has here:
+/// [`bring_awaited_asset`] copies them.
+pub fn await_assets(
+    conn: &Connection,
+    note_id: &str,
+    source_id: &str,
+    from: &str,
+) -> AppResult<()> {
+    let mut stmt = conn.prepare(
+        "INSERT OR IGNORE INTO awaited_assets (note_id, asset_id, source_id, from_space)
+         SELECT n.id, ?2, ?3, ?4 FROM notes n
+          WHERE n.id = ?1
+            AND NOT EXISTS(SELECT 1 FROM assets a
+                            WHERE a.id = ?2 AND a.space_id IN (n.space_id, ?4))",
+    )?;
+    for asset_id in crate::assets::shown_by(conn, note_id)? {
+        stmt.execute(params![note_id, asset_id, source_id, from])?;
+    }
+    Ok(())
+}
+
+/// The attachment `id` reached the space `from`: copy it into the space of
+/// each note that waits for it ([`await_assets`]), unless this account can
+/// only read there or the note no longer shows it. Only what was written down
+/// here counts. A note that merely names an attachment may be another
+/// member's, asking for a file of a space they cannot see.
+pub fn bring_awaited_asset(conn: &Connection, from: &str, id: &str) -> AppResult<()> {
+    let waiting: Vec<(String, bool)> = conn
+        .prepare_cached(&format!(
+            "SELECT n.id, NOT {} FROM awaited_assets w JOIN notes n ON n.id = w.note_id
+              WHERE w.asset_id = ?1 AND w.from_space = ?2",
+            crate::spaces::read_only_sql("n.space_id")
+        ))?
+        .query_map(params![id, from], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (note_id, writable) in waiting {
+        if writable && crate::assets::shown_by(conn, &note_id)?.contains(id) {
+            bring_shown_asset(conn, &note_id, from, id)?;
+        }
+        conn.execute(
+            "DELETE FROM awaited_assets WHERE note_id = ?1 AND asset_id = ?2",
+            params![note_id, id],
+        )?;
+    }
+    Ok(())
+}
+
 fn bring_assets(
     conn: &Connection,
     note_id: &str,

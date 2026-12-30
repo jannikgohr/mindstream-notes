@@ -840,7 +840,8 @@ pub fn create(conn: &Connection, input: CreateNote) -> AppResult<Note> {
 /// [`create`] for a note made from the note `source`, such as a template. A
 /// kind whose content is its editor document gets a copy of the document and
 /// its text, whatever body `input` has; the others start from that body. In
-/// another space than `source` it takes copies of the attachments it shows.
+/// another space than `source` it takes copies of the attachments it shows,
+/// and of those a sync has yet to bring once they are here.
 pub fn create_from(conn: &Connection, mut input: CreateNote, source: &str) -> AppResult<Note> {
     let tx = conn.unchecked_transaction()?;
     let found: Option<(NoteKind, String, Option<Vec<u8>>, String)> = tx
@@ -874,6 +875,7 @@ pub fn create_from(conn: &Connection, mut input: CreateNote, source: &str) -> Ap
     let note = create_as(&tx, id.clone(), input, document)?;
     if note.summary.space_id != from {
         crate::sharing::bring_shown_assets(&tx, &id, &from)?;
+        crate::sharing::await_assets(&tx, &id, source, &from)?;
     }
     let note = load(&tx, &id)?;
     tx.commit()?;

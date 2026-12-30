@@ -212,7 +212,9 @@ a note it names gets nothing.
   merges it into the moved row (`absorb_retired_note`), and the delete then
   names that. A move whose item changed between the pull and the push is
   refused by the server and waits for the next sync. So does one whose old
-  space cannot be written to just then.
+  space cannot be written to just then. What is in a folder that waits waits
+  with it, edits to a note moved into it included: they stay on the device
+  until the folder goes up.
 - **A move out and back before a sync keeps the item.** The row takes its
   queued item back (`take_back_left_items`) instead of making a new one.
 - **The later of two moves wins.** Two devices that move one row while apart
@@ -485,6 +487,13 @@ the same text see the same ids throughout.
   the new space writes it: such bytes wait for the device that added them to
   learn of the move and put them up in the note's new space — _known
   limitation_. An attachment that names a note of another space stays out.
+- **A note made from a template of another space** gets copies of what it
+  shows and that space has here. What a sync has yet to bring there is
+  written down (`awaited_assets`) and copied as it arrives
+  (`bring_awaited_asset`). Only this record counts, never what a note names:
+  a member of a shared folder could name a file of a space they cannot see.
+  It stays on the device that made the note, and goes with the note, the
+  template or the template's space.
 - Dedup by content hash stays inside one space (`find_asset_in_scope`), and
   `pdf_page_text` is per space too.
 
