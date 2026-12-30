@@ -38,6 +38,8 @@ const h = vi.hoisted(() => ({
   purgeMany: vi.fn(() => Promise.resolve()),
   trashMany: vi.fn(() => Promise.resolve()),
   moveManyTo: vi.fn(() => Promise.resolve()),
+  convertMarkdownNote: vi.fn(() => Promise.resolve()),
+  pushToast: vi.fn(),
   collectionIsUnderTrash: vi.fn(() => false),
   noteIsUnderShared: vi.fn(() => false),
   sharedFolderIsEditable: vi.fn(() => true),
@@ -77,7 +79,12 @@ vi.mock('$lib/stores/tree.svelte', async (orig) => ({
   restoreMany: h.restoreMany,
   purgeMany: h.purgeMany,
   trashMany: h.trashMany,
-  moveManyTo: h.moveManyTo
+  moveManyTo: h.moveManyTo,
+  convertMarkdownNote: h.convertMarkdownNote
+}));
+vi.mock('./toast.svelte', async (orig) => ({
+  ...(await orig<typeof import('./toast.svelte')>()),
+  pushToast: h.pushToast
 }));
 vi.mock('$lib/stores/note-source.svelte', async (orig) => ({
   ...(await orig<typeof import('$lib/stores/note-source.svelte')>()),
@@ -281,6 +288,23 @@ describe('note actions (home)', () => {
     expect(h.moveNoteTo).toHaveBeenCalledWith('n1', null);
     find(items, 'Delete').onSelect!();
     expect(h.trashNote).toHaveBeenCalledWith('n1');
+  });
+});
+
+describe('converting a Markdown note', () => {
+  it('says which note did not convert, and why', async () => {
+    tree.notesById = { n1: note({ title: 'Trip', folio: true }) };
+    h.convertMarkdownNote.mockRejectedValueOnce({
+      code: 'database',
+      message: 'database or disk is full'
+    });
+    const { menuItemsForTarget } = createMenuBuilder(context());
+    const items = await menuItemsForTarget({ kind: 'note', id: 'n1' });
+    await find(items, 'Convert to classic note').onSelect?.();
+
+    await vi.waitFor(() => expect(h.pushToast).toHaveBeenCalledOnce());
+    expect(h.convertMarkdownNote).toHaveBeenCalledWith('n1', false);
+    expect(h.pushToast.mock.calls[0][0]).toMatch(/^Couldn't convert “Trip”: ./);
   });
 });
 

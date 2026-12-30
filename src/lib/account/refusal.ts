@@ -98,12 +98,13 @@ export function describeSignInRefusal(err: unknown): string {
     : describeRefusal(err);
 }
 
-/** Say that creating or renaming the item `name` failed, and why. */
+/** Say that creating, renaming or converting the item `name` failed, and why. */
 export function nameFailure(
   key:
     | 'fileTree.createFailed'
     | 'fileTree.renameFailed'
-    | 'fileTree.favouriteFailed',
+    | 'fileTree.favouriteFailed'
+    | 'fileTree.convertFailed',
   name: string,
   err: unknown
 ): string {

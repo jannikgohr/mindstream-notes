@@ -178,6 +178,7 @@
     "fileTree.error": "Notizen konnten nicht geladen werden",
     "fileTree.createFailed": "„{name}“ konnte nicht erstellt werden: {error}",
     "fileTree.renameFailed": "Umbenennen in „{name}“ fehlgeschlagen: {error}",
+    "fileTree.convertFailed": "„{name}“ konnte nicht umgewandelt werden: {error}",
     "fileTree.favouriteFailed": "„{name}“ wurde erstellt, konnte aber nicht zu den Favoriten hinzugefügt werden: {error}",
     "fileTree.emptyRoot": "Noch keine Notizen. Rechtsklick zum Anlegen.",
     "fileTree.empty.favourites": "Zeige auf eine Notiz und klicke auf den Stern, um sie zu deinen Favoriten hinzuzufügen.",

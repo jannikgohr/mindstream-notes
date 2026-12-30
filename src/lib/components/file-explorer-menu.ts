@@ -39,7 +39,7 @@ import {
 } from '$lib/stores/tree.svelte';
 import { getSettingValue } from '$lib/settings/store.svelte';
 import { trashWithUndo } from './trash-with-undo';
-import { toastRefusal } from '$lib/account/refusal';
+import { toastNameFailure, toastRefusal } from '$lib/account/refusal';
 import { pushToast } from './toast.svelte';
 import {
   itemsMoveRefusal,
@@ -629,7 +629,9 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
               : 'fileTree.menu.convertToClassic'
           ),
           onSelect: () =>
-            void convertMarkdownNote(id, toFolio).catch(toastRefusal)
+            void convertMarkdownNote(id, toFolio).catch((err: unknown) =>
+              toastNameFailure('fileTree.convertFailed', note.title, err)
+            )
         });
       }
       if (exporters.length > 0) {
