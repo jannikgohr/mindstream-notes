@@ -1143,6 +1143,8 @@ test('a backup worker that dies leaves the vault working', async ({ page }) => {
 test('a backup holds nothing of what was deleted for good', async ({
   page
 }) => {
+  // Two backups of a vault with a 4 MB note.
+  test.setTimeout(60_000);
   await holdBackupWorker(page);
   const word = 'zugvogelschwarm';
   const filler = await rpc(page, 'create_note', {
