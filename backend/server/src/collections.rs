@@ -694,7 +694,9 @@ pub async fn list_items(
 ) -> ApiResult<Msgpack<ItemList>> {
     let since = list_cursor(&state, query.stoken.as_deref())?;
     let limit = query.limit();
-    let mut conn = state.pool.acquire().await?;
+    // What the items weigh and the items are two statements. An answer that
+    // says it is the last one has to hold a state the collection was in.
+    let mut conn = snapshot(&state.pool).await?;
     let collection = membership(&mut conn, user.account_id, &collection_uid, false).await?;
 
     let weights: Vec<i64> = sqlx::query_scalar(&format!("SELECT {ITEM_WEIGHT} {ITEMS_AFTER}"))

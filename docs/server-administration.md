@@ -212,9 +212,22 @@ To restore, start from empty volumes, on a new host or after
 ```sh
 docker compose up -d --wait postgres
 docker compose exec -T postgres pg_restore -U mindstream -d mindstream < mindstream.dump
+docker compose exec -T postgres psql -U mindstream -d mindstream -c \
+  "UPDATE change_counter SET value = greatest(value, (extract(epoch FROM now()) * 1000000)::bigint)"
 docker compose run --rm --no-deps -T --entrypoint tar server xz -C /data < blobs.tar.gz
 docker compose up -d
 ```
+
+The `psql` line raises the number the server gives each change. The apps ask for
+changes above the last number they have seen. Without the line they would miss
+what is written after the restore, until the restored server has counted up to
+that number. Run it before the server starts, each time you restore. If you
+bring the volumes back another way, for example from a snapshot of the host,
+stop the server if it came up by itself, run the line with only `postgres`
+running, then start the server.
+
+Notes written after the backup stay on the devices that have them. The restored
+server does not get them by itself.
 
 ## Stopping and restarting
 

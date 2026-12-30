@@ -160,6 +160,104 @@ async fn collection_cursor_never_passes_a_change_it_did_not_report() {
     );
 }
 
+/// A page of items is built from two reads, what the items weigh and the
+/// items. An answer that says it is the last one must hold a state the
+/// collection was in: an app that gets a picture without the note showing it
+/// takes the note for gone and leaves the picture out, for good.
+#[tokio::test]
+async fn last_page_of_items_leaves_out_nothing_that_was_there() {
+    #[derive(Deserialize)]
+    struct Page {
+        data: Vec<ListedItem>,
+        done: bool,
+        stoken: String,
+    }
+    async fn list(device: &Device, collection: &str, cursor: &str) -> Page {
+        let response = common::http()
+            .get(format!(
+                "{}/api/v1/collection/{collection}/item/",
+                device.url
+            ))
+            .header("Authorization", format!("Token {}", device.token))
+            .query(&[("stoken", cursor)])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        rmp_serde::from_slice(&response.bytes().await.unwrap()).unwrap()
+    }
+
+    let _turn = ONE_AT_A_TIME.lock().await;
+    let device = Device::signup(common::server(), "page-reader").await;
+    let collection = device.create_collection().await;
+    let known = device.add_item(&collection).await;
+    let cursor = list_collections(&device, None).await.stoken;
+    let note = device.add_item(&collection).await;
+    let picture = device.add_item(&collection).await;
+
+    // Hold the read still until it asks for the items. Locks are given out in
+    // the order they were asked for, so one that is asked for while a
+    // statement waits comes right after it, unless the read keeps its own.
+    let pool = pool().await;
+    let lock = async || {
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query("LOCK TABLE revisions IN ACCESS EXCLUSIVE MODE -- gate")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx
+    };
+    let gate = lock().await;
+    let answered = tokio::sync::Notify::new();
+    let read = async {
+        let page = list(&device, &collection, &cursor).await;
+        answered.notify_one();
+        page
+    };
+    let next = async |gate: sqlx::Transaction<'static, sqlx::Postgres>| {
+        let release = async {
+            wait_until_blocked(&pool, "MODE -- gate").await;
+            gate.commit().await.unwrap();
+        };
+        tokio::join!(lock(), release).0
+    };
+    let change = async {
+        let mut gate = gate;
+        loop {
+            tokio::select! {
+                () = wait_until_blocked(&pool, "SELECT c.id, c.owner_id") => {}
+                () = wait_until_blocked(&pool, "octet_length(i.encryption_key)") => {}
+                () = wait_until_blocked(&pool, "SELECT i.uid, i.version") => break,
+                () = answered.notified() => break,
+            }
+            gate = next(gate).await;
+        }
+        // Edits of an item the reader has, and of the note after it.
+        for uid in [&known, &note] {
+            sqlx::query(
+                "WITH next AS (UPDATE change_counter SET value = value + 1 RETURNING value)
+                 UPDATE items SET stoken = next.value FROM next WHERE uid = $1",
+            )
+            .bind(uid)
+            .execute(&mut *gate)
+            .await
+            .unwrap();
+        }
+        gate.commit().await.unwrap();
+    };
+    let (page, ()) = tokio::join!(read, change);
+
+    assert!(page.done);
+    let has = |uid: &str| page.data.iter().any(|item| item.uid == uid);
+    assert!(has(&picture));
+    assert!(has(&note), "the picture came without its note");
+
+    // The edits come with the next page.
+    let next = list(&device, &collection, &page.stoken).await;
+    let next: Vec<&str> = next.data.iter().map(|item| item.uid.as_str()).collect();
+    assert_eq!(next, [known, note]);
+}
+
 /// Signing in and changing the password take turns. A sign-in with the old
 /// password that is under way while the password changes either finishes
 /// first, and is then signed out with every other device, or goes second and
