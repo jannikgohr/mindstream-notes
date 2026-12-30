@@ -1,4 +1,10 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor
+} from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { trashCounts } from '$lib/api';
@@ -7,7 +13,13 @@ import { purgeMany } from '$lib/api/tree-batch';
 import type { Collection, NoteSummary, TreeItemRef } from '$lib/api';
 import { composeTree } from '$lib/api/tree';
 import { moveRefusalMessage } from '$lib/stores/move-rules';
-import { moveManyTo, tree } from '$lib/stores/tree.svelte';
+import {
+  createNoteIn,
+  loadTree,
+  moveManyTo,
+  renameNote,
+  tree
+} from '$lib/stores/tree.svelte';
 import typstManifest from '../../../plugins/typst/manifest.json';
 import {
   registerPlugin,
@@ -39,7 +51,10 @@ vi.mock('$lib/api/tree-batch', async (importOriginal) => ({
 vi.mock('./confirm-dialog.svelte', () => ({ confirm: vi.fn() }));
 vi.mock('$lib/stores/tree.svelte', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/stores/tree.svelte')>()),
-  moveManyTo: vi.fn(async () => ({ moved: 0, skipped: 0 }))
+  createNoteIn: vi.fn(),
+  loadTree: vi.fn(async () => {}),
+  moveManyTo: vi.fn(async () => ({ moved: 0, skipped: 0 })),
+  renameNote: vi.fn()
 }));
 // happy-dom's parsed comments fail `instanceof Comment`, so Svelte does not
 // skip the anchor that opens a fragment and renders the wrong nodes.
@@ -308,5 +323,94 @@ describe('FileExplorer Home view', () => {
     registerPlugin(typstManifest);
     expect(await screen.findByText('Typst document')).toBeTruthy();
     localStorage.removeItem(FILE_TREE_TOOLBAR_STORAGE_KEY);
+  });
+});
+
+describe('FileExplorer when something fails', () => {
+  const failure = { code: 'database', message: 'disk I/O error' };
+  const field = (name: string) =>
+    screen.findByDisplayValue<HTMLInputElement>(name);
+
+  beforeEach(() => {
+    seed([folder('Work', null)], [note('Plan', null)]);
+    render(FileExplorer, { props: { source: 'home', onOpenNote: () => {} } });
+  });
+  afterEach(() => {
+    vi.mocked(createNoteIn).mockReset();
+    vi.mocked(renameNote).mockReset();
+    tree.error = null;
+  });
+
+  async function typeNewNote(name: string) {
+    await fireEvent.click(row('More actions'));
+    await fireEvent.click(
+      await screen.findByRole('menuitem', { name: 'New note' })
+    );
+    const input = await field('Untitled');
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    await fireEvent.input(input, { target: { value: name } });
+    return input;
+  }
+
+  it('brings the field back with the name when a note could not be created', async () => {
+    vi.mocked(createNoteIn).mockRejectedValue(failure);
+    await fireEvent.keyDown(await typeNewNote('Trip'), { key: 'Enter' });
+
+    const again = await field('Trip');
+    expect(errors()).toEqual(["Couldn't create “Trip”: disk I/O error"]);
+    await waitFor(() => expect(document.activeElement).toBe(again));
+    await fireEvent.keyDown(again, { key: 'Enter' });
+    await waitFor(() => expect(createNoteIn).toHaveBeenCalledTimes(2));
+  });
+
+  it('leaves the focus where the user went when the field comes back', async () => {
+    vi.mocked(createNoteIn).mockRejectedValue(failure);
+    await typeNewNote('Trip');
+    row('Work').focus();
+
+    await waitFor(() => expect(errors()).toHaveLength(1));
+    await field('Trip');
+    expect(document.activeElement).toBe(row('Work'));
+    expect(createNoteIn).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives the focus to a rename started after a note could not be created', async () => {
+    vi.mocked(createNoteIn).mockRejectedValue(failure);
+    await typeNewNote('Trip');
+    row('Work').focus();
+    await waitFor(() => expect(errors()).toHaveLength(1));
+    await field('Trip');
+
+    await fireEvent.contextMenu(row('Plan'));
+    await fireEvent.click(
+      await screen.findByRole('menuitem', { name: /^Rename/ })
+    );
+    const input = await field('Plan');
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    expect(screen.queryByDisplayValue('Trip')).toBeNull();
+  });
+
+  it('keeps the typed name when a rename failed', async () => {
+    vi.mocked(renameNote).mockRejectedValue(failure);
+    await fireEvent.contextMenu(row('Plan'));
+    await fireEvent.click(
+      await screen.findByRole('menuitem', { name: /^Rename/ })
+    );
+    const input = await field('Plan');
+    await fireEvent.input(input, { target: { value: 'Plan B' } });
+    await fireEvent.keyDown(input, { key: 'Enter' });
+
+    await field('Plan B');
+    expect(errors()).toEqual(["Couldn't rename to “Plan B”: disk I/O error"]);
+  });
+
+  it('keeps the tree under a failed reload and offers another', async () => {
+    tree.error = 'disk I/O error';
+    await tick();
+    expect(screen.getByRole('alert').textContent).toContain('disk I/O error');
+    expect(row('Plan')).toBeTruthy();
+    vi.mocked(loadTree).mockClear();
+    await fireEvent.click(row('Try again'));
+    expect(loadTree).toHaveBeenCalledTimes(1);
   });
 });

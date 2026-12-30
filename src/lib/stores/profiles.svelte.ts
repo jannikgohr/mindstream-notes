@@ -8,6 +8,7 @@
  * preference may change. Direct devices retain their restart switch flow.
  */
 
+import { toErrorMessage } from '$lib/api/errors';
 import {
   listProfiles,
   type Profile,
@@ -116,7 +117,7 @@ export async function loadProfilesAtStartup(
 export async function reportWorkerStartupFailure(
   error: unknown
 ): Promise<void> {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = toErrorMessage(error);
   try {
     await invokeOrFallback(
       TauriCommandName.VaultWorkerFailed,

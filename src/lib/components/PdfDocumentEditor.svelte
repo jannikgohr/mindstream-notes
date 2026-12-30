@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { toErrorMessage } from '$lib/api/errors';
   import PdfNoteViewer from './PdfNoteViewer.svelte';
   import InkWebNoteEditor from './InkWebNoteEditor.svelte';
   import { preparePdfHandwriting } from '$lib/ink/pdf-import';
@@ -24,7 +25,7 @@
       });
       writing = true;
     } catch (e) {
-      error = String(e);
+      error = toErrorMessage(e);
     } finally {
       busy = false;
     }
@@ -38,7 +39,7 @@
       writing = false;
       generation++;
     } catch (e) {
-      error = String(e);
+      error = toErrorMessage(e);
     } finally {
       busy = false;
     }

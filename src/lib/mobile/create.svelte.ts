@@ -10,19 +10,21 @@
 import {
   createCollectionIn,
   createNoteIn,
-  setNoteFavourite
+  setNoteFavourite,
+  tree
 } from '$lib/stores/tree.svelte';
 import {
   draftKindToNoteKind,
   type DraftKind
 } from '$lib/components/file-explorer-helpers';
 import { importPdfs } from '$lib/import-pdfs';
+import { nameFailure, toastNameFailure } from '$lib/account/refusal';
 import { shareNewFolder } from '$lib/components/new-shared-folder';
 import {
   pluginTemplateDefaultTitle,
-  pluginTemplateEntries,
-  runPluginTemplate
+  pluginTemplateEntries
 } from '$lib/plugins/menu';
+import { createNoteFromPluginTemplate } from '$lib/plugins/templates';
 import { sharedFolderIsEditable } from '$lib/stores/note-source.svelte';
 import type { Collection } from '$lib/api';
 import { tUi } from '$lib/settings/i18n.svelte';
@@ -130,31 +132,45 @@ export function promptLabels(prompt: CreatePrompt): {
   return { title: tUi(title), placeholder: tUi(placeholder) };
 }
 
-export async function commitCreate(name: string): Promise<void> {
+/**
+ * Create what the prompt asks for. Resolves to the reason when that failed,
+ * and the prompt stays then.
+ */
+export async function commitCreate(name: string): Promise<string | void> {
   const prompt = mobileCreate.prompt;
-  mobileCreate.prompt = null;
   const text = name.trim();
   if (!prompt || !text) return;
   const { kind, parentId, template, favourite, share } = prompt;
-  if (template) {
-    // The renderer opens the note per the plugin's open-on-create setting.
-    await runPluginTemplate(
-      template.pluginId,
-      template.templateId,
-      parentId,
-      text
-    );
-    return;
-  }
   const noteKind = draftKindToNoteKind(kind);
-  if (noteKind) {
-    const id = await createNoteIn(parentId, text, noteKind);
-    if (favourite) await setNoteFavourite(id, true);
-    navigateToEditor(id);
-    return;
+  let id: string;
+  try {
+    if (template) {
+      // The renderer opens the note per the plugin's open-on-create setting.
+      await createNoteFromPluginTemplate(
+        template.pluginId,
+        template.templateId,
+        parentId,
+        {},
+        text
+      );
+      return;
+    }
+    id = noteKind
+      ? await createNoteIn(parentId, text, noteKind)
+      : await createCollectionIn(parentId, text);
+  } catch (err) {
+    console.error('[mobile] create failed', err);
+    return nameFailure('fileTree.createFailed', text, err);
   }
-  const id = await createCollectionIn(parentId, text);
-  if (share) shareNewFolder(id, text);
+  if (mobileCreate.prompt === prompt) mobileCreate.prompt = null;
+  if (noteKind) {
+    if (favourite) {
+      await setNoteFavourite(id, true).catch((err) =>
+        toastNameFailure('fileTree.favouriteFailed', text, err)
+      );
+    }
+    navigateToEditor(id);
+  } else if (share) shareNewFolder(id, text);
 }
 
 // --- PDF import -------------------------------------------------------------
@@ -185,7 +201,14 @@ export async function importPickedPdf(file: File): Promise<void> {
   pendingPdf = null;
   if (!target) return;
   await importPdfs([file], target.parentId, async (id) => {
-    if (target.favourite) await setNoteFavourite(id, true);
+    if (target.favourite)
+      await setNoteFavourite(id, true).catch((err) =>
+        toastNameFailure(
+          'fileTree.favouriteFailed',
+          tree.notesById[id]?.title ?? file.name,
+          err
+        )
+      );
     navigateToEditor(id);
   });
 }

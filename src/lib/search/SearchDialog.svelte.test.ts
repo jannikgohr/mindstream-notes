@@ -171,3 +171,35 @@ describe('a long list of search results', () => {
     expect(there).toBe(200);
   });
 });
+
+describe('a search that fails', () => {
+  afterEach(() => {
+    closeSearch();
+    cleanup();
+    vi.mocked(searchNotes).mockReset();
+  });
+
+  it('says so instead of finding nothing, and runs again on request', async () => {
+    vi.mocked(searchNotes).mockRejectedValueOnce({
+      code: 'database',
+      message: 'disk I/O error'
+    });
+    render(SearchDialog);
+    openSearch();
+    const input = await screen.findByRole('textbox', { name: 'Search notes' });
+    await fireEvent.input(input, { target: { value: 'one' } });
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'disk I/O error'
+    );
+    expect(screen.queryByText('No notes match your search.')).toBeNull();
+
+    vi.mocked(searchNotes).mockResolvedValueOnce(hits('one', 1));
+    await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() =>
+      expect(document.querySelector('[data-result-index]')).not.toBeNull()
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.activeElement).toBe(input);
+  });
+});

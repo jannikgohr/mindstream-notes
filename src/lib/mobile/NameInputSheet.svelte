@@ -12,6 +12,8 @@
    *     pre-selected so the user can replace it in one keystroke.
    *   - Enter submits; Escape closes. Save is disabled until the trimmed
    *     value is non-empty.
+   *   - The sheet closes once the name is saved. When that fails it stays,
+   *     with the name and the reason in it.
    *   - Backdrop tap or the X button closes the sheet without saving.
    *   - safe-bottom + safe-x padding so the sheet doesn't paint under
    *     the Android gesture bar with edge-to-edge enabled.
@@ -27,6 +29,7 @@
   import { X } from '@lucide/svelte';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
+  import { pushToast } from '$lib/components/toast.svelte';
   import { holdAppHeight, keyboardInset } from '$lib/layout/app-height';
 
   interface Props {
@@ -38,7 +41,8 @@
     initialValue?: string;
     /** Confirm-button label. Defaults to the translated "Save". */
     submitLabel?: string;
-    onSubmit: (name: string) => void;
+    /** Resolves to what to tell the user when the name could not be saved. */
+    onSubmit: (name: string) => void | Promise<string | void>;
     onClose: () => void;
   }
   let {
@@ -64,7 +68,10 @@
     () => onClose()
   );
   const trimmed = $derived(value.trim());
-  const canSubmit = $derived(trimmed.length > 0);
+  let saving = $state(false);
+  let failure = $state<string | null>(null);
+  let closed = false;
+  const canSubmit = $derived(trimmed.length > 0 && !saving);
 
   onMount(() => {
     // Hold before focusing: the hold has to be in place when the keyboard
@@ -95,6 +102,7 @@
     };
     window.addEventListener('keydown', onKey);
     return () => {
+      closed = true;
       window.removeEventListener('keydown', onKey);
       vv?.removeEventListener('resize', syncKeyboardOffset);
       vv?.removeEventListener('scroll', syncKeyboardOffset);
@@ -103,16 +111,26 @@
     };
   });
 
-  function submit() {
+  async function submit() {
     if (!canSubmit) return;
-    onSubmit(trimmed);
-    onClose();
+    saving = true;
+    failure = null;
+    let failed: string | null;
+    try {
+      failed = (await onSubmit(trimmed)) ?? null;
+    } finally {
+      saving = false;
+    }
+    if (failed === null) {
+      if (!closed) onClose();
+    } else if (closed) pushToast(failed, { variant: 'error' });
+    else failure = failed;
   }
 
   function onKeydown(e: KeyboardEvent) {
     if (e.key === 'Enter') {
       e.preventDefault();
-      submit();
+      void submit();
     }
   }
 </script>
@@ -152,10 +170,16 @@
       bind:value
       placeholder={placeholder ?? title}
       onkeydown={onKeydown}
+      readonly={saving}
       autocomplete="off"
       spellcheck="false"
       class="h-11 text-base"
     />
+    {#if failure !== null}
+      <p class="text-sm text-destructive wrap-anywhere" role="alert">
+        {failure}
+      </p>
+    {/if}
 
     <div class="flex justify-end gap-2">
       <Button variant="ghost" onclick={onClose}>{tUi('mobile.cancel')}</Button>

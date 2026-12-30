@@ -1280,34 +1280,28 @@
    * The resulting ops still ride the normal save + broadcast path, so History's
    * Restore converges across devices like any other edit.
    */
-  function applyMarkdown(markdown: string): boolean {
-    if (!crepe || isReadOnly) return false;
-    try {
-      crepe.editor.action((ctx) => {
-        const view = ctx.get(editorViewCtx);
-        const next = getDoc(markdown, ctx.get(parserCtx), ctx.get(schemaCtx));
-        if (!next) return;
-        const diff = minimalDocDiff(view.state.doc, next);
-        if (!diff) return; // identical → emit nothing
-        // Keep the restore off the editor's undo stack. Ctrl+Z is for the
-        // user's own typing; reverting a restore is History's job, via its own
-        // "Undo restore" affordance. Without this, one keystroke silently
-        // rolls back a whole restore — and, because the restore is a normal
-        // CRDT edit, that rollback propagates to every connected peer.
-        //
-        // Crepe installs Milkdown's history plugin, which wraps
-        // prosemirror-history, so `addToHistory: false` is the opt-out that
-        // matters here. (plugin-collab also installs y-prosemirror's
-        // yUndoPlugin, but nothing binds Ctrl+Z to it.)
-        const tr = view.state.tr.replace(diff.from, diff.to, diff.slice);
-        tr.setMeta('addToHistory', false);
-        view.dispatch(tr);
-      });
-      return true;
-    } catch (err) {
-      console.error('[NoteEditor] applyMarkdown failed', err);
-      return false;
-    }
+  function applyMarkdown(markdown: string) {
+    if (!crepe || isReadOnly) throw new Error(tUi('history.restoreReadOnly'));
+    crepe.editor.action((ctx) => {
+      const view = ctx.get(editorViewCtx);
+      const next = getDoc(markdown, ctx.get(parserCtx), ctx.get(schemaCtx));
+      if (!next) return;
+      const diff = minimalDocDiff(view.state.doc, next);
+      if (!diff) return; // identical → emit nothing
+      // Keep the restore off the editor's undo stack. Ctrl+Z is for the
+      // user's own typing; reverting a restore is History's job, via its own
+      // "Undo restore" affordance. Without this, one keystroke silently
+      // rolls back a whole restore — and, because the restore is a normal
+      // CRDT edit, that rollback propagates to every connected peer.
+      //
+      // Crepe installs Milkdown's history plugin, which wraps
+      // prosemirror-history, so `addToHistory: false` is the opt-out that
+      // matters here. (plugin-collab also installs y-prosemirror's
+      // yUndoPlugin, but nothing binds Ctrl+Z to it.)
+      const tr = view.state.tr.replace(diff.from, diff.to, diff.slice);
+      tr.setMeta('addToHistory', false);
+      view.dispatch(tr);
+    });
   }
 
   function currentMarkdownSnapshot(): string {

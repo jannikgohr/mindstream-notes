@@ -1,5 +1,6 @@
 <script lang="ts">
   /** The body of a plugin's sidebar view, drawn by the renderer it declares. */
+  import { toErrorMessage } from '$lib/api/errors';
   import type { Component } from 'svelte';
   import type { PluginSidebarViewRef } from './registry.svelte';
   import type { SidebarNoteRows } from './sidebar-views';
@@ -31,8 +32,7 @@
       },
       (err: unknown) => {
         console.error('[plugins] failed to load schema view', err);
-        if (active)
-          loadError = err instanceof Error ? err.message : String(err);
+        if (active) loadError = toErrorMessage(err);
       }
     );
     return () => {

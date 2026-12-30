@@ -4,6 +4,7 @@ import { toasts } from '$lib/components/toast.svelte';
 import {
   describeRefusal,
   describeSignInRefusal,
+  nameFailure,
   REASON_CODE_REQUIRED,
   refusalReason,
   toastRefusal
@@ -113,6 +114,17 @@ describe('describeRefusal', () => {
     expect(
       describeRefusal({ code: CommandErrorCode.Task, message: 'task died' })
     ).toBe('task died');
+  });
+});
+
+describe('nameFailure', () => {
+  it('cuts a long name, so the reason stays in view', () => {
+    const message = nameFailure(
+      'fileTree.createFailed',
+      'a'.repeat(300),
+      new Error('disk full')
+    );
+    expect(message).toBe(`Couldn't create “${'a'.repeat(50)}…”: disk full`);
   });
 });
 

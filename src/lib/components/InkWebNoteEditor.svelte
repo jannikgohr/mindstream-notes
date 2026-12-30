@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { toErrorMessage } from '$lib/api/errors';
   import { captureBrowserAcknowledgement } from '$lib/browser/recovery';
   import { checkpointBrowserDocument } from '$lib/browser/document-recovery';
   import InkPageManager from '$lib/ink/InkPageManager.svelte';
@@ -245,7 +246,7 @@
     () => noteId,
     scheduleDraw,
     (error) => {
-      backgroundError = String(error);
+      backgroundError = toErrorMessage(error);
     }
   );
 
@@ -2676,7 +2677,7 @@
         backgroundUpgrade.signal
       )
         .catch((error) => {
-          if (!disposed) backgroundError = String(error);
+          if (!disposed) backgroundError = toErrorMessage(error);
         })
         .finally(() => {
           backgroundProgress = '';

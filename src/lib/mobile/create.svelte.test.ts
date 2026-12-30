@@ -1,6 +1,21 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Collection } from '$lib/api';
-import { createTargetFor } from './create.svelte';
+import { toasts } from '$lib/components/toast.svelte';
+import { createNoteIn, setNoteFavourite } from '$lib/stores/tree.svelte';
+import {
+  commitCreate,
+  createTargetFor,
+  mobileCreate,
+  startCreate
+} from './create.svelte';
+import { navigateToEditor } from './state.svelte';
+
+vi.mock('$lib/stores/tree.svelte', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/stores/tree.svelte')>()),
+  createNoteIn: vi.fn(),
+  setNoteFavourite: vi.fn()
+}));
+vi.mock('./state.svelte', () => ({ navigateToEditor: vi.fn() }));
 
 const T = '2024-01-01T00:00:00Z';
 
@@ -58,5 +73,38 @@ describe('createTargetFor', () => {
 
   it('creates nothing in the trash', () => {
     expect(createTargetFor('trash', null, collections)).toBeNull();
+  });
+});
+
+describe('commitCreate', () => {
+  afterEach(() => {
+    mobileCreate.prompt = null;
+    vi.restoreAllMocks();
+  });
+
+  it('keeps the prompt and answers with the reason when it failed', async () => {
+    vi.mocked(createNoteIn).mockRejectedValueOnce({
+      code: 'database',
+      message: 'disk I/O error'
+    });
+    startCreate('note', null);
+    expect(await commitCreate('Trip')).toBe(
+      "Couldn't create “Trip”: disk I/O error"
+    );
+    expect(mobileCreate.prompt).not.toBeNull();
+
+    vi.mocked(createNoteIn).mockResolvedValueOnce('n1');
+    expect(await commitCreate('Trip')).toBeUndefined();
+    expect(mobileCreate.prompt).toBeNull();
+    expect(navigateToEditor).toHaveBeenCalledWith('n1');
+  });
+
+  it('opens a note that could not be made a favourite, without a second one', async () => {
+    vi.mocked(createNoteIn).mockResolvedValueOnce('n2');
+    vi.mocked(setNoteFavourite).mockRejectedValueOnce(new Error('locked'));
+    startCreate('note', null, { favourite: true });
+    expect(await commitCreate('Trip')).toBeUndefined();
+    expect(navigateToEditor).toHaveBeenCalledWith('n2');
+    expect(toasts.items.at(-1)?.message).toContain('locked');
   });
 });

@@ -6,7 +6,7 @@ import { composeTree } from '$lib/api/tree';
 import { purgeMany } from '$lib/api/tree-batch';
 import { confirm } from '$lib/components/confirm-dialog.svelte';
 import { clearTagFilter, toggleTagFilter } from '$lib/stores/tag-filter.svelte';
-import { tree } from '$lib/stores/tree.svelte';
+import { renameNote, tree } from '$lib/stores/tree.svelte';
 import MobileNoteList from './MobileNoteList.svelte';
 import {
   clearMobileBatchSelection,
@@ -16,6 +16,10 @@ import {
   type MobileBatchItem
 } from './state.svelte';
 
+vi.mock('$lib/stores/tree.svelte', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/stores/tree.svelte')>()),
+  renameNote: vi.fn()
+}));
 vi.mock('$lib/api/tree-batch', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/api/tree-batch')>()),
   purgeMany: vi.fn(async () => ({
@@ -257,5 +261,57 @@ describe('MobileNoteList with a long folder', () => {
       vi.restoreAllMocks();
       mobileState.displayMode = 'list';
     }
+  });
+});
+
+describe('MobileNoteList when something fails', () => {
+  beforeEach(() => {
+    tree.ready = true;
+    mobileState.currentFolderId = 'team';
+  });
+  afterEach(() => {
+    tree.error = null;
+    vi.mocked(renameNote).mockReset();
+  });
+
+  it('keeps the list under a failed reload, and calls no list empty', () => {
+    tree.error = 'disk I/O error';
+    render(MobileNoteList, { onOpenNote: () => {} });
+    expect(screen.getByRole('alert').textContent).toContain('disk I/O error');
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+
+    seed([], []);
+    mobileState.currentFolderId = null;
+    mobileState.view = 'home';
+    flushSync();
+    expect(screen.queryByText(/No notes yet/)).toBeNull();
+  });
+
+  it('keeps the sheet with the name and the reason when a rename failed', async () => {
+    vi.mocked(renameNote).mockRejectedValueOnce({
+      code: 'database',
+      message: 'disk I/O error'
+    });
+    render(MobileNoteList, { onOpenNote: () => {} });
+    await fireEvent.click(
+      screen.getAllByRole('button', { name: 'More actions' })[0]
+    );
+    await fireEvent.click(
+      await screen.findByRole('menuitem', { name: /^Rename/ })
+    );
+    const input = await screen.findByDisplayValue('draft');
+    await fireEvent.input(input, { target: { value: 'final' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect((await screen.findByRole('alert')).textContent?.trim()).toBe(
+      "Couldn't rename to “final”: disk I/O error"
+    );
+    expect(screen.getByDisplayValue('final')).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await vi.waitFor(() =>
+      expect(screen.queryByDisplayValue('final')).toBeNull()
+    );
   });
 });

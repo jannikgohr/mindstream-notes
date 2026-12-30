@@ -12,6 +12,7 @@
    * Toggling is optimistic + reactive (see manage.svelte.ts) so a plugin's
    * settings, create-menu templates and hotkeys appear/vanish live.
    */
+  import { toErrorMessage } from '$lib/api/errors';
   import { onMount } from 'svelte';
   import { Trash2 } from '@lucide/svelte';
   import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
@@ -73,7 +74,10 @@
 
   let installing = $state(false);
   async function showError(err: unknown) {
-    await alert({ title: tUi('plugins.manage.error'), message: String(err) });
+    await alert({
+      title: tUi('plugins.manage.error'),
+      message: toErrorMessage(err)
+    });
   }
   async function action(run: () => Promise<void>) {
     try {

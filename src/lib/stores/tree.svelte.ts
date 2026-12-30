@@ -59,6 +59,8 @@ class TreeState {
    * alphabetical/created sorts. */
   modifiedVersion = $state(0);
   loading = $state(false);
+  /** Why the last load failed. The tree of the load before it stays, and so
+   * does this until a load succeeds. */
   error = $state<string | null>(null);
   /** The browser lacks the storage the web app needs, so nothing can load. */
   unsupported = $state(false);
@@ -198,12 +200,12 @@ export async function ensureNoteLoaded(id: string): Promise<boolean> {
 }
 
 async function doLoadTree(): Promise<void> {
-  tree.error = null;
   changedElsewhere = false;
   try {
     const result = await api.loadTree();
     if (pendingReload) return;
     show(result);
+    tree.error = null;
     tree.unsupported = false;
     // The vault answered with its notes: this window owns it and may write.
     markVaultReady();

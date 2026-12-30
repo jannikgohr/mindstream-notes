@@ -5,6 +5,7 @@
    * the server has that reads. Opened from the file tree's mark or from
    * the notification. See `$lib/sync/quarantine.svelte`.
    */
+  import { toErrorMessage } from '$lib/api/errors';
   import { useNavOverlay } from '$lib/mobile/state.svelte';
   import { Dialog } from 'bits-ui';
   import { TriangleAlert, X } from '@lucide/svelte';
@@ -95,12 +96,6 @@
     });
   }
 
-  function message(err: unknown): string {
-    if (err && typeof err === 'object' && 'message' in err)
-      return String((err as { message: unknown }).message);
-    return String(err);
-  }
-
   async function find(item: QuarantinedItem) {
     recovery[key(item)] = { state: 'finding' };
     try {
@@ -109,7 +104,7 @@
         ? { state: 'found', revision }
         : { state: 'none' };
     } catch (err) {
-      recovery[key(item)] = { state: 'failed', error: message(err) };
+      recovery[key(item)] = { state: 'failed', error: toErrorMessage(err) };
     }
   }
 
@@ -122,7 +117,7 @@
       await syncNow().catch(() => {});
       await refreshQuarantine();
     } catch (err) {
-      recovery[key(item)] = { state: 'failed', error: message(err) };
+      recovery[key(item)] = { state: 'failed', error: toErrorMessage(err) };
     }
   }
 </script>

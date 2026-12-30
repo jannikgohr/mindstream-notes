@@ -28,7 +28,11 @@ vi.mock('$lib/components/confirm-dialog.svelte', async (importOriginal) => ({
 
 import NoteHistorySection from './NoteHistorySection.svelte';
 import { toasts } from './toast.svelte';
-import { registerNoteHistory } from '$lib/stores/note-history-bridge.svelte';
+import {
+  bumpNoteHistory,
+  noteRestoreUndo,
+  registerNoteHistory
+} from '$lib/stores/note-history-bridge.svelte';
 
 const version: VersionSummary = {
   id: 'v1',
@@ -272,5 +276,132 @@ describe('NoteHistorySection on mobile', () => {
 
     expect(await screen.findByText(/· From sync$/)).toBeTruthy();
     expect(screen.getByText(/· This device$/)).toBeTruthy();
+  });
+
+  const failure = { code: 'database', message: 'disk I/O error' };
+  const lastError = () =>
+    toasts.items.filter((toast) => toast.variant === 'error').at(-1)?.message;
+
+  it('says when the versions could not be loaded, and loads them again', async () => {
+    api.listNoteVersions.mockRejectedValueOnce(failure);
+    render(NoteHistorySection, { noteId: 'n1', noteKind: 'markdown' });
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'disk I/O error'
+    );
+    expect(screen.queryByText(/No earlier versions yet/)).toBeNull();
+
+    api.listNoteVersions.mockResolvedValue([version]);
+    await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: /Edited/ })).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it("keeps the versions on screen when a reload fails, but not another note's", async () => {
+    api.listNoteVersions.mockResolvedValueOnce([version]);
+    const { rerender } = render(NoteHistorySection, {
+      noteId: 'n1',
+      noteKind: 'markdown'
+    });
+    await screen.findByRole('button', { name: /Edited/ });
+
+    api.listNoteVersions.mockRejectedValue(failure);
+    bumpNoteHistory('n1');
+    await screen.findByRole('alert');
+    expect(screen.getByRole('button', { name: /Edited/ })).toBeTruthy();
+
+    await rerender({ noteId: 'n2', noteKind: 'markdown' });
+    await vi.waitFor(() =>
+      expect(screen.queryByRole('button', { name: /Edited/ })).toBeNull()
+    );
+    expect(await screen.findByRole('alert')).toBeTruthy();
+  });
+
+  it('says when a version cannot be opened or restored', async () => {
+    const unregister = registerNoteHistory('n1', {
+      restoreSnapshot: () => {
+        throw new Error('the editor is gone');
+      },
+      currentSnapshot: () => 'now',
+      snapshotNow: async () => {}
+    });
+    onTestFinished(unregister);
+    api.captureNoteVersion.mockResolvedValue(null);
+    api.listNoteVersions.mockReset().mockResolvedValue([version]);
+    api.loadNoteVersion.mockReset().mockRejectedValueOnce(failure);
+    render(NoteHistorySection, { noteId: 'n1', noteKind: 'markdown' });
+    const row = await screen.findByRole('button', { name: /Edited/ });
+    await fireEvent.click(row);
+    await vi.waitFor(() =>
+      expect(lastError()).toBe("Couldn't open this version: disk I/O error")
+    );
+
+    api.loadNoteVersion.mockResolvedValue({ body: 'old' });
+    await fireEvent.click(row);
+    await fireEvent.click(
+      await screen.findByRole('button', { name: 'Restore this version' })
+    );
+    await vi.waitFor(() =>
+      expect(lastError()).toBe(
+        "Couldn't restore this version: the editor is gone"
+      )
+    );
+  });
+
+  it('keeps a restore with its note when another one is opened meanwhile', async () => {
+    const { rerender } = render(NoteHistorySection, {
+      noteId: 'n7',
+      noteKind: 'markdown'
+    });
+    onTestFinished(
+      registerNoteHistory('n7', {
+        restoreSnapshot: () => {},
+        currentSnapshot: () => 'now',
+        snapshotNow: async () => {}
+      })
+    );
+    api.listNoteVersions.mockReset().mockResolvedValue([version]);
+    api.loadNoteVersion.mockReset().mockResolvedValue({ body: 'old' });
+    let keep = (_: null) => {};
+    api.captureNoteVersion
+      .mockReset()
+      .mockReturnValueOnce(new Promise((resolve) => (keep = resolve)))
+      .mockResolvedValue(null);
+    bumpNoteHistory('n7');
+    await fireEvent.click(
+      await screen.findByRole('button', { name: /Edited/ })
+    );
+    await fireEvent.click(
+      await screen.findByRole('button', { name: 'Restore this version' })
+    );
+    await vi.waitFor(() => expect(api.captureNoteVersion).toHaveBeenCalled());
+
+    await rerender({ noteId: 'n8', noteKind: 'markdown' });
+    keep(null);
+
+    await vi.waitFor(() =>
+      expect(api.captureNoteVersion).toHaveBeenCalledTimes(2)
+    );
+    expect(api.captureNoteVersion.mock.calls.map(([id]) => id)).toEqual([
+      'n7',
+      'n7'
+    ]);
+    expect(noteRestoreUndo('n8')).toBeNull();
+  });
+
+  it("opens no version of the note before while this one's list loads", async () => {
+    api.listNoteVersions.mockReset().mockResolvedValueOnce([version]);
+    api.loadNoteVersion.mockReset().mockResolvedValue({ body: 'old' });
+    const { rerender } = render(NoteHistorySection, {
+      noteId: 'n1',
+      noteKind: 'markdown'
+    });
+    const row = await screen.findByRole('button', { name: /Edited/ });
+
+    api.listNoteVersions.mockReturnValue(new Promise(() => {}));
+    await rerender({ noteId: 'n2', noteKind: 'markdown' });
+    await fireEvent.click(row);
+
+    expect(api.loadNoteVersion).not.toHaveBeenCalled();
   });
 });
