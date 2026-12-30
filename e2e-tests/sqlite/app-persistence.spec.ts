@@ -14,6 +14,7 @@ import {
   fileTreeCreateAction,
   openFileTreeCreateMore
 } from '../browser/file-tree-toolbar';
+import { openDetailsPanel } from '../browser/details-panel';
 import { setTemplateFolder } from '../browser/template-sources';
 import type {
   BrowserCommand,
@@ -339,6 +340,114 @@ test('handwritten strokes persist through normal saves and an immediate reload',
   await expect(canvas).toBeVisible();
   await expect.poll(strokeCount).toBe(2);
 });
+
+for (const { kind, action, open, clear, contents } of [
+  {
+    kind: 'drawing',
+    action: 'New drawing canvas',
+    open: async (page: Page) => {
+      const canvas = page.locator('canvas.interactive');
+      await expect(canvas).toBeVisible();
+      return canvas;
+    },
+    clear: async (page: Page) => {
+      await page.getByTestId('main-menu-trigger').click();
+      await page.getByTestId('clear-canvas-button').click();
+      await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+    },
+    contents: (doc: Y.Doc) =>
+      [
+        ...doc.getMap<{ isDeleted: boolean }>('excalidraw:elements').values()
+      ].filter((element) => !element.isDeleted).length
+  },
+  {
+    kind: 'handwritten note',
+    action: 'New handwritten note',
+    open: async (page: Page) => {
+      const canvas = page.getByLabel('Handwritten note canvas', {
+        exact: true
+      });
+      await expect(canvas).toBeVisible();
+      return canvas;
+    },
+    clear: async (page: Page) => {
+      await page
+        .getByRole('button', { name: 'Ink settings', exact: true })
+        .click();
+      await page
+        .getByRole('menuitem', { name: 'Clear handwritten note' })
+        .click();
+      await page
+        .getByRole('alertdialog')
+        .getByRole('button', { name: 'Clear handwritten note', exact: true })
+        .click();
+    },
+    contents: (doc: Y.Doc) =>
+      doc
+        .getArray<Y.Map<unknown>>('strokes')
+        .toArray()
+        .filter((stroke) => stroke.get('tombstoned') !== true).length
+  }
+]) {
+  test(`a cleared ${kind} comes back whole from the history after a reload`, async ({
+    page
+  }) => {
+    const title = 'Cleared by mistake';
+    await clickFileTreeCreateAction(page, action);
+    const draft = page.getByRole('textbox', { name: action, exact: true });
+    await draft.fill(title);
+    await draft.press('Enter');
+    const canvas = await open(page);
+    const id = (await loadNoteTitled(page, title)).id;
+    const draw = async (offset: number) => {
+      const box = (await canvas.boundingBox())!;
+      const x = box.x + box.width / 2;
+      if (kind === 'drawing') {
+        await page.mouse.click(x, box.y + 150);
+        await page.keyboard.press('r');
+      }
+      await page.mouse.move(x - 30, box.y + 200 + offset);
+      await page.mouse.down();
+      await page.mouse.move(x + 30, box.y + 240 + offset, { steps: 8 });
+      await page.mouse.up();
+    };
+    const stored = async () => {
+      const { yrs_state } = await rpc(page, 'load_note', { id });
+      const doc = new Y.Doc();
+      try {
+        if (yrs_state.length) Y.applyUpdate(doc, new Uint8Array(yrs_state));
+        return contents(doc);
+      } finally {
+        doc.destroy();
+      }
+    };
+    const versions = async () =>
+      (await rpc(page, 'list_note_versions', { noteId: id })).length;
+
+    await draw(0);
+    await expect.poll(stored).toBe(1);
+    expect(await versions()).toBe(0);
+    // The second one is cleared before the editor has saved it.
+    await draw(60);
+    await clear(page);
+    await expect.poll(stored).toBe(0);
+
+    await hardReload(page);
+    await page
+      .getByRole('group', { name: 'File tree' })
+      .getByRole('button', { name: title, exact: true })
+      .click();
+    await open(page);
+    await openDetailsPanel(page);
+    await page.getByRole('button', { name: /^Note created/ }).click();
+    await page.getByRole('button', { name: 'Restore this version' }).click();
+    await page
+      .getByRole('alertdialog')
+      .getByRole('button', { name: 'Restore', exact: true })
+      .click();
+    await expect.poll(stored).toBe(2);
+  });
+}
 
 test('new typing restores when reload interrupts the acknowledgement of an earlier committed save', async ({
   page

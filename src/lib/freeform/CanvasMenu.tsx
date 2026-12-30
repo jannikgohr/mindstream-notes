@@ -74,10 +74,12 @@ function clearCanvas(api: ExcalidrawImperativeAPI): void {
 /** Must stay inside `<Excalidraw>`, whose language it reads. */
 export default function CanvasMenu({
   apiRef,
-  focusCanvas
+  focusCanvas,
+  keepThenClear
 }: {
   apiRef: RefObject<ExcalidrawImperativeAPI | null>;
   focusCanvas: () => void;
+  keepThenClear: (clear: () => boolean) => Promise<void>;
 }) {
   const { t } = useI18n();
   const asking = useRef(false);
@@ -85,20 +87,32 @@ export default function CanvasMenu({
   const askToClear = useCallback(async () => {
     if (asking.current) return;
     asking.current = true;
-    const confirmed = await confirm({
-      title: t('clearCanvasDialog.title'),
-      message: t('alerts.clearReset'),
-      confirmLabel: t('buttons.confirm'),
-      cancelLabel: t('buttons.cancel'),
-      destructive: true
-    });
-    asking.current = false;
-    // The note may have been closed or put in the trash meanwhile.
-    const api = apiRef.current;
-    if (!api) return;
-    if (confirmed && !api.getAppState().viewModeEnabled) clearCanvas(api);
-    focusCanvas();
-  }, [t, apiRef, focusCanvas]);
+    try {
+      const confirmed = await confirm({
+        title: t('clearCanvasDialog.title'),
+        message: t('alerts.clearReset'),
+        confirmLabel: t('buttons.confirm'),
+        cancelLabel: t('buttons.cancel'),
+        destructive: true
+      });
+      // The note may have been closed or put in the trash meanwhile, and again
+      // while its version is stored.
+      const api = apiRef.current;
+      if (!api) return;
+      const clear = () => {
+        if (apiRef.current !== api || api.getAppState().viewModeEnabled)
+          return false;
+        clearCanvas(api);
+        return true;
+      };
+      focusCanvas();
+      if (!confirmed || api.getAppState().viewModeEnabled) return;
+      if (api.getSceneElements().length) await keepThenClear(clear);
+      else clear();
+    } finally {
+      asking.current = false;
+    }
+  }, [t, apiRef, focusCanvas, keepThenClear]);
 
   useEffect(() => {
     // An action with a matching key runs before Excalidraw opens its dialog.

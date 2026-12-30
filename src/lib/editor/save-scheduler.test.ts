@@ -168,6 +168,34 @@ describe('save scheduler', () => {
     expect(finished).toBe(true);
     stop();
   });
+
+  it('saves what is there without waiting for edits a peer keeps making', async () => {
+    let content = 1;
+    const saved: number[] = [];
+    const scheduler = createSaveScheduler({
+      canSave: () => true,
+      capture: () => {
+        const captured = content;
+        return async () => {
+          saved.push(captured);
+          // The peer's next stroke lands before this save is made.
+          if (content < 20) {
+            content += 1;
+            scheduler.schedule();
+          }
+        };
+      }
+    });
+    scheduler.schedule();
+    await scheduler.flushOnce();
+    expect(saved).toEqual([1]);
+    // The stroke that came in is still to be saved.
+    expect(scheduler.pending).toBe(true);
+    await scheduler.flush();
+    expect(saved.at(-1)).toBe(20);
+    await scheduler.destroy();
+  });
+
   it('retains a failed save for retry and reports it', async () => {
     const error = new Error('disk full');
     const save = vi

@@ -94,6 +94,16 @@ That also removes what arrived after the restore, so Undo captures a version
 first, as a restore does. Neither goes on when that version cannot be stored
 (`captureCheckpoint` in `NoteHistorySection.svelte`).
 
+### Clearing a drawing keeps a version first — _by design_
+
+An idle version is about three minutes behind, and clearing counts as the next
+edit, so without a version of its own the clearing would lose what came since.
+**Clear canvas** and **Clear handwritten note** therefore save the note, store
+the saved state as an `edited` version and only then clear
+(`captureThenClear` in `src/lib/history/capture-scheduler.ts`). When the save
+or the version fails, nothing is cleared. What reaches the note between that
+version and the clearing is cleared too and gets a version right after.
+
 ### Binary checkpoint does a UI-thread encode on explicit restore — _known limitation_
 
 The frequent **automatic** history capture for freeform/ink/PDF runs off the
@@ -102,7 +112,8 @@ UI thread (the backend reads saved `yrs_state` via
 payload** come from `bridge.currentSnapshot()`, which encodes the live Yjs doc
 on the UI thread. This runs only on an explicit user restore (infrequent), not
 the hot autosave path — but a very large canvas may show a brief hitch at the
-moment of restore.
+moment of restore. Clearing a drawing encodes it the same way, to see whether it
+changed while its version was stored.
 
 ### Editor undo never reverts a restore — _by design_
 

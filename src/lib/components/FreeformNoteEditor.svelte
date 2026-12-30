@@ -291,6 +291,7 @@
           reduceMotion: untrack(() => reduceMotion),
           allowedEmbedHosts: untrack(() => embedHosts),
           onAllowEmbedHost: handleAllowEmbedHost,
+          keepThenClear,
           onApiReady: handleExcalidrawApi
         })
       );
@@ -443,6 +444,7 @@
         reduceMotion: currentReduceMotion,
         allowedEmbedHosts: currentEmbedHosts,
         onAllowEmbedHost: handleAllowEmbedHost,
+        keepThenClear,
         onApiReady: handleExcalidrawApi
       })
     );
@@ -567,6 +569,18 @@
     yDoc?.destroy();
     yDoc = null;
   });
+
+  /** Clear the drawing with `clear`, once the history has it. */
+  function keepThenClear(clear: () => boolean): Promise<void> {
+    return historyCapture.captureThenClear(
+      {
+        noteKind: 'freeform',
+        snapshot: currentFreeformSnapshot,
+        save: saveScheduler.flushOnce
+      },
+      clear
+    );
+  }
 
   // ---- Save (debounced) ----
 
