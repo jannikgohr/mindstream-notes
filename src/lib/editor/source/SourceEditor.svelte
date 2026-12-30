@@ -379,8 +379,8 @@
   });
 
   onDestroy(() => {
-    if (inputTimer) clearTimeout(inputTimer);
-    inputTimer = null;
+    // The owner's own teardown runs after this one, with the editor gone.
+    flush();
     view?.destroy();
     view = null;
   });

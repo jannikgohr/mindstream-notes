@@ -1183,7 +1183,6 @@
     destroyed = true;
     loadToken += 1;
     renderToken += 1;
-    sourceEditor?.flush();
     historyCapture.cancel();
     void saveScheduler.destroy();
     clearNoteStatus(noteId);
