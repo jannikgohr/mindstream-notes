@@ -34,6 +34,7 @@ interface WasmDatabase {
   search_start(query: string, filtersJson: string): void;
   search_step(onHits: (hits: unknown) => void): boolean;
   search_end(): void;
+  settle_search(): boolean;
   backup(): Uint8Array;
   import_begin(
     manifest: string,
@@ -573,7 +574,12 @@ function startRemote(request: Extract<StorageRequest, { method: 'remote' }>) {
         error: storageError(error)
       })
   );
-  void call.catch(() => {}).finally(() => remoteCalls.delete(call));
+  void call
+    .catch(() => {})
+    .finally(() => {
+      remoteCalls.delete(call);
+      settleSearchLater();
+    });
 }
 
 /** Let every remote call end, so that nothing else holds the connection. */
@@ -812,6 +818,28 @@ async function search(
   }
 }
 
+/** Longer than an editor goes between two saves while someone types
+ *  (`WAIT_LIMIT_MS` in ../editor/save-scheduler.ts). `QUIET` in
+ *  src-tauri/src/search/mod.rs is the same. */
+const QUIET_MS = 12_000;
+let settleTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** After a request that may have changed a note: index it once nothing writes
+ *  any more, so that the next search does not have to. */
+function settleSearchLater() {
+  if (scope !== 'vault' || !database) return;
+  settleTimer ??= setTimeout(() => {
+    queue = queue.then(() => {
+      settleTimer = undefined;
+      try {
+        if (database?.settle_search()) settleSearchLater();
+      } catch (error) {
+        console.debug('[search] nothing indexed ahead of a search', error);
+      }
+    });
+  }, QUIET_MS);
+}
+
 function release() {
   cancelPendingUpgrade();
   if (database) {
@@ -895,5 +923,6 @@ worker.onmessage = (event) => {
     } catch (error) {
       worker.postMessage({ id, ok: false, error: storageError(error) });
     }
+    settleSearchLater();
   });
 };

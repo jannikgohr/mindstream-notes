@@ -9,7 +9,7 @@ mod receipts;
 mod remote;
 
 use mindstream_storage_core::error::AppError;
-use mindstream_storage_core::search::RunningSearch;
+use mindstream_storage_core::search::{settle_when_quiet, RunningSearch};
 use mindstream_storage_core::{
     asset_hash, backup, demo_notes, migrations, proof, unsent, vault_api,
 };
@@ -179,6 +179,8 @@ pub struct BrowserDatabase {
     staged: Option<String>,
     search: Option<RunningSearch>,
     search_until: f64,
+    /// What the last [`settle_when_quiet`] returned.
+    seen_changes: Option<u64>,
 }
 
 #[wasm_bindgen]
@@ -378,6 +380,19 @@ impl BrowserDatabase {
         Ok(())
     }
 
+    /// See [`settle_when_quiet`]. Returns whether a note still waits.
+    pub fn settle_search(&mut self) -> Result<bool, JsValue> {
+        let seen = self.seen_changes.take();
+        let conn = self.connection()?;
+        let waits = settle_when_quiet(&conn, seen).map_err(command_error)?;
+        if seen.is_some() && waits.is_none() {
+            let _ = conn.execute_batch("PRAGMA shrink_memory");
+        }
+        drop(conn);
+        self.seen_changes = waits;
+        Ok(waits.is_some())
+    }
+
     /// Proof-only interrupted-write probe. The worker must be terminated after
     /// this returns, so cache-spilled uncommitted pages require hot-journal undo.
     pub fn prepare_interrupted_write(&mut self) -> Result<(), JsValue> {
@@ -502,6 +517,8 @@ impl BrowserDatabase {
     /// dropping the signed-in session, so the lazy import module can write to
     /// the same pool.
     pub fn pause(&mut self) -> Result<(), JsValue> {
+        // The next connection counts its changes from zero.
+        self.seen_changes = None;
         if let Some(db) = self.conn.take() {
             let db = Rc::try_unwrap(db).map_err(|db| {
                 self.conn = Some(db);
@@ -680,6 +697,7 @@ impl BrowserDatabase {
                     staged: staged_token,
                     search: None,
                     search_until: 0.0,
+                    seen_changes: None,
                 })
             }
             Err(err) => {

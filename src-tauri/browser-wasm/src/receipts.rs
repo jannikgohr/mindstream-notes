@@ -113,10 +113,13 @@ pub fn install(conn: &Connection) -> rusqlite::Result<()> {
     install_temp(conn)
 }
 
+/// Writes only what differs, so that a request which only reads does not count
+/// as a change to the vault (`settle_search`).
 pub fn context(conn: &Connection, write: Option<(&str, &str)>) -> rusqlite::Result<()> {
     let (id, token) = write.map_or((None, None), |(id, token)| (Some(id), Some(token)));
     conn.execute(
-        "UPDATE browser_write_context SET note_id = ?1, token = ?2",
+        "UPDATE browser_write_context SET note_id = ?1, token = ?2
+         WHERE note_id IS NOT ?1 OR token IS NOT ?2",
         rusqlite::params![id, token],
     )?;
     Ok(())
@@ -164,6 +167,14 @@ mod tests {
             .unwrap();
         install(&conn).unwrap();
         assert_eq!(read(&conn, "note").unwrap().as_deref(), Some("write-one"));
+    }
+
+    #[test]
+    fn a_request_without_a_receipt_changes_nothing_itself() {
+        let conn = database();
+        let before = conn.total_changes();
+        context(&conn, None).unwrap();
+        assert_eq!(conn.total_changes(), before);
     }
 
     /// A vault whose notes were last written by editor saves, reopened by a
