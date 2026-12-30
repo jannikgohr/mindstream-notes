@@ -29,6 +29,7 @@
   import PullFailed from '$lib/sync/PullFailed.svelte';
   import {
     DEFAULT_FORCES,
+    LARGE,
     startLayoutWorker,
     type LayoutPositions
   } from './graph-layout';
@@ -44,7 +45,12 @@
   } from './graph-renderer';
   import PluginSettingsPanel from './PluginSettingsPanel.svelte';
   import { isArrow, nearestTo, nextNode } from './graph-navigate';
-  import { indexGraph, sameLinks, type GraphIndex } from './schema-graph';
+  import {
+    changedNodes,
+    indexGraph,
+    sameLinks,
+    type GraphIndex
+  } from './schema-graph';
   import { pluginSettingsSectionsFor } from './settings-bridge';
   import { viewText, type ViewAction, type ViewNode } from './view-schema';
 
@@ -98,6 +104,9 @@
   const growMs = (nodes: number) => Math.min(Math.max(nodes * 40, 800), 6000);
   const stillLife =
     window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+  // An update moves only the nodes it changes, up to this share of them. Past
+  // it, or once that many came or went bit by bit, the whole graph moves.
+  const LOCAL_SHARE = 0.1;
   // Labels drawn at once, biggest nodes first, beyond the hovered note's.
   const MAX_LABELS = 250;
   // How close to the edge the arrow keys go before the view follows.
@@ -167,6 +176,11 @@
   let linksAmong = new Uint32Array(1);
   // How many nodes, from the first, a growing layout has let in so far.
   let active = 0;
+  // Which nodes the layout may move while it has not settled.
+  let loose = new Uint8Array(0);
+  let settled = true;
+  // Nodes that came or went since the whole graph was last laid out.
+  let turnover = 0;
   // Which nodes are linked to the hovered one.
   let litNode = new Uint8Array(0);
   let forces = DEFAULT_FORCES;
@@ -294,6 +308,7 @@
     glided = false;
     const grew = positions.active !== active;
     active = positions.active;
+    settled = positions.settled;
     toX = positions.x;
     toY = positions.y;
     if (sceneStale) {
@@ -402,6 +417,7 @@
 
   function relayout(graph: GraphIndex, titles: typeof tree.notesById) {
     const previous = indexOf;
+    const before = { at: indexOf, offset, adjacent };
     const [oldX, oldY] = [xs, ys];
     const n = graph.nodes.length;
     const nextIds = graph.nodes.map((g) => g.id);
@@ -494,6 +510,25 @@
     empty = n === 0;
     shownNodes = n;
     shownLinks = graph.pairs.length / 2;
+    // What an update leaves alone stays where it is, unless the layout was
+    // still moving it.
+    const free = changedNodes(before, graph);
+    if (!settled)
+      ids.forEach((id, i) => {
+        const old = previous.get(id);
+        if (old !== undefined && loose[old]) free[i] = 1;
+      });
+    const moving = free.reduce((sum, one) => sum + one, 0);
+    turnover += n - kept + (previous.size - kept);
+    const local =
+      sameForces &&
+      node.focus === fittedFocus &&
+      Math.max(moving, turnover) <= n * LOCAL_SHARE;
+    if (!local) {
+      free.fill(1);
+      turnover = 0;
+    }
+    loose = free;
     if (kept === 0 || node.focus !== fittedFocus) autoFit = true;
 
     const grows = kept === 0 && node.focus === undefined && !stillLife;
@@ -507,10 +542,19 @@
       x: xs.slice(),
       y: ys.slice(),
       links: pairs.slice(),
-      alpha: kept === 0 ? 1 : kept < n || !sameForces ? 0.5 : 0.1,
+      alpha:
+        kept === 0
+          ? 1
+          : local && !moving
+            ? 0
+            : kept < n || !sameForces
+              ? 0.5
+              : 0.1,
       warmup: kept === 0,
-      forces
+      forces,
+      free: local ? free.slice() : undefined
     });
+    settled = false;
     schedule();
   }
 
@@ -522,6 +566,9 @@
     toX = toY = undefined;
     arrived = 0;
     active = 0;
+    loose = new Uint8Array(n).fill(1);
+    settled = false;
+    turnover = 0;
     autoFit = true;
     picked = null;
     hover(cursor);
@@ -973,9 +1020,28 @@
     camera.y = sy - height / 2 - before.y * camera.k;
   }
 
+  /**
+   * Which nodes move with a dragged one. A large graph does not come to rest
+   * as evenly as a small one: stirred as a whole it would drift further than
+   * the drag went, so there it is only the nodes linked to the dragged one.
+   * One still being laid out as a whole goes on moving, or it would freeze
+   * unfinished.
+   */
+  function loosen(target: number): Uint8Array {
+    if (ids.length <= LARGE) loose.fill(1);
+    else {
+      if (settled || loose.includes(0)) loose.fill(0);
+      loose[target] = 1;
+      for (let e = offset[target]; e < offset[target + 1]; e++)
+        loose[adjacent[e]] = 1;
+    }
+    settled = false;
+    return loose.slice();
+  }
+
   function endDrag() {
     if (!drag) return;
-    if (drag.target >= 0)
+    if (drag.moved && drag.target >= 0)
       layout.send({
         type: 'release',
         version: drag.version,
@@ -1068,6 +1134,7 @@
       performance.now() - drag.at < HOLD_MS
     )
       drag.target = -1;
+    const starts = !drag.moved;
     drag.moved = true;
     autoFit = false;
     touchedAt = performance.now();
@@ -1083,7 +1150,9 @@
         version: drag.version,
         index: drag.target,
         x,
-        y
+        y,
+        free:
+          starts && drag.version === version ? loosen(drag.target) : undefined
       });
     }
   }

@@ -173,4 +173,22 @@ describe('createForceLayout', () => {
       Math.hypot(layout.state[4 * 0], layout.state[4 * 0 + 1])
     ).toBeLessThan(400);
   });
+
+  it('moves only what is free', () => {
+    const layout = layoutOf(4, [0, 1, 1, 2, 2, 3]);
+    settle(layout);
+    const at = (i: number) => [...layout.state.slice(4 * i, 4 * i + 2)];
+    const [first, second, third] = [at(0), at(1), at(2)];
+    layout.hold(Uint8Array.of(0, 0, 1, 1));
+    layout.pin(3, { x: 500, y: 500 });
+    layout.alpha = 1;
+    settle(layout);
+    expect([at(0), at(1)]).toEqual([first, second]);
+    expect(at(2)).not.toEqual(third);
+
+    layout.hold(Uint8Array.of(1, 1, 1, 1));
+    layout.alpha = 1;
+    settle(layout);
+    expect(at(0)).not.toEqual(first);
+  });
 });

@@ -9,13 +9,16 @@
  * next layout.
  */
 import { createForceLayout, type ForceLayout } from './graph-force';
-import type { LayoutRequest, LayoutPositions } from './graph-layout';
+import {
+  LARGE,
+  type LayoutRequest,
+  type LayoutPositions
+} from './graph-layout';
 
-// Past this many nodes the layout cools in about 90 ticks rather than 300:
+// A large graph cools in about 90 ticks rather than 300:
 // each tick is slow there, and every one redraws the whole graph. Repulsion
 // also reaches the whole graph, or the pull to the centre packs it into a
 // heap, and that pull is doubled so unlinked notes ring the rest closely.
-const LARGE = 5000;
 const LARGE_ALPHA_DECAY = 0.05;
 const ALPHA_DECAY = 1 - 0.001 ** (1 / 300);
 const NEAR = 400;
@@ -72,7 +75,13 @@ function post() {
     x[i] = layout.state[4 * i];
     y[i] = layout.state[4 * i + 1];
   }
-  const message: LayoutPositions = { version, active: layout.active, x, y };
+  const message: LayoutPositions = {
+    version,
+    active: layout.active,
+    settled: layout.settled(),
+    x,
+    y
+  };
   postMessage(message, { transfer: [x.buffer, y.buffer] });
 }
 
@@ -127,6 +136,7 @@ self.onmessage = (event: MessageEvent<LayoutRequest>) => {
       });
       dragging = false;
       grow = undefined;
+      if (request.free) layout.hold(request.free);
       if (request.grow) {
         grow = {
           from: performance.now(),
@@ -145,6 +155,7 @@ self.onmessage = (event: MessageEvent<LayoutRequest>) => {
     }
     case 'drag': {
       if (request.version !== version || !layout) return;
+      if (request.free) layout.hold(request.free);
       layout.pin(request.index, request);
       dragging = true;
       layout.alphaTarget = LIVELY;

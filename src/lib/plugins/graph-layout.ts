@@ -15,6 +15,9 @@ export const DEFAULT_FORCES: LayoutForces = {
   linkDistance: 40
 };
 
+/** Past this many nodes a graph is laid out for speed over evenness. */
+export const LARGE = 5000;
+
 export type LayoutRequest =
   | {
       type: 'layout';
@@ -35,14 +38,26 @@ export type LayoutRequest =
        * index order. `links` are then ordered by the higher of their ends.
        */
       grow?: number;
+      /** A 1 for each node that may move; the rest stay. All may without it. */
+      free?: Uint8Array;
     }
-  | { type: 'drag'; version: number; index: number; x: number; y: number }
+  | {
+      type: 'drag';
+      version: number;
+      index: number;
+      x: number;
+      y: number;
+      /** As in a layout, from here on. Sent as the drag starts. */
+      free?: Uint8Array;
+    }
   | { type: 'release'; version: number; index: number };
 
 export interface LayoutPositions {
   version: number;
   /** How many nodes, from the first, are in the layout yet. */
   active: number;
+  /** Nothing moves after this until the page asks for it. */
+  settled: boolean;
   x: Float32Array<ArrayBuffer>;
   y: Float32Array<ArrayBuffer>;
 }

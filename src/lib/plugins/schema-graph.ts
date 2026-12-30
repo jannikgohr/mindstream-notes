@@ -181,6 +181,45 @@ export function indexGraph(
   };
 }
 
+/**
+ * A 1 for each node of `after` that is new, or whose links to the nodes in
+ * both are not the ones it had. A link to a node that came or went does not
+ * count: the new node comes to the old one.
+ */
+export function changedNodes(
+  before: Pick<GraphIndex, 'offset' | 'adjacent'> & { at: Map<string, number> },
+  after: Pick<GraphIndex, 'nodes' | 'offset' | 'adjacent'>
+): Uint8Array<ArrayBuffer> {
+  const count = after.nodes.length;
+  const was = Int32Array.from(after.nodes, ({ id }) => before.at.get(id) ?? -1);
+  const stays = new Uint8Array(before.at.size);
+  for (const old of was) if (old >= 0) stays[old] = 1;
+  const seen = new Int32Array(before.at.size).fill(-1);
+  const changed = new Uint8Array(count);
+  for (let i = 0; i < count; i++) {
+    const old = was[i];
+    if (old < 0) {
+      changed[i] = 1;
+      continue;
+    }
+    let missing = 0;
+    for (let e = before.offset[old]; e < before.offset[old + 1]; e++) {
+      const near = before.adjacent[e];
+      if (!stays[near]) continue;
+      seen[near] = i;
+      missing++;
+    }
+    for (let e = after.offset[i]; e < after.offset[i + 1]; e++) {
+      const near = was[after.adjacent[e]];
+      if (near < 0) continue;
+      if (seen[near] === i) missing--;
+      else changed[i] = 1;
+    }
+    if (missing) changed[i] = 1;
+  }
+  return changed;
+}
+
 /** Whether both name the same links, by source note. The order of a note's
  *  links does not count. */
 export function sameLinks(
