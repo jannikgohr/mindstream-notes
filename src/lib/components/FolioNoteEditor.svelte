@@ -22,7 +22,7 @@
     loadNote,
     onSessionChange,
     saveNote as apiSaveNote,
-    type Note,
+    type SavedNote,
     type VersionAction,
     type VersionOrigin
   } from '$lib/api';
@@ -30,10 +30,8 @@
   import { toErrorMessage } from '$lib/api/errors';
   import { openExternalUrl } from '$lib/api/external-url';
   import { createAssetBridge, type AssetBridge } from '$lib/assets/bridge';
-  import {
-    captureBrowserAcknowledgement,
-    checkpointBrowserNote
-  } from '$lib/browser/recovery';
+  import { captureBrowserAcknowledgement } from '$lib/browser/recovery';
+  import { checkpointBrowserDocument } from '$lib/browser/document-recovery';
   import { createCollabSession } from '$lib/editor/collab-session';
   import { pickCursorColor } from '$lib/editor/cursor-color';
   import { otherPeerCount } from '$lib/editor/awareness-presence';
@@ -434,7 +432,10 @@
 
   const saveScheduler = createSaveScheduler({
     canSave: () => !isReadOnly && session !== null,
-    checkpoint: () => checkpointBrowserNote(saveInput),
+    checkpoint: () => {
+      if (session && !isReadOnly)
+        checkpointBrowserDocument(noteId, session, 'markdown');
+    },
     capture: captureSave,
     delayMs: () => saveDebounceMs,
     onError: (error) => {
@@ -454,7 +455,7 @@
     return {
       id: noteId,
       body: session.markdown(),
-      yrs_state: Array.from(session.encodeUpdate()),
+      yrs_state: session.encodeUpdate(),
       ...(storedRevision.id === noteId && storedRevision.revision !== undefined
         ? { base_revision: storedRevision.revision }
         : {})
@@ -470,7 +471,7 @@
     const here = tree.notesById[input.id];
     readLeadingHeading(input.body);
     return async () => {
-      let saved: Note;
+      let saved: SavedNote;
       try {
         saved = await apiSaveNote(input, acknowledge.token);
       } catch (err) {
@@ -486,12 +487,8 @@
         return;
       }
       if (noteId === saved.id && storedRevision.id === saved.id) {
-        const sent = input.yrs_state;
-        if (
-          saved.yrs_state.length !== sent.length ||
-          saved.yrs_state.some((byte, i) => byte !== sent[i])
-        )
-          applyStored(saved.yrs_state);
+        // Present only when storage merged in what the editor lacks.
+        if (saved.yrs_state) applyStored(saved.yrs_state);
         storedRevision = { id: saved.id, revision: saved.revision };
       }
       acknowledge();

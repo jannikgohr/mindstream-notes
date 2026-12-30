@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs';
+import initFolio from 'folio-codemirror/wasm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
+import { createFolioSession } from '$lib/editor/folio/session';
 import type { BrowserStorageClient } from './client';
 import { checkpointBrowserDocument } from './document-recovery';
 import { vaultNamespace } from './namespace';
@@ -350,5 +353,59 @@ describe('drafts of an open document', () => {
     localStorage.setItem(names.log + 'stray:0', 'AA==');
     await recoverBrowserNotes(storage(stored).connection);
     expect(logKeys()).toEqual([]);
+  });
+});
+
+describe('drafts of an open Folio note', () => {
+  it('has every edit in storage, replayed as Folio reads it', async () => {
+    await initFolio({
+      module_or_path: readFileSync(
+        'node_modules/folio-codemirror/wasm/folio_web_bg.wasm'
+      )
+    });
+    const folio = (state: Uint8Array) =>
+      createFolioSession({
+        parent: document.body.appendChild(document.createElement('div')),
+        state,
+        markdown: 'Saved.\n'
+      });
+    const editor = await folio(new Uint8Array());
+    const note = {
+      id: 'note',
+      body: 'Saved.\n',
+      yrs_state: Array.from(editor.encodeUpdate()),
+      trashed: false
+    };
+    rememberBrowserNote(note);
+    editor.view.dispatch({
+      changes: { from: 0, insert: 'Typed. ' },
+      userEvent: 'input'
+    });
+    checkpointBrowserDocument('note', editor, 'markdown');
+    editor.view.dispatch({
+      changes: { from: 0, insert: 'More. ' },
+      userEvent: 'input'
+    });
+    editor.destroy();
+
+    const saves: { yrs_state: number[] }[] = [];
+    const request = vi.fn(async (method: string, args: unknown) => {
+      if (method === 'receipt') return null;
+      const { command, args: operation } = args as {
+        command: string;
+        args: { input: (typeof saves)[number] };
+      };
+      if (command === 'render_markdown_state') return 'rendered';
+      if (command === 'load_note') return note;
+      saves.push(operation.input);
+      return { id: 'note', body: 'rendered' };
+    });
+    await recoverBrowserNotes({ request } as unknown as Pick<
+      BrowserStorageClient,
+      'request'
+    >);
+    const recovered = await folio(Uint8Array.from(saves[0].yrs_state));
+    expect(recovered.markdown()).toBe('More. Typed. Saved.\n');
+    recovered.destroy();
   });
 });
