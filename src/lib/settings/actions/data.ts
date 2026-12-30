@@ -45,6 +45,7 @@ import {
   showRestoreReadyResult
 } from '$lib/components/export-result-dialog.svelte';
 import { openImportDialog } from '$lib/components/import-notes-dialog.svelte';
+import { refusedWhileArriving } from '$lib/sync/trash-while-arriving';
 import { tUi, tUiCount, tUiFormat } from '../i18n.svelte';
 import { toErrorMessage } from '$lib/api/errors';
 
@@ -113,7 +114,7 @@ export const DATA_ACTIONS: Record<string, () => void | Promise<void>> = {
       confirmLabel: tUi('data.emptyTrash.confirm.button'),
       destructive: true
     });
-    if (!ok) return;
+    if (!ok || (await refusedWhileArriving())) return;
     try {
       // Routes through the store so the file tree refetches and any
       // open Trash view rerenders. Same transactional purge as a

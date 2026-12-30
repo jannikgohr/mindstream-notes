@@ -110,6 +110,12 @@ class PullProgress {
     return () => behind && this.#ended === ended;
   }
 
+  /** The sync that runs brings folders or notes, and more may follow. A
+   *  window that opened in the middle of it knows only this much. */
+  get arriving(): boolean {
+    return this.#brought;
+  }
+
   /** The last sync went through, and this window has heard all it says. False
    *  when it was already running as this window opened. */
   get caughtUp(): boolean {

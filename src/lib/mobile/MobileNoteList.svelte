@@ -96,6 +96,7 @@
   } from '$lib/components/file-tree-actions';
   import { alert, confirm } from '$lib/components/confirm-dialog.svelte';
   import { pullProgress } from '$lib/sync/pull-progress.svelte';
+  import { refusedWhileArriving } from '$lib/sync/trash-while-arriving';
   import PullFailed from '$lib/sync/PullFailed.svelte';
   import { waitSign } from '$lib/wait-sign.svelte';
   import MoveToSheet, { type MoveTarget } from './MoveToSheet.svelte';
@@ -729,6 +730,7 @@
     ) {
       return;
     }
+    if (await refusedWhileArriving(notes)) return;
 
     emptyTrashPending = true;
     try {

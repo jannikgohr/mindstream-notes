@@ -826,6 +826,8 @@
     "sync.pull.soFar.other": "{count} so far",
     "sync.pull.failed": "Couldn't get your notes from the server yet.",
     "sync.wait": "Waiting for the current sync to finish.",
+    "sync.arriving.title": "Notes are still arriving",
+    "sync.arriving.trash": "A folder in the trash may still be missing some of its notes. Delete it when the sync has finished.",
     "fileTree.purge.running": "Deleting for good…",
     "fileTree.purge.failed": "Couldn't delete: {error}",
     "sharing.stop.running": "Stopping sharing…",

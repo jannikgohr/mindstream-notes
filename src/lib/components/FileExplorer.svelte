@@ -155,6 +155,7 @@
     folderProblemsLabel
   } from '$lib/notifications/problems';
   import { pullProgress, pullSign } from '$lib/sync/pull-progress.svelte';
+  import { refusedWhileArriving } from '$lib/sync/trash-while-arriving';
   import PullFailed from '$lib/sync/PullFailed.svelte';
   import PullStatus from '$lib/sync/PullStatus.svelte';
   import { waitSign } from '$lib/wait-sign.svelte';
@@ -715,6 +716,7 @@
         destructive: true
       })
     ) {
+      if (await refusedWhileArriving(notes)) return;
       emptyTrashPending = true;
       try {
         const removed = await withProgressToast(

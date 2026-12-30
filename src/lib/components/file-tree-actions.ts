@@ -29,6 +29,7 @@ import {
   itemSharedRootId
 } from '$lib/stores/note-source.svelte';
 import { pullProgress } from '$lib/sync/pull-progress.svelte';
+import { refusedWhileArriving } from '$lib/sync/trash-while-arriving';
 import { shortName } from '$lib/utils';
 
 // An item is editable in the Shared view only inside a share received at
@@ -128,8 +129,9 @@ async function runOnce(
 }
 
 /** Delete items in the trash for good, once the user has confirmed it.
- *  `false` when it failed, which the user has been told. */
-export function purgeItems(items: TreeItemRef[]): Promise<boolean> {
+ *  `false` when it failed or can't be done yet, which the user has been told. */
+export async function purgeItems(items: TreeItemRef[]): Promise<boolean> {
+  if (await refusedWhileArriving(items)) return false;
   return runOnce(
     `purge:${items.map((item) => item.id).join()}`,
     tUi('fileTree.purge.running'),

@@ -30,7 +30,7 @@ import {
 } from '$lib/plugins/registry.svelte';
 import { takesNewNoteCursor } from '$lib/editor/new-note-focus';
 import { clearTagFilter, toggleTagFilter } from '$lib/stores/tag-filter.svelte';
-import { confirm } from './confirm-dialog.svelte';
+import { alert, confirm } from './confirm-dialog.svelte';
 import { toasts } from './toast.svelte';
 import { FILE_TREE_TOOLBAR_STORAGE_KEY } from './file-tree-toolbar-preferences';
 import FileExplorer from './FileExplorer.svelte';
@@ -58,7 +58,10 @@ vi.mock('$lib/api/tree-batch', async (importOriginal) => ({
     removed: { collections: [], notes: [] }
   }))
 }));
-vi.mock('./confirm-dialog.svelte', () => ({ confirm: vi.fn() }));
+vi.mock('./confirm-dialog.svelte', () => ({
+  alert: vi.fn(),
+  confirm: vi.fn()
+}));
 vi.mock('$lib/stores/tree.svelte', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/stores/tree.svelte')>()),
   createNoteIn: vi.fn(),
@@ -189,6 +192,29 @@ describe('FileExplorer Trash view', () => {
     await tick();
     const button = screen.getByRole('button', { name: 'Empty trash' });
     expect((button as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('is not emptied while notes arrive', async () => {
+    vi.mocked(trashCounts).mockResolvedValue({ notes: 1, folders: 1 });
+    vi.mocked(confirm).mockResolvedValue(true);
+    seed(
+      [folder('Half here', null, { trashed: true, space_id: 'vault' })],
+      [note('First', 'Half here', { space_id: 'vault' })]
+    );
+    render(FileExplorer, { props: { source: 'trash', onOpenNote: () => {} } });
+    await vi.mocked(trashCounts).mock.results[0]?.value;
+    await tick();
+    pullProgress.running(true);
+    pullProgress.brought();
+    try {
+      await fireEvent.click(
+        screen.getByRole('button', { name: 'Empty trash' })
+      );
+      await vi.waitFor(() => expect(alert).toHaveBeenCalledOnce());
+      expect(emptyTrash).not.toHaveBeenCalled();
+    } finally {
+      pullProgress.running(false);
+    }
   });
 
   it('empties only the notes a tag filter shows', async () => {
