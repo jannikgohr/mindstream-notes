@@ -168,6 +168,13 @@ export class ExcalidrawFileStore {
     }
   }
 
+  /** Whether the file is stored, on its way, or waits for another try. */
+  has(fileId: string): boolean {
+    return [this.refs, this.uploading, this.failed].some((files) =>
+      files.has(fileId)
+    );
+  }
+
   /** References for the files a scene currently uses, skipping any whose
    *  upload hasn't landed yet. */
   refsFor(fileIds: Iterable<string>): Record<string, PersistedFileRef> {
@@ -218,7 +225,8 @@ export class ExcalidrawFileStore {
     );
   }
 
-  private start(fileId: string, file: BinaryFileData): Promise<void> {
+  /** Store the file. After `destroy` its reference goes to `storeLate`. */
+  start(fileId: string, file: BinaryFileData): Promise<void> {
     const running = this.uploading.get(fileId);
     if (running) return running;
     const landed = this.upload(fileId, file).finally(() =>

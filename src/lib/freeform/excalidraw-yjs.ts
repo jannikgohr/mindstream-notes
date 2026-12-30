@@ -29,6 +29,7 @@
 import './asset-path';
 import { listen, TauriEventName } from '$lib/api/events';
 import { loadNote, saveNote } from '$lib/api/notes';
+import { trackLateWrite } from '$lib/notes/pending-saves';
 import { currentNoteId } from '$lib/notes/replaced-ids';
 import { markNoteSaved } from '$lib/stores/tree.svelte';
 import * as Y from 'yjs';
@@ -44,8 +45,12 @@ import {
   type PersistedFileRef
 } from './excalidraw-files';
 import { withoutGeneratedHtml } from './embed-policy';
+import { pictureBounds, readPicture } from './pasted-picture';
 import { inIndexOrder, reconcileElements } from './excalidraw-room-client';
-import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
+import type {
+  ExcalidrawElement,
+  ExcalidrawImageElement
+} from '@excalidraw/excalidraw/element/types';
 import { CaptureUpdateAction } from '@excalidraw/excalidraw';
 
 const YJS_META_KEY = 'excalidraw:scene';
@@ -95,7 +100,17 @@ export interface BindHandle {
   /** Tries the images again that could not be stored. Throws if one of them
    *  still cannot be. */
   storeFailedImages(): Promise<void>;
+  /** Takes the file of a picture that Excalidraw starts to insert. It reads
+   *  the file for a while, and the drawing can close before it is done. */
+  pictureComing(file: File): void;
   destroy(): void;
+}
+
+/** A picture Excalidraw is reading. It fills in `element`, a placeholder. */
+interface ComingPicture {
+  file: File;
+  element: ExcalidrawImageElement;
+  view: { height: number; zoom: number };
 }
 
 function metaMap(yDoc: Y.Doc): Y.Map<unknown> {
@@ -415,11 +430,13 @@ export function replaceSceneInYDoc(
   );
 }
 
-/** Names an image in the stored drawing. Its editor is gone. */
+/** Names an image in the stored drawing. Its editor is gone. `shownBy` is the
+ *  element to show it, if the editor had yet to fill that in. */
 async function addStoredFile(
   noteId: string,
   fileId: string,
-  ref: PersistedFileRef
+  ref: PersistedFileRef,
+  shownBy?: ExcalidrawImageElement
 ): Promise<void> {
   const id = currentNoteId(noteId);
   const note = await loadNote(id);
@@ -430,6 +447,14 @@ async function addStoredFile(
     // An image that an old version stored inline is still there.
     if (filesMap(yDoc).has(fileId)) return;
     filesMap(yDoc).set(fileId, cloneJson(ref));
+    if (shownBy) {
+      const stored = elementsMap(yDoc).get(shownBy.id);
+      if (stored?.isDeleted) return;
+      // One that the drawing never held comes last, whatever index it had.
+      const index = stored?.index ?? null;
+      const element = newerThan({ ...shownBy, index }, stored);
+      elementsMap(yDoc).set(shownBy.id, cloneJson(element));
+    }
     await saveNote({
       id,
       yrs_state: Y.encodeStateAsUpdate(yDoc),
@@ -450,6 +475,9 @@ export function bindExcalidrawToLocalYDoc({
 }: BindOptions): BindHandle {
   let applyingRemote = false;
   let destroyed = false;
+  const comingPictures = new Set<ComingPicture>();
+  /** By fileId the elements that this window's canvas never got to fill in. */
+  const lateElements = new Map<string, ExcalidrawImageElement>();
   // An upload finishing is a reason to write again: the scene didn't change,
   // but we can now record where the bytes went. That write skips the
   // throttle: until it lands, nothing a reload could recover holds it.
@@ -461,7 +489,8 @@ export function bindExcalidrawToLocalYDoc({
       [...elementsMap(yDoc).values()].some(
         (el) => el.type === 'image' && el.fileId === fileId && !el.isDeleted
       ),
-    storeLate: (fileId, ref) => addStoredFile(noteId, fileId, ref),
+    storeLate: (fileId, ref) =>
+      addStoredFile(noteId, fileId, ref, lateElements.get(fileId)),
     onRefsChanged: () => {
       if (destroyed) return;
       pending = {
@@ -608,6 +637,54 @@ export function bindExcalidrawToLocalYDoc({
     // half-uploaded scene still triggers a follow-up flush.
     if (fileStore.hasAllRefs(files)) captureFiles(files);
     lastKnownApp = sanitizeAppState(appState);
+    for (const picture of comingPictures) {
+      // Undo and deleting put a new object in the place of an element.
+      const shown = elements.find(({ id }) => id === picture.element.id);
+      if (shown?.type !== 'image') continue;
+      if (shown.isDeleted || (shown.fileId && fileStore.has(shown.fileId)))
+        comingPictures.delete(picture);
+    }
+  }
+
+  function pictureComing(file: File): void {
+    const { pendingImageElementId, height, zoom } = api.getAppState();
+    const known = new Set([...comingPictures].map((it) => it.element.id));
+    // The one just added. In a frame it is not the last one in the order.
+    let element: ExcalidrawImageElement | undefined;
+    for (const el of api.getSceneElementsIncludingDeleted()) {
+      if (el.type !== 'image' || el.fileId || el.isDeleted) continue;
+      if (known.has(el.id) || el.updated < (element?.updated ?? 0)) continue;
+      element = el;
+    }
+    // The image tool has the file read before the picture has a place.
+    if (!element || element.id === pendingImageElementId) return;
+    const picture = { file, element, view: { height, zoom: zoom.value } };
+    if (destroyed) storeAfterClose(picture);
+    else comingPictures.add(picture);
+  }
+
+  function storeAfterClose({ file, element, view }: ComingPicture): void {
+    const stored = readPicture(file).then(
+      ({ dataURL, mimeType, ...size }) => {
+        if (element.isDeleted) return;
+        const fileId = crypto.randomUUID() as BinaryFileData['id'];
+        lateElements.set(fileId, {
+          ...element,
+          ...pictureBounds(element, size, view),
+          fileId
+        });
+        return fileStore.start(fileId, {
+          id: fileId,
+          dataURL,
+          mimeType: mimeType as BinaryFileData['mimeType'],
+          created: Date.now()
+        });
+      },
+      (error: unknown) =>
+        console.warn('[freeform] cannot read a pasted picture:', error)
+    );
+    trackLateWrite(noteId, stored);
+    onUpload?.(stored);
   }
 
   function scheduleFlush(): void {
@@ -756,6 +833,7 @@ export function bindExcalidrawToLocalYDoc({
   return {
     flush,
     storeFailedImages: () => fileStore.storeFailed(),
+    pictureComing,
     destroy() {
       if (destroyed) return;
       flush();
@@ -765,6 +843,7 @@ export function bindExcalidrawToLocalYDoc({
       unlistenEditor();
       void unlistenSync.then((off) => off());
       fileStore.destroy();
+      comingPictures.forEach(storeAfterClose);
       metaMap(yDoc).unobserveDeep(observer);
       elementsMap(yDoc).unobserveDeep(observer);
       filesMap(yDoc).unobserveDeep(observer);

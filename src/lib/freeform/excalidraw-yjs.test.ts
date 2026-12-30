@@ -14,6 +14,7 @@ const {
   saveNote,
   reportClosedUnsaved,
   ImageNotStored,
+  readPicture,
   synced
 } = vi.hoisted(() => ({
   uploadDrawingAsset: vi.fn(),
@@ -26,6 +27,7 @@ const {
       super(String(cause), { cause });
     }
   },
+  readPicture: vi.fn(),
   synced: { with: (_: { assets_pulled_ids: string[] }) => {} }
 }));
 vi.mock('$lib/api/assets', () => ({ uploadDrawingAsset, fetchDrawingAsset }));
@@ -33,6 +35,10 @@ vi.mock('$lib/api/notes', () => ({ loadNote, saveNote }));
 vi.mock('$lib/notes/save-failures.svelte', () => ({
   reportClosedUnsaved,
   ImageNotStored
+}));
+vi.mock('./pasted-picture', async (original) => ({
+  ...(await original<typeof import('./pasted-picture')>()),
+  readPicture
 }));
 vi.mock('$lib/stores/tree.svelte', () => ({ markNoteSaved: vi.fn() }));
 vi.mock('$lib/api/events', () => ({
@@ -60,6 +66,7 @@ afterEach(() => {
   loadNote.mockReset();
   saveNote.mockReset();
   reportClosedUnsaved.mockReset();
+  readPicture.mockReset();
   forgetReplacedNote('note');
   vi.restoreAllMocks();
 });
@@ -277,6 +284,199 @@ describe('the Excalidraw bridge', () => {
         expect(error).toBeInstanceOf(ImageNotStored);
         await expect(tryAgain()).rejects.toBeInstanceOf(ImageNotStored);
       });
+    });
+  });
+
+  describe('with a picture Excalidraw is still reading', () => {
+    const file = new File(['x'], 'picture.png', { type: 'image/png' });
+
+    function paste({
+      pendingImageElementId = null as string | null,
+      others = [] as object[]
+    } = {}) {
+      const placeholder = {
+        id: 'el',
+        updated: 5,
+        type: 'image',
+        fileId: null as string | null,
+        x: 100,
+        y: 100,
+        width: 100,
+        height: 100,
+        version: 1,
+        versionNonce: 1,
+        isDeleted: false
+      };
+      const elements = [
+        placeholder,
+        ...others
+      ] as unknown as ExcalidrawElement[];
+      const appState = {
+        pendingImageElementId,
+        height: 600,
+        zoom: { value: 1 }
+      } as unknown as AppState;
+      let changed!: (
+        elements: readonly ExcalidrawElement[],
+        appState: AppState,
+        files: BinaryFiles
+      ) => void;
+      const yDoc = new Y.Doc();
+      const onUpload = vi.fn<(landed: Promise<void>) => void>();
+      const bridge = bindExcalidrawToLocalYDoc({
+        yDoc,
+        noteId: 'note',
+        onUpload,
+        api: {
+          onChange: (listener: typeof changed) => {
+            changed = listener;
+            return () => {};
+          },
+          onPointerUp: () => () => {},
+          getSceneElementsIncludingDeleted: () => elements,
+          getAppState: () => appState,
+          getFiles: () => ({}),
+          updateScene: () => {},
+          addFiles: () => {}
+        } as unknown as ExcalidrawImperativeAPI
+      });
+      uploadDrawingAsset.mockResolvedValue({
+        id: 'asset',
+        mime_type: 'image/png'
+      });
+      readPicture.mockResolvedValue({
+        dataURL: 'data:image/png;base64,AAAA',
+        mimeType: 'image/png',
+        width: 800,
+        height: 400
+      });
+      return {
+        placeholder,
+        bridge,
+        onUpload,
+        change: (files: BinaryFiles, shown = elements) =>
+          changed(shown, appState, files),
+        holds(...stored: object[]) {
+          const doc = new Y.Doc();
+          for (const el of stored as ExcalidrawElement[])
+            doc.getMap('excalidraw:elements').set(el.id, el);
+          loadNote.mockResolvedValue({
+            id: 'note',
+            revision: 7,
+            yrs_state: Array.from(Y.encodeStateAsUpdate(doc))
+          });
+        }
+      };
+    }
+
+    function storedScene() {
+      const stored = new Y.Doc();
+      Y.applyUpdate(stored, saveNote.mock.calls[0][0].yrs_state);
+      return readSceneFromYDoc(stored);
+    }
+
+    it.each([true, false])(
+      'stores it when the drawing closes first, with its placeholder stored: %s',
+      async (known) => {
+        const { placeholder, bridge, onUpload, holds } = paste();
+        holds(...(known ? [placeholder] : []));
+        bridge.pictureComing(file);
+        bridge.destroy();
+        // What closes the app waits for this.
+        await onUpload.mock.calls[0][0];
+        const { elements, storedFiles } = storedScene();
+        const [[fileId, ref]] = Object.entries(storedFiles);
+        expect(ref).toMatchObject({ assetId: 'asset' });
+        expect(elements).toEqual([
+          expect.objectContaining({
+            id: 'el',
+            fileId,
+            x: -150,
+            y: 0,
+            width: 600,
+            height: 300,
+            version: 2
+          })
+        ]);
+      }
+    );
+
+    it('stores one that Excalidraw gets to only after the drawing closed', async () => {
+      const { bridge, onUpload, holds } = paste();
+      holds();
+      bridge.destroy();
+      bridge.pictureComing(file);
+      await onUpload.mock.calls[0][0];
+      expect(storedScene().elements).toHaveLength(1);
+    });
+
+    it('leaves it out if it was deleted meanwhile', async () => {
+      const { placeholder, bridge, holds } = paste();
+      holds({ ...placeholder, isDeleted: true });
+      bridge.pictureComing(file);
+      bridge.destroy();
+      await lateWritesSettled('note');
+      expect(loadNote).toHaveBeenCalled();
+      expect(saveNote).not.toHaveBeenCalled();
+    });
+
+    it('leaves it to Excalidraw while the drawing is open', async () => {
+      const { placeholder, bridge, onUpload, change, holds } = paste();
+      holds(placeholder);
+      bridge.pictureComing(file);
+      // Nothing that closes the app waits for Excalidraw.
+      expect(onUpload).not.toHaveBeenCalled();
+      placeholder.fileId = 'file';
+      change({
+        file: { id: 'file', dataURL: 'data:image/png;base64,AAAA' }
+      } as unknown as BinaryFiles);
+      bridge.destroy();
+      await onUpload.mock.calls[0][0];
+      expect(readPicture).not.toHaveBeenCalled();
+    });
+
+    it('forgets one that Undo removed, as a new object', () => {
+      const { placeholder, bridge, change } = paste();
+      bridge.pictureComing(file);
+      const removed = { ...placeholder, isDeleted: true, version: 2 };
+      change({}, [removed] as unknown as ExcalidrawElement[]);
+      bridge.destroy();
+      expect(readPicture).not.toHaveBeenCalled();
+    });
+
+    it('leaves out one that Excalidraw refused', async () => {
+      const { placeholder, bridge, onUpload, holds } = paste();
+      holds(placeholder);
+      bridge.pictureComing(file);
+      placeholder.isDeleted = true;
+      bridge.destroy();
+      await onUpload.mock.calls[0]?.[0];
+      expect(uploadDrawingAsset).not.toHaveBeenCalled();
+    });
+
+    it('takes the newest placeholder, wherever it is in the order', async () => {
+      const older = { type: 'image', fileId: null, version: 1 };
+      const { placeholder, bridge, onUpload, holds } = paste({
+        // Excalidraw puts a picture in a frame before that frame.
+        others: [
+          { ...older, id: 'refused', updated: 9, isDeleted: true },
+          { ...older, id: 'of a peer', updated: 1, isDeleted: false }
+        ]
+      });
+      holds(placeholder);
+      bridge.pictureComing(file);
+      bridge.destroy();
+      await onUpload.mock.calls[0][0];
+      expect(storedScene().elements).toEqual([
+        expect.objectContaining({ id: 'el', width: 600 })
+      ]);
+    });
+
+    it('does not take one that has no place yet', () => {
+      const { bridge } = paste({ pendingImageElementId: 'el' });
+      bridge.pictureComing(file);
+      bridge.destroy();
+      expect(readPicture).not.toHaveBeenCalled();
     });
   });
 
