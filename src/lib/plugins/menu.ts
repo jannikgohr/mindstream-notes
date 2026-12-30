@@ -18,6 +18,7 @@ import {
 } from './templates';
 import { isScriptedRuntime } from './types';
 import { pushToast } from '$lib/components/toast.svelte';
+import { cursorToNewNote } from '$lib/editor/new-note-focus';
 import { toErrorMessage } from '$lib/api/errors';
 import {
   createNoteFromUserTemplate,
@@ -56,13 +57,16 @@ export async function runPluginTemplate(
   parentId: string | null,
   title?: string
 ): Promise<void> {
+  const cursorTo = cursorToNewNote();
   try {
-    await createNoteFromPluginTemplate(
-      pluginId,
-      templateId,
-      parentId,
-      {},
-      title
+    cursorTo(
+      await createNoteFromPluginTemplate(
+        pluginId,
+        templateId,
+        parentId,
+        {},
+        title
+      )
     );
   } catch (err) {
     console.error(
@@ -173,16 +177,10 @@ export async function runTemplateEntry(
   entry: TemplateMenuEntry,
   parentId: string | null
 ): Promise<void> {
+  if (entry.kind === 'plugin')
+    return runPluginTemplate(entry.pluginId, entry.templateId, parentId);
   try {
-    if (entry.kind === 'plugin') {
-      await createNoteFromPluginTemplate(
-        entry.pluginId,
-        entry.templateId,
-        parentId
-      );
-    } else {
-      await createNoteFromUserTemplate(entry.noteId, parentId);
-    }
+    await createNoteFromUserTemplate(entry.noteId, parentId);
   } catch (err) {
     console.error('[templates] note creation failed', entry, err);
     pushToast(toErrorMessage(err), { variant: 'error' });

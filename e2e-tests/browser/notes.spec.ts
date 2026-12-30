@@ -30,6 +30,54 @@ test('creates a new note from the toolbar', async ({ page }) => {
   await expect(
     page.getByRole('button', { name: title, exact: true })
   ).toBeVisible();
+
+  // Enter leads on into the text.
+  const text = page
+    .getByRole('tabpanel', { name: title })
+    .locator('.ProseMirror');
+  await expect(text).toBeFocused();
+  await page.keyboard.type('First words');
+  await expect(text).toContainText('First words');
+});
+
+test('puts the cursor into a note made without asking for a name', async ({
+  page
+}) => {
+  await page.keyboard.press('ControlOrMeta+p');
+  const search = page.getByRole('dialog').getByRole('textbox');
+  await expect(search).toBeFocused();
+  await search.fill('New Markdown note');
+  await search.press('Enter');
+  const text = page
+    .getByRole('tabpanel', { name: 'Untitled' })
+    .locator('.ProseMirror');
+  await expect(text).toBeFocused();
+  await page.keyboard.type('First words');
+  await expect(text).toContainText('First words');
+});
+
+test('leaves the cursor where it went while a new note opens', async ({
+  page
+}) => {
+  await clickFileTreeCreateAction(page, 'New note');
+  const draft = page.getByRole('textbox', { name: 'New note' });
+  await draft.fill('Slow note');
+  const elsewhere = page.getByRole('button', { name: 'Welcome', exact: true });
+  // In one step, so the note cannot open in between.
+  await draft.evaluate(
+    (field, button) => {
+      field.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
+      );
+      (button as HTMLElement).focus();
+    },
+    await elsewhere.elementHandle()
+  );
+
+  await expect(
+    page.getByRole('tabpanel', { name: 'Slow note' }).locator('.ProseMirror')
+  ).toBeVisible();
+  await expect(elsewhere).toBeFocused();
 });
 
 test('creates a new folder from the toolbar', async ({ page }) => {

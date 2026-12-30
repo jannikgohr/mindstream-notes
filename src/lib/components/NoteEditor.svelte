@@ -2,6 +2,7 @@
   import { captureBrowserAcknowledgement } from '$lib/browser/recovery';
   import { checkpointBrowserDocument } from '$lib/browser/document-recovery';
   import { registerNoteOutline } from '$lib/stores/note-outline.svelte';
+  import { takesNewNoteCursor } from '$lib/editor/new-note-focus';
   import { createSaveScheduler } from '$lib/editor/save-scheduler';
   import { createCollabSession } from '$lib/editor/collab-session';
   import { onDestroy, onMount, tick } from 'svelte';
@@ -776,6 +777,7 @@
       localYDoc.on('update', yDocUpdateHandler);
       saveReady = true;
       mounted = true;
+      if (takesNewNoteCursor(noteId)) focusEditorEnd();
 
       const savedUndo = await retainedUndo;
       if (!host || !crepe) return;

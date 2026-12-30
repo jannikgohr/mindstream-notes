@@ -219,6 +219,9 @@ test.describe('plugin framework — bundled Templates plugin', () => {
     await expect(
       page.getByRole('tabpanel', { name: created }).getByText('Backlinks panel')
     ).toBeVisible();
+    await expect(
+      page.getByRole('tabpanel', { name: created }).locator('.ProseMirror')
+    ).toBeFocused();
   });
 
   test('the toolbar action opens the template menu and creates a note', async ({
@@ -274,6 +277,12 @@ test.describe('plugin framework — bundled Typst plugin', () => {
     await page.keyboard.press('Enter');
     const panel = page.getByRole('tabpanel', { name: 'Thesis' });
     await expect(panel.getByText('= Thesis')).toBeVisible();
+    // Enter led on to the end of the template's text.
+    await expect(panel.locator('.cm-content')).toBeFocused();
+    await page.keyboard.type(' First words.');
+    await expect(
+      panel.getByText('Start writing in Typst here. First words.')
+    ).toBeVisible();
     // This suite builds without the browser's Typst compiler. There is no
     // binary to install either, so the editor does not ask for one.
     await expect(panel.getByText(/wasn't found on PATH/)).toHaveCount(0);
@@ -289,7 +298,7 @@ test.describe('plugin framework — bundled Typst plugin', () => {
     const download = await pending;
     expect(download.suggestedFilename()).toBe('Thesis.typ');
     expect(await readFile((await download.path())!, 'utf8')).toBe(
-      '#set document(title: [Thesis])\n\n= Thesis\n\nStart writing in Typst here.'
+      '#set document(title: [Thesis])\n\n= Thesis\n\nStart writing in Typst here. First words.'
     );
   });
 });

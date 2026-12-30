@@ -468,7 +468,11 @@
     if (view) onInput(view.state.doc.toString());
   }
 
-  export function focus(): void {
+  export function focusEnd(): void {
+    view?.dispatch({
+      selection: { anchor: view.state.doc.length },
+      scrollIntoView: true
+    });
     view?.focus();
   }
 

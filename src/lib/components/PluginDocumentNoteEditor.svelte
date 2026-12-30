@@ -3,6 +3,7 @@
     checkpointBrowserNote,
     captureBrowserAcknowledgement
   } from '$lib/browser/recovery';
+  import { takesNewNoteCursor } from '$lib/editor/new-note-focus';
   import { createSaveScheduler } from '$lib/editor/save-scheduler';
   import { onDestroy, untrack } from 'svelte';
   import type { EditorView } from '@codemirror/view';
@@ -137,7 +138,7 @@
   let sourceEditor = $state<{
     setText: (text: string) => void;
     flush: () => void;
-    focus: () => void;
+    focusEnd: () => void;
     getView: () => EditorView | null;
   } | null>(null);
   let editorListener: EditorListener | null = null;
@@ -734,6 +735,10 @@
   }
 
   $effect(() => saveScheduler.subscribeSuspend());
+
+  $effect(() => {
+    if (sourceEditor && takesNewNoteCursor(noteId)) sourceEditor.focusEnd();
+  });
 
   const saveScheduler = createSaveScheduler({
     noteId: () => noteId,

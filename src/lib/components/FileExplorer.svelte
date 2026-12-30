@@ -34,6 +34,7 @@
     pluginTemplateDefaultTitle,
     pluginTemplateNoteKind
   } from '$lib/plugins/menu';
+  import { cursorToNewNote } from '$lib/editor/new-note-focus';
   import { createNoteFromPluginTemplate } from '$lib/plugins/templates';
   import { tooltip } from '$lib/actions/tooltip';
   import { Button } from '$lib/components/ui/button';
@@ -518,7 +519,7 @@
   function focusIsElsewhere(): boolean {
     return document.activeElement !== document.body;
   }
-  /** `left`: the user has clicked elsewhere, and a failure leaves them there. */
+  /** `left`: the user has clicked elsewhere, and stays there. */
   async function commitDraft(left = false) {
     if (!draft) return;
     const text = draft.text.trim();
@@ -530,18 +531,21 @@
     const { kind, parentId, template, favourite, share } = committed;
     draft = null;
     const noteKind = draftKindToNoteKind(kind);
+    const cursorTo = noteKind && !left ? cursorToNewNote() : undefined;
     let id: string;
     try {
       if (template) {
         // The template renderer creates the note (of its plugin note kind)
         // with the typed title and opens it per the plugin's open-on-create
         // setting.
-        await createNoteFromPluginTemplate(
-          template.pluginId,
-          template.templateId,
-          parentId,
-          {},
-          text
+        cursorTo?.(
+          await createNoteFromPluginTemplate(
+            template.pluginId,
+            template.templateId,
+            parentId,
+            {},
+            text
+          )
         );
         return;
       }
@@ -556,6 +560,7 @@
       return;
     }
     if (noteKind) {
+      cursorTo?.(id);
       if (favourite) {
         await setNoteFavourite(id, true).catch((err) =>
           toastNameFailure('fileTree.favouriteFailed', text, err)

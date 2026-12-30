@@ -28,6 +28,7 @@ import {
   registerPlugin,
   resetPluginRegistry
 } from '$lib/plugins/registry.svelte';
+import { takesNewNoteCursor } from '$lib/editor/new-note-focus';
 import { clearTagFilter, toggleTagFilter } from '$lib/stores/tag-filter.svelte';
 import { confirm } from './confirm-dialog.svelte';
 import { toasts } from './toast.svelte';
@@ -370,6 +371,21 @@ describe('FileExplorer when something fails', () => {
     await waitFor(() => expect(document.activeElement).toBe(again));
     await fireEvent.keyDown(again, { key: 'Enter' });
     await waitFor(() => expect(createNoteIn).toHaveBeenCalledTimes(2));
+  });
+
+  it('sends the cursor to the text of a note named with Enter', async () => {
+    vi.mocked(createNoteIn).mockResolvedValue('n9');
+    const onOpenNote = vi.fn();
+    cleanup();
+    render(FileExplorer, { props: { source: 'home', onOpenNote } });
+    await fireEvent.keyDown(await typeNewNote('Trip'), { key: 'Enter' });
+    await waitFor(() => expect(onOpenNote).toHaveBeenCalledWith('n9'));
+    expect(takesNewNoteCursor('n9')).toBe(true);
+
+    onOpenNote.mockClear();
+    await fireEvent.blur(await typeNewNote('Trip'));
+    await waitFor(() => expect(onOpenNote).toHaveBeenCalledWith('n9'));
+    expect(takesNewNoteCursor('n9')).toBe(false);
   });
 
   it('leaves the focus where the user went when the field comes back', async () => {

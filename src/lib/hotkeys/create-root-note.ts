@@ -1,4 +1,5 @@
 import { toastNameFailure } from '$lib/account/refusal';
+import { cursorToNewNote } from '$lib/editor/new-note-focus';
 import { requestOpenNote } from '$lib/stores/open-note-intent.svelte';
 import { createNoteIn } from '$lib/stores/tree.svelte';
 import { tUi } from '$lib/settings/i18n.svelte';
@@ -20,8 +21,11 @@ function rootNoteTitle(kind: RootNoteKind): string {
 
 export async function createRootNote(kind: RootNoteKind) {
   const title = rootNoteTitle(kind);
+  const cursorTo = cursorToNewNote();
   try {
-    requestOpenNote(await createNoteIn(null, title, kind));
+    const id = await createNoteIn(null, title, kind);
+    cursorTo(id);
+    requestOpenNote(id);
   } catch (err) {
     console.error('[hotkeys] creating a note failed', kind, err);
     toastNameFailure('fileTree.createFailed', title, err);

@@ -31,6 +31,7 @@
 
 import { loadNote } from '$lib/api/notes';
 import type { NoteKind } from '$lib/api';
+import { cursorToNewNote } from '$lib/editor/new-note-focus';
 import { flushPendingEditorSaves } from '$lib/editor/suspend-flush';
 import { runPluginScript } from '$lib/plugins/run-script';
 import { createNoteIn, tree } from '$lib/stores/tree.svelte';
@@ -200,6 +201,8 @@ export async function createNoteFromNote(
   opts: { open?: boolean } = {},
   now: Date = new Date()
 ): Promise<string> {
+  const open = opts.open ?? true;
+  const cursorTo = open ? cursorToNewNote() : undefined;
   const { title, body } = await renderUserTemplate(sourceNoteId, now);
   const noteKind = (tree.notesById[sourceNoteId]?.note_kind ??
     'markdown') as NoteKind;
@@ -212,7 +215,8 @@ export async function createNoteFromNote(
     undefined,
     sourceNoteId
   );
-  if (opts.open ?? true) requestOpenNote(id);
+  cursorTo?.(id);
+  if (open) requestOpenNote(id);
   return id;
 }
 
