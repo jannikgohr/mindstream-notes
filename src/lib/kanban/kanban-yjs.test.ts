@@ -422,6 +422,67 @@ describe('kanban-yjs lists stored twice', () => {
     expect(readBoardFromYDoc(loaded).columns[0]).toEqual(todo);
   });
 
+  // Which value was changed is read from how Yjs keeps it, so that has to be
+  // the same however a device got the board.
+  it('shows the same after any order of updates and after a reload', () => {
+    const collapse = (doc: Y.Doc, id: string, collapsed?: boolean) =>
+      updateColumnInYDoc(doc, id, { collapsed });
+    const recorded = (change: (doc: Y.Doc) => void) => {
+      const made: Uint8Array[] = [];
+      const record = (update: Uint8Array) => made.push(update);
+      const run = (doc: Y.Doc) => {
+        record(Y.encodeStateAsUpdate(doc));
+        doc.on('update', record);
+        change(doc);
+        doc.off('update', record);
+      };
+      return { made, run };
+    };
+    const first = recorded((doc) => {
+      rename(doc);
+      updateColumnInYDoc(doc, 'todo', { label: 'Ideas' });
+      collapse(doc, 'doing', true);
+      collapse(doc, 'doing');
+      collapse(doc, 'doing', true);
+      collapse(doc, 'doing');
+    });
+    const second = recorded((doc) => {
+      moveColumnInYDoc(doc, 'todo', null);
+      collapse(doc, 'doing', true);
+      updateColumnInYDoc(doc, 'done', { label: 'Shipped' });
+    });
+    openedApart(first.run, second.run);
+
+    const reload = (doc: Y.Doc) => {
+      const loaded = new Y.Doc();
+      Y.applyUpdate(loaded, Y.encodeStateAsUpdate(doc));
+      return loaded;
+    };
+    for (const updates of [
+      [...first.made, ...second.made],
+      [...second.made, ...first.made],
+      [...first.made, ...second.made].reverse()
+    ])
+      for (const everyTime of [false, true]) {
+        let doc = new Y.Doc();
+        for (const update of updates) {
+          Y.applyUpdate(doc, update);
+          if (everyTime) doc = reload(doc);
+        }
+        for (const board of [doc, reload(doc)])
+          expect(
+            readBoardFromYDoc(board).columns.map((column) => [
+              column.label,
+              column.collapsed
+            ])
+          ).toEqual([
+            [names[1], undefined],
+            ['Shipped', undefined],
+            ['Ideas', undefined]
+          ]);
+      }
+  });
+
   it('renames, moves and deletes both', () => {
     const { one, two, sync } = openedApart(() => {});
     rename(one);
