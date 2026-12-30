@@ -138,14 +138,14 @@ const sameLines = (a: string[], b: string[]) =>
   a.length === b.length && a.every((line, i) => line === b[i]);
 
 /** Lines `start` to `end` of the base, and what one side has in their place. */
-interface Hunk {
+export interface Hunk {
   start: number;
   end: number;
   lines: string[];
 }
 
 /** What `changed` did to `base`, as the runs of lines it replaced. */
-function hunks(base: string[], changed: string[]): Hunk[] {
+export function hunks(base: string[], changed: string[]): Hunk[] {
   const pairs = pairLines(base, changed);
   const found: Hunk[] = [];
   let at = 0;
