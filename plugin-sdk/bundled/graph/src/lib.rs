@@ -136,6 +136,23 @@ impl Graph<'_> {
             .iter()
             .filter(|note| self.found(note, &search) || centre == Some(note.id.as_str()))
             .collect();
+        // One step from the open note are its own tags, one step from a clicked
+        // tag is no other tag. Further out, links the plugin does not know may
+        // lead to any tag.
+        let near: Option<Vec<&str>> = match centre {
+            Some(centre) if local && self.depth() == 1 => {
+                Some(match centre.strip_prefix(TAG_PREFIX) {
+                    Some(tag) => vec![tag],
+                    None => shown
+                        .iter()
+                        .filter(|note| note.id == centre)
+                        .flat_map(|note| note.tags.iter().map(String::as_str))
+                        .collect(),
+                })
+            }
+            _ => None,
+        };
+        let drawn = |tag: &&str| near.as_ref().is_none_or(|near| near.contains(tag));
         let mut out = String::with_capacity(shown.len() * 128);
         out.push_str(r#"{"state":"#);
         out.push_str(&state(focus).to_string());
@@ -154,7 +171,7 @@ impl Graph<'_> {
             }
             out.push('}');
             if tags {
-                tag_names.extend(note.tags.iter().map(String::as_str));
+                tag_names.extend(note.tags.iter().map(String::as_str).filter(drawn));
             }
         }
         // A tag comes from a shown note, so it always follows a node.
@@ -170,7 +187,7 @@ impl Graph<'_> {
         let mut first = true;
         if tags {
             for note in &shown {
-                for tag in &note.tags {
+                for tag in note.tags.iter().map(String::as_str).filter(drawn) {
                     if !first {
                         out.push(',');
                     }

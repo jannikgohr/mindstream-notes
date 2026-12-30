@@ -53,6 +53,8 @@ import {
   setPluginEnabled
 } from './registry.svelte';
 import { browserNativeToolStatus, runPluginScript } from './run-script';
+import { indexGraph } from './schema-graph';
+import type { ViewNode } from './view-schema';
 import { tree as liveTree } from '$lib/stores/tree.svelte';
 
 // The real store; the rows here carry only the fields the host reads.
@@ -236,6 +238,56 @@ describe('Templates', () => {
     await expect(
       runPluginScript(TEMPLATES, 'newFromTemplate', {})
     ).rejects.toThrow(`plugin ${TEMPLATES} is not enabled`);
+  });
+});
+
+describe('Graph', () => {
+  const GRAPH = 'com.mindstream.graph';
+  type Graph = Extract<ViewNode, { type: 'graph' }>;
+  async function local(depth: number, focus?: string) {
+    settings[`plugins.${GRAPH}.depth`] = depth;
+    const { view } = (await runPluginScript(GRAPH, 'render', {
+      activeNoteId: 'a',
+      state: focus ? { focus } : null
+    })) as { view: { children: Graph[] } };
+    return view.children[0];
+  }
+  const tagsOf = (graph: Graph) =>
+    graph.nodes.map((n) => n.id).filter((id) => id.startsWith('tag:'));
+
+  beforeEach(() => {
+    settings[`plugins.${GRAPH}.color-by`] = 'tag';
+    tree.notesById = {
+      a: note('a', 'Alpha', { tags: ['x', 'y'] }),
+      b: note('b', 'Beta', { tags: ['x', 'z'] }),
+      c: note('c', 'Gamma', { tags: ['z'] }),
+      d: note('d', 'Delta', { tags: ['w'] })
+    };
+  });
+
+  it('names only the tags one step from the open note', async () => {
+    expect(tagsOf(await local(1))).toEqual(['tag:x', 'tag:y']);
+    expect(tagsOf(await local(1, 'tag:z'))).toEqual(['tag:z']);
+    expect(tagsOf(await local(2))).toHaveLength(4);
+  });
+
+  it.each([
+    ['the open note', undefined, ''],
+    ['a clicked tag', 'tag:z', ''],
+    ['the open note, searched by a tag', undefined, 'z']
+  ])('draws the same around %s without the others', async (_, focus, query) => {
+    settings[`plugins.${GRAPH}.search`] = query;
+    // The notes linked to the open one share a tag it does not have.
+    const outgoing = new Map([
+      ['a', ['b', 'c']],
+      ['d', ['b']]
+    ]);
+    const every = await local(2, focus);
+    const near = await local(1, focus);
+    expect(tagsOf(near).length).toBeLessThan(tagsOf(every).length);
+    expect(indexGraph(near, outgoing)).toEqual(
+      indexGraph({ ...every, depth: 1 }, outgoing)
+    );
   });
 });
 
