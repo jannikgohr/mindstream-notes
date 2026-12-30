@@ -22,6 +22,8 @@ import {
   installMobileHistoryNav,
   isFavourite,
   isMobileBatchSelected,
+  listKey,
+  listPlaces,
   mobileBatchSelection,
   mobileBatchKey,
   mobileState,
@@ -264,6 +266,21 @@ describe('history navigation', () => {
     window.dispatchEvent(new PopStateEvent('popstate'));
     expect(mobileState.view).toBe('home');
     expect(mobileState.currentFolderId).toBeNull();
+    cleanup();
+  });
+
+  it('keeps the place of a list for back, not for opening it again', () => {
+    const place = { view: '', scrollTop: 900, keys: [], offset: 0 };
+    const cleanup = installMobileHistoryNav();
+    listPlaces.set(listKey('home', null), place);
+    setCurrentFolder('f1');
+    listPlaces.set(listKey('home', 'f1'), place);
+    navigateToEditor('n1');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(listPlaces.size).toBe(2);
+    setCurrentFolder('f1');
+    expect([...listPlaces.keys()]).toEqual([listKey('home', null)]);
     cleanup();
   });
 

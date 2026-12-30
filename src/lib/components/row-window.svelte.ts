@@ -8,7 +8,7 @@
  * for its lines of `columns` rows each; a list is a grid of one column.
  */
 
-import { untrack } from 'svelte';
+import { tick, untrack } from 'svelte';
 import type { TreeNode } from '$lib/api';
 import { nodeKey, type SelectionKey } from './file-explorer-helpers';
 
@@ -51,6 +51,16 @@ export const drawnKey = (item: TreeNode | RowGap) =>
 /** The window moves this many lines at a time. */
 const STEP = 8;
 
+/** Where a list was scrolled to. */
+export interface ListPlace {
+  view: string;
+  scrollTop: number;
+  /** The rows in view. None at the very top, above the first row. */
+  keys: string[];
+  /** How much of the first line in view was above the edge. */
+  offset: number;
+}
+
 interface Options {
   scroller: () => HTMLElement | null;
   rows: () => RowList<string>;
@@ -60,9 +70,17 @@ interface Options {
   /** Rows to draw wherever they are: removing one would lose its focus, its
    *  input or its drag. */
   keep?: () => (string | null | undefined)[];
+  /** Opens each list at the place kept for it, or at its top. */
+  places?: {
+    kept: Map<string, ListPlace>;
+    /** The list shown, as its key in `kept`. */
+    list: () => string;
+    /** A row that may have moved on its own, so its place says nothing. */
+    ignore?: () => string | null;
+  };
 }
 
-export function rowWindow({ scroller, rows, view, keep }: Options) {
+export function rowWindow({ scroller, rows, view, keep, places }: Options) {
   let columns = $state(1);
   // From the top of one line to the top of the next.
   let pitch = $state(28);
@@ -78,6 +96,9 @@ export function rowWindow({ scroller, rows, view, keep }: Options) {
     view: string;
     scrollTop: number;
   }>({ line: 0, view: '', scrollTop: 0 });
+
+  // The list at its place. Another one is shown until it is brought there.
+  let placed: string | null = null;
 
   const top = $derived.by(() => {
     if (edge.key === undefined || edge.view !== view()) return edge.line;
@@ -126,12 +147,55 @@ export function rowWindow({ scroller, rows, view, keep }: Options) {
       view: view(),
       scrollTop: el.scrollTop
     };
+    if (!places || placed !== places.list()) return;
+    const start = line * columns;
+    places.kept.set(placed, {
+      view: edge.view,
+      scrollTop: edge.scrollTop,
+      keys: past > 0 ? rows().keys.slice(start, start + inView * columns) : [],
+      offset: past - line * pitch
+    });
+  }
+
+  /** Brings the list just opened to the place kept for it. */
+  function open(list: string, place: ListPlace | undefined) {
+    const el = scroller();
+    const row = el?.querySelector('[data-row]')?.getBoundingClientRect();
+    if (!el || !row?.height || placed === list || places?.list() !== list)
+      return;
+    placed = list;
+    let scrollTop = 0;
+    if (place?.view === view()) {
+      scrollTop = place.scrollTop;
+      const { indexOf } = rows();
+      const ignored = places.ignore?.();
+      const at = place.keys.findIndex(
+        (key) => key !== ignored && indexOf.has(key)
+      );
+      if (at !== -1) {
+        const lines = lineOf(indexOf.get(place.keys[at])!) - lineOf(at);
+        const firstRow =
+          row.top - el.getBoundingClientRect().top + el.scrollTop;
+        scrollTop = firstRow + lines * pitch + place.offset;
+      }
+    }
+    el.scrollTop = scrollTop;
+    measure();
   }
 
   /** Keeps the rows in view in view after some above them came or went. */
   function settle() {
     const el = scroller();
     if (!el) return;
+    const list = places?.list();
+    if (list !== undefined && list !== placed) {
+      const place = places?.kept.get(list);
+      placed = null;
+      measure();
+      // The gaps get their height from what was just measured.
+      void tick().then(() => open(list, place));
+      return;
+    }
     // Chromium moves the scroll position itself and WebKit does not, so this
     // sets where it ends up and not by how much it moves.
     if (top !== edge.line)

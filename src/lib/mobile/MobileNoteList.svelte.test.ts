@@ -9,9 +9,11 @@ import { clearTagFilter, toggleTagFilter } from '$lib/stores/tag-filter.svelte';
 import { renameNote, tree } from '$lib/stores/tree.svelte';
 import { authSession } from '$lib/api/auth.svelte';
 import { pullProgress } from '$lib/sync/pull-progress.svelte';
+import { ui } from '$lib/state.svelte';
 import MobileNoteList from './MobileNoteList.svelte';
 import {
   clearMobileBatchSelection,
+  listPlaces,
   mobileBatchSelection,
   mobileState,
   setMobileBatchSelection,
@@ -238,6 +240,71 @@ describe('MobileNoteList with a long folder', () => {
       await fireEvent.pointerCancel(pressed);
     } finally {
       vi.restoreAllMocks();
+    }
+  });
+
+  it('comes back to the same rows after a note, and opens a folder at its top', async () => {
+    let list: HTMLElement;
+    // Ten rows of 52 px in view, below 12 px of padding.
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(
+      function (this: Element) {
+        const scrolled =
+          this.closest<HTMLElement>('.mobile-note-list')?.scrollTop ?? 0;
+        const row = this.hasAttribute('data-row');
+        return { top: row ? 12 - scrolled : 0, height: 52 } as DOMRect;
+      }
+    );
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(520);
+    const name = (i: number) => `note ${String(i).padStart(3, '0')}`;
+    const many = Array.from({ length: 300 }, (_, i) => note(name(i), 'team'));
+    const folders = ['team', 'crew'].map((id) =>
+      sharedFolder(id, 'read_write')
+    );
+    seed(folders, many);
+    tree.ready = true;
+    listPlaces.clear();
+    mobileState.currentFolderId = 'team';
+    const open = async () => {
+      const shown = render(MobileNoteList, { onOpenNote: () => {} });
+      list = shown.container.querySelector<HTMLElement>('.mobile-note-list')!;
+      flushSync();
+      await tick();
+      await tick();
+      return shown;
+    };
+    try {
+      const before = await open();
+      list!.scrollTop = 12 + 150 * 52 + 20;
+      await fireEvent.scroll(list!);
+      before.unmount();
+
+      // The first row in view was the note opened, now the newest one, and
+      // the one after it is gone. Two others are new above them.
+      ui.activeNoteId = name(150);
+      seed(folders, [
+        many[150],
+        note('new a', 'team'),
+        note('new b', 'team'),
+        ...many.filter((_, i) => i !== 150 && i !== 151)
+      ]);
+      const after = await open();
+      expect(list!.scrollTop).toBe(12 + (3 + 150) * 52 + 20 - 2 * 52);
+      expect(
+        screen.getByRole('button', { name: new RegExp(`^${name(152)}`) })
+      ).toBeTruthy();
+
+      seed(
+        folders,
+        many.map((n) => ({ ...n, parent_collection_id: 'crew' }))
+      );
+      mobileState.currentFolderId = 'crew';
+      flushSync();
+      await tick();
+      expect(list!.scrollTop).toBe(0);
+      after.unmount();
+    } finally {
+      vi.restoreAllMocks();
+      ui.activeNoteId = null;
     }
   });
 

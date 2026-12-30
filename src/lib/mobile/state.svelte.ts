@@ -19,6 +19,7 @@ import { tree } from '$lib/stores/tree.svelte';
 import { setActiveNote, ui } from '$lib/state.svelte';
 import { isTauri } from '$lib/api/core';
 import { writeNativeDeviceUi } from '$lib/native-device-ui.svelte';
+import type { ListPlace } from '$lib/components/row-window.svelte';
 import { readAppStorage, writeAppStorage } from '$lib/storage/app-storage';
 
 const DISPLAY_MODE_KEY = 'notes-app:mobile:displayMode';
@@ -229,6 +230,18 @@ const HOME_ROOT: BaseSnapshot = {
 // it is mirrored into mobileState / ui by `applyBase`.
 let backStack: BaseSnapshot[] = [];
 let currentBase: BaseSnapshot = HOME_ROOT;
+
+/** Where each list was scrolled to, for Back and for a list drawn anew. */
+export const listPlaces = new Map<string, ListPlace>();
+
+export const listKey = (view: MobileView, folderId: string | null) =>
+  `${view}\n${folderId ?? ''}`;
+
+/** Open a list as a new level, at its top. */
+function pushList(next: BaseSnapshot): void {
+  listPlaces.delete(listKey(next.view, next.folderId));
+  pushBase(next);
+}
 
 function screenFor(snapshot: BaseSnapshot): MobileScreen {
   if (snapshot.detail)
@@ -447,6 +460,7 @@ export function installMobileHistoryNav(): () => void {
   // reset the live state to the home root.
   backStack = [];
   currentBase = HOME_ROOT;
+  listPlaces.clear();
 
   const onPopState = () => {
     // A bookkeeping pop from a UI-initiated overlay close — already
@@ -577,7 +591,7 @@ export function setMobileView(view: MobileView) {
     // so back returns to it, then land at the new bucket's root (drop the
     // folder drill-down so the user doesn't stay inside a folder from the
     // previous bucket).
-    pushBase({ ...currentBase, view, folderId: null, side: null });
+    pushList({ ...currentBase, view, folderId: null, side: null });
   }
   mobileState.fabExpanded = false;
 }
@@ -590,7 +604,7 @@ export function setCurrentFolder(id: string | null) {
   // Drilling into a subfolder or jumping via the breadcrumb is a forward
   // nav: record the current folder so the system back button steps back
   // out one level at a time.
-  pushBase({
+  pushList({
     ...currentBase,
     view: mobileState.view,
     folderId: id,
@@ -600,7 +614,7 @@ export function setCurrentFolder(id: string | null) {
 
 /** Show a folder's contents in the list, from wherever the user is. */
 export function navigateToFolder(view: MobileView, folderId: string) {
-  pushBase({ view, folderId, side: null, detail: null });
+  pushList({ view, folderId, side: null, detail: null });
 }
 
 export function setDisplayMode(mode: DisplayMode) {
