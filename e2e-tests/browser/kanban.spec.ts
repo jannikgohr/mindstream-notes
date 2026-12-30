@@ -169,3 +169,22 @@ test('counts a card added since the board opened in the search', async ({
   await search.fill('bread');
   await expect(page.getByText('0/1', { exact: true })).toBeVisible();
 });
+
+test('undo takes back a new card with its text and closes its editor', async ({
+  page
+}) => {
+  await newBoard(page);
+  const cardEditor = await addCard(page);
+  const toolbar = page.getByRole('toolbar', { name: 'Kanban board toolbar' });
+  const card = page.locator('.wx-card');
+  // Right after the last key, one step for each letter and one for the card.
+  await page.keyboard.type('Tea');
+  for (let step = 0; step < 4; step++)
+    await toolbar.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(card).toHaveCount(0);
+  await expect(cardEditor).toBeHidden();
+
+  for (let step = 0; step < 4; step++)
+    await toolbar.getByRole('button', { name: 'Redo', exact: true }).click();
+  await expect(card).toContainText('Tea');
+});

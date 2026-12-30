@@ -86,10 +86,11 @@
   } from '$lib/edge-auto-scroll';
   import { markNoteSaved, tree } from '$lib/stores/tree.svelte';
   import { getSettingValue } from '$lib/settings/store.svelte';
-  import { i18n, tUi, tUiCount } from '$lib/settings/i18n.svelte';
+  import { i18n, tUi, tUiCount, tUiFormat } from '$lib/settings/i18n.svelte';
   import LoadingCover from './LoadingCover.svelte';
   import { waitSign } from '$lib/wait-sign.svelte';
   import { confirm } from '$lib/components/confirm-dialog.svelte';
+  import { pushToast } from '$lib/components/toast.svelte';
   import AppContextMenu from '$lib/components/ContextMenu.svelte';
   import type { MenuItem } from '$lib/components/context-menu-types';
   import { Toolbar, ToolbarButton } from '$lib/components/ui/toolbar';
@@ -778,17 +779,28 @@
   const MOBILE_CARD_EDITOR_NAV_ID = 'mobile-kanban-card-editor';
   const MOBILE_LIST_MANAGER_NAV_ID = 'mobile-kanban-list-manager';
 
-  function closeMobileCardEditor(): void {
+  function closeCardEditor(): void {
     void api
       ?.exec('select-card', { id: null })
       .catch((err: unknown) => console.error('[kanban] deselect failed', err));
+  }
+
+  /** Closes the card editor when the board has lost its card. Returns the
+   *  title of that card, or null. */
+  function closeEditorOfRemovedCard(): string | null {
+    const id = api?.getState().editorData?.id;
+    if (!api || id == null) return null;
+    if (board.cards.some((card) => card.id === String(id))) return null;
+    const removed = api.getCards().find((card) => card.id === id);
+    closeCardEditor();
+    return String(removed?.label ?? '');
   }
 
   function handleCardEditorOpenChange(open: boolean): void {
     if (!mobile) return;
     if (open && !mobileCardEditorNavHeld) {
       mobileCardEditorNavHeld = true;
-      openNavOverlay(MOBILE_CARD_EDITOR_NAV_ID, closeMobileCardEditor);
+      openNavOverlay(MOBILE_CARD_EDITOR_NAV_ID, closeCardEditor);
     } else if (!open && mobileCardEditorNavHeld) {
       mobileCardEditorNavHeld = false;
       closeNavOverlay(MOBILE_CARD_EDITOR_NAV_ID);
@@ -1163,6 +1175,7 @@
     }
     removeColumnFromYDoc(yDoc, id, true);
     board = readBoardFromYDoc(yDoc);
+    closeEditorOfRemovedCard();
     updateUndoState();
   }
 
@@ -1266,6 +1279,7 @@
         KANBAN_RESTORE_ORIGIN
       );
       board = readBoardFromYDoc(yDoc);
+      closeEditorOfRemovedCard();
     } finally {
       capturingHistory = false;
       snapshotDoc.destroy();
@@ -1369,6 +1383,15 @@
         docChanges += 1;
         if (isLocalOnly(events)) return;
         board = readBoardFromYDoc(localYDoc);
+        const removed = closeEditorOfRemovedCard();
+        // Someone else deleted it, maybe while the user was typing there.
+        if (removed !== null && events[0].transaction.origin !== undoManager)
+          pushToast(
+            tUiFormat('editor.kanban.openCardDeleted', {
+              card: shortName(removed)
+            }),
+            { durationMs: 0 }
+          );
       });
 
       lastSeenPushed = tree.notesById[noteId]?.pushed ?? false;
