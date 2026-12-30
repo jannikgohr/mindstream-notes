@@ -33,6 +33,7 @@ export type RenderParams = {
   shouldRender: boolean;
   invalidation: number;
   searchVersion: number;
+  isTrashed: boolean;
 };
 export type PageSize = { width: number; height: number };
 export type ZoomAnchor = {

@@ -43,7 +43,8 @@ function setup(tool: RenderParams['activeTool'] = 'highlight') {
     selectedAnnotationId: null,
     shouldRender: true,
     invalidation: 0,
-    searchVersion: 0
+    searchVersion: 0,
+    isTrashed: false
   };
   const ctx: PageRenderContext = {
     pdfjsLib: null,
@@ -95,6 +96,23 @@ function setup(tool: RenderParams['activeTool'] = 'highlight') {
     page.querySelector<HTMLElement>('.pdf-app-annotation-layer')!;
   return { ctx, params, page, host, overlays, layer };
 }
+
+it('takes no input in the form of a PDF in the trash', () => {
+  const { ctx, page, overlays } = setup('select');
+  page.insertAdjacentHTML(
+    'beforeend',
+    '<div class="annotationLayer"><input /></div>'
+  );
+  const field = page.querySelector('input')!;
+  const render = (isTrashed: boolean) => {
+    Object.assign(ctx, { isTrashed });
+    overlays.renderAppAnnotations();
+  };
+  render(true);
+  expect(field.hasAttribute('inert')).toBe(true);
+  render(false);
+  expect(field.hasAttribute('inert')).toBe(false);
+});
 
 describe('PDF overlay gestures', () => {
   it('commits an area once with the original PDF rectangle', () => {

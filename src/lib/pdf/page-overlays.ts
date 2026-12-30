@@ -191,6 +191,12 @@ export function createPageOverlays(
     const viewport = host.viewport;
     if (!pageEl || !viewport) return;
 
+    // Not `disabled`, which pdf.js sets on the read-only fields of the form.
+    for (const field of pageEl.querySelectorAll(
+      '.annotationLayer :is(input, textarea, select)'
+    ))
+      field.toggleAttribute('inert', ctx.isTrashed);
+
     renderSearchLayer();
 
     pageEl.querySelector('.pdf-app-annotation-layer')?.remove();

@@ -257,7 +257,10 @@
   let savingState = $state<'idle' | 'pending' | 'saving' | 'saved' | 'error'>(
     'idle'
   );
-  let isTrashed = $state(false);
+  const isTrashed = $derived.by(() => {
+    if (!tree.ready) return false;
+    return !tree.isLive(noteId);
+  });
   let collabConfigured = $state(false);
   let collabOnline = $state(false);
   let activePageNumber = $state(1);
@@ -1717,7 +1720,6 @@
         loadNote(noteId),
         takeRetainedUndo<YjsUndoJSON>(undoKey)
       ]);
-      isTrashed = note.trashed;
       storedRevision = { id: note.id, revision: note.revision };
 
       const localYDoc = new Y.Doc();
@@ -2480,7 +2482,8 @@
                       selectedAnnotationId,
                       shouldRender,
                       invalidation,
-                      searchVersion
+                      searchVersion,
+                      isTrashed
                     }}
                     style="width:{size.width}px; height:{size.height}px"
                     class="pdf-page-host pdfViewer {PAGE_SURFACE_CLASS}"
