@@ -509,11 +509,108 @@ fn uids_on_server<'a>(uids: impl Iterator<Item = &'a Option<String>>) -> Vec<&'a
     uids.filter_map(|uid| uid.as_deref()).collect()
 }
 
-/// Take the item a row is on the server as out of what was fetched.
-fn take_existing(existing: &mut HashMap<String, Item>, what: &str, uid: &str) -> AppResult<Item> {
-    existing.remove(uid).ok_or_else(|| {
-        AppError::InvalidArg(format!("fetch {what} {uid}: the server does not have it"))
-    })
+/// The item a row is on the server as, out of what was fetched. `None` for a
+/// row that is new, and for one whose item the server lacks because it was
+/// restored from an older backup. That one goes up as a new item under the uid
+/// it had, by which every other device that has the row knows it.
+fn known(existing: &mut HashMap<String, Item>, uid: Option<&String>) -> Option<Item> {
+    let uid = uid?;
+    let item = existing.remove(uid);
+    if item.is_none() {
+        log::warn!("[sync] the server does not have item {uid} any more; it goes up again");
+    }
+    item
+}
+
+/// Rows of `table` whose items the server lacks are about to go up again. The
+/// folders they are in and the attachments they show may be missing there too,
+/// and nobody changed those. Without its folder a new device files a row at
+/// the top, and it leaves out an attachment whose note it does not have. So
+/// what is missing is marked to send, the attachments as the note's own.
+/// Returns whether that was a folder, which has to go up before the rows.
+#[maybe_async::maybe_async]
+async fn send_along(
+    db: &Db,
+    im: &ItemManager,
+    table: &str,
+    scope: Option<&str>,
+    rows: &[&str],
+) -> AppResult<bool> {
+    let space = spaces::id(scope);
+    // The row, its item, and the note that shows it.
+    let known = |sql: &str| -> AppResult<Vec<(String, String, String)>> {
+        db.with_conn(|c| {
+            let mut stmt = c.prepare(sql)?;
+            let mut found = Vec::new();
+            for row in rows {
+                let known = stmt.query_map(params![row, space], |r| {
+                    Ok((r.get(0)?, r.get(1)?, row.to_string()))
+                })?;
+                found.extend(known.collect::<rusqlite::Result<Vec<_>>>()?);
+            }
+            Ok(found)
+        })
+    };
+    let folders = known(&format!(
+        "WITH RECURSIVE above(id) AS (
+             SELECT parent_collection_id FROM {table} WHERE id = ?1
+             UNION
+             SELECT c.parent_collection_id FROM collections c JOIN above ON c.id = above.id
+         )
+         SELECT c.id, t.uid
+           FROM above JOIN collections c ON c.id = above.id AND c.space_id = ?2
+           JOIN sync_items t ON t.kind = 'folder' AND t.row_id = c.id AND t.state = 'live'
+          WHERE c.rev = c.pushed_rev"
+    ))?;
+    let assets = if table == "notes" {
+        known(
+            "SELECT a.id, t.uid
+               FROM asset_refs r JOIN assets a ON a.id = r.asset_id AND a.space_id = ?2
+               JOIN sync_items t ON t.kind = 'asset' AND t.row_id = a.id
+                                AND t.space_id = a.space_id AND t.state = 'live'
+              WHERE r.note_id = ?1 AND a.rev = a.pushed_rev",
+        )?
+    } else {
+        Vec::new()
+    };
+    let uids: Vec<&str> = folders
+        .iter()
+        .chain(&assets)
+        .map(|(_, uid, _)| uid.as_str())
+        .collect();
+    if uids.is_empty() {
+        return Ok(false);
+    }
+    let there = fetch_existing(im, &uids, Existing::Revision).await?;
+    let lacks = |(_, uid, _): &&(String, String, String)| !there.contains_key(uid);
+    db.with_conn_mut(|c| {
+        let tx = c.transaction()?;
+        for (id, ..) in folders.iter().filter(lacks) {
+            tx.execute(
+                "UPDATE collections SET rev = rev + 1 WHERE id = ?1 AND rev = pushed_rev",
+                params![id],
+            )?;
+        }
+        for (id, _, note) in assets.iter().filter(lacks) {
+            tx.execute(
+                "UPDATE assets SET rev = rev + 1, owning_note_id = ?3
+                  WHERE space_id = ?1 AND id = ?2 AND rev = pushed_rev",
+                params![space, id, note],
+            )?;
+        }
+        Ok(tx.commit()?)
+    })?;
+    Ok(folders.iter().any(|folder| lacks(&folder)))
+}
+
+/// The rows whose item is not among those the server has.
+fn without_item<'a>(
+    rows: impl Iterator<Item = (&'a str, Option<&'a str>)>,
+    existing: &HashMap<String, Item>,
+) -> Vec<&'a str> {
+    rows.filter(|(_, uid)| uid.is_some_and(|uid| !existing.contains_key(uid)))
+        .map(|(id, _)| id)
+        .collect()
 }
 
 /// What a push found of revisions another device put up after this sync's
@@ -733,9 +830,9 @@ struct Origin {
 /// is left for the next sync's pull to sort out (`skip`), and so is one
 /// whose old space cannot be written to now.
 ///
-/// A space that is gone, or an item it no longer has, leaves nothing to
-/// delete. The new item still says where it came from: a device that moved
-/// the row from there too can tell the two moves apart by it.
+/// A space that is gone leaves nothing to delete. The new item still says
+/// where it came from: a device that moved the row from there too can tell
+/// the two moves apart by it.
 #[maybe_async::maybe_async]
 async fn origins(
     db: &Db,
@@ -815,16 +912,15 @@ async fn origins(
         };
         let uids: Vec<&str> = entries.iter().map(|(_, _, uid, _)| uid.as_str()).collect();
         let mut existing = fetch_existing(im, &uids, Existing::Revision).await?;
+        let gone: Vec<&str> = uids
+            .into_iter()
+            .filter(|uid| !existing.contains_key(*uid))
+            .collect();
+        existing.extend(stand_ins(im, &gone).await?);
         for (index, _, uid, seen) in entries {
             match existing.remove(&uid) {
                 None => {
-                    found.insert(
-                        index,
-                        Origin {
-                            came_from: link(&uid),
-                            source: None,
-                        },
-                    );
+                    skip.insert(index);
                 }
                 // Not yet confirmed by the item itself, see `claim`.
                 Some(_) if seen.is_none() => {
@@ -857,7 +953,10 @@ async fn origins(
                         },
                     );
                 }
-                Some(item) if item.is_deleted() || unseen(seen.as_deref(), &item) => {
+                Some(item)
+                    if item.is_deleted()
+                        || (unseen(seen.as_deref(), &item) && !is_stand_in(&item)) =>
+                {
                     log::info!(
                         "[sync] {kind} item {uid} changed before its move went up; next sync"
                     );
@@ -876,6 +975,40 @@ async fn origins(
         }
     }
     Ok((found, skip))
+}
+
+/// Items for `gone`, which a server restored from an older backup lacks and
+/// rows are about to move from. The delete that goes up with a move tells the
+/// other devices that still have the row there where it went, and the server
+/// takes one only for an item it has. So one goes up first, of a type that
+/// devices pass over (`later_kinds`), and stays for the next sync when the
+/// move does not get through. When another device put the item up meanwhile,
+/// the move waits for the next sync.
+#[maybe_async::maybe_async]
+async fn stand_ins(im: &ItemManager, gone: &[&str]) -> AppResult<HashMap<String, Item>> {
+    let meta = ItemMeta {
+        item_type: Some(ITEM_TYPE_STAND_IN.to_string()),
+        ..ItemMeta::default()
+    };
+    let mut up = HashMap::new();
+    for part in gone.chunks(EXISTING_BATCH) {
+        let items = part
+            .iter()
+            .map(|uid| create_revision(im, Some(&uid.to_string()), &meta, &[], "stand-in"))
+            .collect::<AppResult<Vec<Item>>>()?;
+        match request(im, &items.iter().collect::<Vec<_>>(), &[]).await {
+            Ok(()) => up.extend(items.into_iter().map(|item| (item.uid().to_string(), item))),
+            Err(EtebaseError::Conflict(e)) => {
+                log::info!("[sync] items to move went up meanwhile; next sync: {e}");
+            }
+            Err(e) => return Err(crate::error::from_server("put items up to move", e)),
+        }
+    }
+    Ok(up)
+}
+
+fn is_stand_in(item: &Item) -> bool {
+    ItemMeta::of(item).item_type.as_deref() == Some(ITEM_TYPE_STAND_IN)
 }
 
 fn claim_link(space: Option<String>, uid: Option<String>) -> Option<Link> {
@@ -1052,6 +1185,13 @@ async fn folders_pass(
     if rows.is_empty() {
         return Ok(Pass::Done);
     }
+    let lost = rows
+        .iter()
+        .map(|row| (row.id.as_str(), row.etebase_uid.as_deref()));
+    let lost = without_item(lost, &existing);
+    if !lost.is_empty() && send_along(db, im, "collections", scope, &lost).await? {
+        return Ok(Pass::Again);
+    }
     let target_space = db.with_conn(|c| wire_space(c, scope))?;
     let new: Vec<(usize, &str)> = rows
         .iter()
@@ -1094,8 +1234,7 @@ async fn folders_pass(
         };
         let bytes = rmp_serde::to_vec_named(&payload)
             .map_err(|e| AppError::InvalidArg(format!("encode folder: {e}")))?;
-        let item = if let Some(uid) = &row.etebase_uid {
-            let mut existing = take_existing(&mut existing, "folder", uid)?;
+        let item = if let Some(mut existing) = known(&mut existing, row.etebase_uid.as_ref()) {
             let meta = ItemMeta::revision(ITEM_TYPE_FOLDER, &row.name, came_from, Some(&existing));
             put_revision(&mut existing, &meta, &bytes, "folder")?;
             existing
@@ -1107,7 +1246,7 @@ async fn folders_pass(
                 came_from,
                 left.map(|(_, item)| item),
             );
-            create_revision(im, None, &meta, &bytes, "folder")?
+            create_revision(im, row.etebase_uid.as_ref(), &meta, &bytes, "folder")?
         };
         if let Some(origin) = origins.get_mut(&index) {
             deletion_for(origin, &item, &target_space, row.order, &row.id)?;
@@ -1250,6 +1389,14 @@ async fn notes_pass(
     if rows.is_empty() {
         return Ok(Pass::Done);
     }
+    let lost = rows
+        .iter()
+        .map(|row| (row.id.as_str(), row.etebase_uid.as_deref()));
+    let lost = without_item(lost, &existing);
+    if !lost.is_empty() && send_along(db, im, "notes", scope, &lost).await? {
+        push_folders(db, im, delta, scope, sources).await?;
+        return Ok(Pass::Again);
+    }
     let target_space = db.with_conn(|c| wire_space(c, scope))?;
     let new: Vec<(usize, &str)> = rows
         .iter()
@@ -1286,25 +1433,23 @@ async fn notes_pass(
         if skip.contains(&index) {
             continue;
         }
-        let (existing_item, key_for_payload): (Option<Item>, Vec<u8>) = match &row.etebase_uid {
-            Some(uid) => {
-                let existing = take_existing(&mut existing, "note", uid)?;
-                let extracted = cached.remove(uid).or_else(|| {
-                    if !existing.is_deleted() && !existing.is_missing_content() {
-                        existing
-                            .content()
-                            .ok()
-                            .and_then(|raw| rmp_serde::from_slice::<NotePayload>(&raw).ok())
-                            .map(|p| p.crypto_key)
-                            .filter(|k| !k.is_empty())
-                    } else {
-                        None
+        let existing_item = known(&mut existing, row.etebase_uid.as_ref());
+        let key_for_payload = existing_item
+            .as_ref()
+            .and_then(|existing| {
+                cached.remove(existing.uid()).or_else(|| {
+                    if existing.is_deleted() || existing.is_missing_content() {
+                        return None;
                     }
-                });
-                (Some(existing), extracted.unwrap_or_else(|| randombytes(32)))
-            }
-            None => (None, randombytes(32)),
-        };
+                    existing
+                        .content()
+                        .ok()
+                        .and_then(|raw| rmp_serde::from_slice::<NotePayload>(&raw).ok())
+                        .map(|p| p.crypto_key)
+                        .filter(|k| !k.is_empty())
+                })
+            })
+            .unwrap_or_else(|| randombytes(32));
 
         let came_from = origins
             .get(&index)
@@ -1343,7 +1488,13 @@ async fn notes_pass(
                 came_from,
                 left.map(|(_, item)| item),
             );
-            create_revision(im, named.get(&row.id), &meta, &bytes, "note")?
+            create_revision(
+                im,
+                row.etebase_uid.as_ref().or_else(|| named.get(&row.id)),
+                &meta,
+                &bytes,
+                "note",
+            )?
         };
         if let Some(origin) = origins.get_mut(&index) {
             deletion_for(origin, &item, &target_space, row.order, &row.id)?;
@@ -1499,14 +1650,19 @@ async fn assets_pass(
             // Asset items don't have a human-facing name; use the id (matches
             // the URL drawing records can carry) so the server-side metadata is
             // at least debuggable.
-            let item = if let Some(uid) = &row.etebase_uid {
-                let mut existing = take_existing(&mut existing, "asset", uid)?;
+            let item = if let Some(mut existing) = known(&mut existing, row.etebase_uid.as_ref()) {
                 let meta = ItemMeta::revision(ITEM_TYPE_ASSET, &row.id, None, Some(&existing));
                 put_revision(&mut existing, &meta, &bytes, "asset")?;
                 existing
             } else {
                 let meta = ItemMeta::revision(ITEM_TYPE_ASSET, &row.id, None, None);
-                create_revision(im, named.get(&row.id), &meta, &bytes, "asset")?
+                create_revision(
+                    im,
+                    row.etebase_uid.as_ref().or_else(|| named.get(&row.id)),
+                    &meta,
+                    &bytes,
+                    "asset",
+                )?
             };
             items.push((row, item));
         }
@@ -1597,14 +1753,13 @@ async fn signatures_pass(db: &Db, im: &ItemManager, delta: &mut SyncDelta) -> Ap
         };
         let bytes = rmp_serde::to_vec_named(&payload)
             .map_err(|e| AppError::InvalidArg(format!("encode signature: {e}")))?;
-        let item = if let Some(uid) = &row.etebase_uid {
-            let mut existing = take_existing(&mut existing, "signature", uid)?;
+        let item = if let Some(mut existing) = known(&mut existing, row.etebase_uid.as_ref()) {
             let meta = ItemMeta::revision(ITEM_TYPE_SIGNATURE, &row.id, None, Some(&existing));
             put_revision(&mut existing, &meta, &bytes, "signature")?;
             existing
         } else {
             let meta = ItemMeta::revision(ITEM_TYPE_SIGNATURE, &row.id, None, None);
-            create_revision(im, None, &meta, &bytes, "signature")?
+            create_revision(im, row.etebase_uid.as_ref(), &meta, &bytes, "signature")?
         };
         prepared.push((item, row.id.clone()));
     }
@@ -1694,14 +1849,19 @@ async fn favourites_pass(db: &Db, im: &ItemManager, delta: &mut SyncDelta) -> Ap
         };
         let bytes = rmp_serde::to_vec_named(&payload)
             .map_err(|e| AppError::InvalidArg(format!("encode favourite: {e}")))?;
-        let item = if let Some(uid) = &row.etebase_uid {
-            let mut existing = take_existing(&mut existing, "favourite", uid)?;
+        let item = if let Some(mut existing) = known(&mut existing, row.etebase_uid.as_ref()) {
             let meta = ItemMeta::revision(ITEM_TYPE_FAVOURITE, &row.id, None, Some(&existing));
             put_revision(&mut existing, &meta, &bytes, "favourite")?;
             existing
         } else {
             let meta = ItemMeta::revision(ITEM_TYPE_FAVOURITE, &row.id, None, None);
-            create_revision(im, named.get(&row.id), &meta, &bytes, "favourite")?
+            create_revision(
+                im,
+                row.etebase_uid.as_ref().or_else(|| named.get(&row.id)),
+                &meta,
+                &bytes,
+                "favourite",
+            )?
         };
         items.push(item);
     }

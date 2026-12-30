@@ -86,6 +86,8 @@ const ITEM_TYPE_FOLDER: &str = "ms-md-folder";
 const ITEM_TYPE_ASSET: &str = "ms-md-asset";
 const ITEM_TYPE_SIGNATURE: &str = "ms-md-signature";
 const ITEM_TYPE_FAVOURITE: &str = "ms-md-favourite";
+/// See `push::stand_ins`. No version reads one.
+const ITEM_TYPE_STAND_IN: &str = "ms-md-stand-in";
 
 // What kind of row a remote uid belongs to.
 const KIND_NOTES: &str = "notes";

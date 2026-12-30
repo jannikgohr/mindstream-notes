@@ -134,6 +134,16 @@ between changes nothing. Pulled revisions always are, on purpose: that repairs
 rows written before what they depend on had arrived. A note that is the
 revision already is not written again (see `sync/pull.rs`, `apply_at`).
 
+A server restored from a backup lacks the items sent after it, and the devices
+have them as sent. A row whose item is missing goes up again under its old uid
+when somebody changes it, with the folders it is in and the attachments it
+shows. Nothing goes up without a change, so two devices never race to fill the
+server. A missing item always means a restore, because a deleted one keeps its
+record. When a row moves away from an item the server lacks, an item of the
+type `ms-md-stand-in` goes up under that uid first. The move deletes it, and
+that delete tells the other devices where the row went
+(see `sync/push.rs`, `stand_ins`).
+
 ### What is kept
 
 An item keeps its current revision and a set number before it, ten unless the

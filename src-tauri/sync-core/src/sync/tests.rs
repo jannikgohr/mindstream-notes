@@ -18,6 +18,7 @@ mod fixtures;
 mod foreign_parent;
 mod half_arrived;
 mod held_parent;
+mod missing_items;
 mod nothing_left_unsent;
 mod plugin_data;
 mod pull_batches;
