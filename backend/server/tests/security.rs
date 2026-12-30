@@ -858,6 +858,24 @@ async fn account_without_a_recovery_key_cannot_be_recovered() {
     .await;
     assert_eq!(reply.status, 200);
 
+    // A new one takes its place, and the one before opens nothing.
+    let newer = new_key();
+    let reply = ann
+        .signed(
+            Method::PUT,
+            "/mindstream/recovery/",
+            "setRecovery",
+            &ann.login,
+            &Extra::none().with_recovery(&newer),
+        )
+        .await;
+    assert_eq!(reply.outcome(), refused(204, ""));
+    for (key, status) in [(&recovery, 401), (&newer, 200)] {
+        let path = "/authentication/recover/";
+        let reply = signed(url(), &ann.name, key, path, "recover", &Extra::none()).await;
+        assert_eq!(reply.status, status);
+    }
+
     // Half a recovery key is refused.
     let half = Extra {
         recovery_pubkey: Some(public(&recovery)),
