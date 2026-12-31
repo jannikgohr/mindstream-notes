@@ -362,6 +362,10 @@ export class InkDocument {
         ? pages[index]
         : (pages.find((p) => p.id === map.get('pageId')) ?? pages[0]);
     if (!page) return;
+    // Every page is marked as deleted, and this is the one still shown. With
+    // the mark, another page added later would hide it and its strokes.
+    const deleted = this.doc.getMap<boolean>(INK_DELETED_PAGES);
+    if (deleted.get(page.id) === true) deleted.set(page.id, false);
     const offset = pageOffset(pages, page.id)!;
     map.set('pageId', page.id);
     map.set(
