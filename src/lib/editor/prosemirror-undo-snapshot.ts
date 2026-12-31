@@ -138,6 +138,19 @@ export function captureProseMirrorUndo(
   };
 }
 
+/** Has `tr` leave nothing to undo or redo. */
+export function endUndo(state: EditorState, tr: Transaction): Transaction {
+  const plugin = historyPlugin(state);
+  const history = plugin?.getState(state) as HistoryState | undefined;
+  if (!plugin || !history) return tr;
+  const { empty } = history.done.constructor as BranchClass;
+  const History = history.constructor as HistoryClass;
+  return tr.setMeta(plugin, {
+    redo: false,
+    historyState: new History(empty, empty, null, 0, -1)
+  });
+}
+
 /**
  * Empties the history when an edit from elsewhere reaches an open editor.
  * y-prosemirror replaces the whole document then. The steps before that undo
@@ -146,20 +159,8 @@ export function captureProseMirrorUndo(
 export const undoEndsAtRemoteEdit = () =>
   new Plugin({
     appendTransaction(transactions, _, state) {
-      if (
-        !transactions.some((tr) => tr.getMeta(ySyncPluginKey)?.isChangeOrigin)
-      )
-        return;
-      const plugin = historyPlugin(state);
-      const history = plugin?.getState(state) as HistoryState | undefined;
-      if (!plugin || (!history?.done.eventCount && !history?.undone.eventCount))
-        return;
-      const { empty } = history.done.constructor as BranchClass;
-      const History = history.constructor as HistoryClass;
-      return state.tr.setMeta(plugin, {
-        redo: false,
-        historyState: new History(empty, empty, null, 0, -1)
-      });
+      if (transactions.some((tr) => tr.getMeta(ySyncPluginKey)?.isChangeOrigin))
+        return endUndo(state, state.tr);
     }
   });
 

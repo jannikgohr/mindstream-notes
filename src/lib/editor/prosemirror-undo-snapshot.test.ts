@@ -12,8 +12,10 @@ import {
   undo,
   undoDepth
 } from '@milkdown/kit/prose/history';
+import { minimalDocDiff } from './doc-diff';
 import {
   captureProseMirrorUndo,
+  endUndo,
   restoreProseMirrorUndo,
   undoEndsAtRemoteEdit
 } from './prosemirror-undo-snapshot';
@@ -286,4 +288,18 @@ it('undoes nothing written elsewhere into an open note', () => {
   undo(view.state, view.dispatch);
   expect(view.state.doc.eq(doc('mine', 'PEER'))).toBe(true);
   view.destroy();
+});
+
+it('undoes nothing from before a version was brought back', () => {
+  const open = editor(doc('cat dog'));
+  open.load(open.state.apply(open.state.tr.insertText('Hi', 1, 8)));
+  const { from, to, slice } = minimalDocDiff(open.state.doc, doc('Here I am'))!;
+  const tr = open.state.tr.replace(from, to, slice);
+  tr.setMeta('addToHistory', false);
+  open.load(open.state.apply(endUndo(open.state, tr)));
+  open.run(undo);
+  expect(open.state.doc.textContent).toBe('Here I am');
+  open.type(10, '!');
+  open.run(undo);
+  expect(open.state.doc.textContent).toBe('Here I am');
 });

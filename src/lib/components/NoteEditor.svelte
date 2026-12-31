@@ -97,6 +97,7 @@
   } from '$lib/editor/retained-undo';
   import {
     captureProseMirrorUndo,
+    endUndo,
     restoreProseMirrorUndo,
     type ProseMirrorUndoJSON
   } from '$lib/editor/prosemirror-undo-snapshot';
@@ -1356,18 +1357,12 @@
       if (!next) return;
       const diff = minimalDocDiff(view.state.doc, next);
       if (!diff) return; // identical → emit nothing
-      // Keep the restore off the editor's undo stack. Ctrl+Z is for the
-      // user's own typing; reverting a restore is History's job, via its own
-      // "Undo restore" affordance. Without this, one keystroke silently
-      // rolls back a whole restore — and, because the restore is a normal
-      // CRDT edit, that rollback propagates to every connected peer.
-      //
-      // Crepe installs Milkdown's history plugin, which wraps
-      // prosemirror-history, so `addToHistory: false` is the opt-out that
-      // matters here. (plugin-collab also installs y-prosemirror's
-      // yUndoPlugin, but nothing binds Ctrl+Z to it.)
+      // Ctrl+Z is for the user's own typing. Reverting a restore is History's
+      // job, via its own "Undo restore", and any step from before would put
+      // back text that the restore replaced, for every connected peer too.
       const tr = view.state.tr.replace(diff.from, diff.to, diff.slice);
       tr.setMeta('addToHistory', false);
+      endUndo(view.state, tr);
       view.dispatch(tr);
     });
   }
