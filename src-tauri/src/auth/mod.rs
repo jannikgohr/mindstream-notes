@@ -574,7 +574,7 @@ pub async fn probe_server_reachable(server_url: &str) -> Result<(), String> {
 /// A healthy endpoint only passes once its server identity and protocol are compatible.
 #[tauri::command]
 pub async fn check_etebase_server_url(server_url: String) -> CommandResult<ServerCheckResult> {
-    let url = health_url(&server_url).map_err(|e| e.to_string())?;
+    let url = health_url(&server_url)?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(8))
         .redirect(reqwest::redirect::Policy::none())

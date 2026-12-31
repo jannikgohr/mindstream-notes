@@ -39,6 +39,7 @@ const SENTENCES: Record<string, UiKey> = {
   unreachable: 'account.refusal.unreachable',
   server_failed: 'account.refusal.serverFailed',
   not_a_mindstream_server: 'account.refusal.notAServer',
+  not_a_server_address: 'account.server.invalidUrl',
   server_protocol_too_new: 'account.refusal.serverTooNew',
   server_protocol_too_old: 'account.refusal.serverTooOld',
   link_invalid: 'account.refusal.linkInvalid',

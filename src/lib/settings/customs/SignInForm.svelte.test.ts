@@ -127,7 +127,9 @@ describe('checking the server URL', () => {
   it.each<[string, RegExp]>([
     ['server_protocol_too_new', /Update the app to connect/],
     ['server_protocol_too_old', /Ask the server administrator to update/],
-    ['not_a_mindstream_server', /does not answer like a Mindstream/]
+    ['not_a_mindstream_server', /does not answer like a Mindstream/],
+    // Chromium takes "not an address", with its spaces escaped.
+    ['not_a_server_address', /Not a valid URL/]
   ])(
     'shows the refusal for %s without a success message',
     async (reason, message) => {
