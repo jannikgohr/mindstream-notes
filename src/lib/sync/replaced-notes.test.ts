@@ -4,7 +4,9 @@ import * as Y from 'yjs';
 
 import { drawingSaveInkState } from '$lib/api/drawing';
 import { createNote, loadNote, saveNote } from '$lib/api/notes';
+import { createSaveScheduler } from '$lib/editor/save-scheduler';
 import { onAppSuspend } from '$lib/editor/suspend-flush';
+import { forgetReplacedNote } from '$lib/notes/replaced-ids';
 import { notesReplaced, onNotesReplaced } from './replaced-notes';
 
 describe('a note the sync replaced with a copy', () => {
@@ -40,5 +42,42 @@ describe('a note the sync replaced with a copy', () => {
     expect(saved.getMap('ink:pages').get('p1')).toBe('stroke');
     stopShell();
     stopEditor();
+  });
+
+  it('sends what was typed until its editor closed into the copy, too', async () => {
+    const pulled = await createNote({ title: 'pulled', body: 'theirs' });
+    const copy = await createNote({ title: 'copy', body: 'kept' });
+    let body = 'kept';
+    let made = () => {};
+    const firstSave = new Promise<void>((resolve) => (made = resolve));
+    const editor = createSaveScheduler({
+      noteId: () => pulled.id,
+      canSave: () => true,
+      capture: () => {
+        const typed = body;
+        return async () => {
+          if (typed === 'one') await firstSave;
+          await saveNote({ id: pulled.id, body: typed });
+        };
+      }
+    });
+    const stopShell = onNotesReplaced(() => {
+      body = 'one';
+      editor.schedule();
+      void editor.flush();
+      body = 'one, two';
+      editor.schedule();
+      // The shell shows the copy, which closes the editor of the old note.
+      void editor.destroy();
+      setTimeout(made);
+    });
+    await notesReplaced([{ old_id: pulled.id, new_id: copy.id }]);
+    // The sync that made the copy brought the note itself back.
+    forgetReplacedNote(pulled.id);
+    await editor.flush();
+
+    expect((await loadNote(copy.id)).body).toBe('one, two');
+    expect((await loadNote(pulled.id)).body).toBe('theirs');
+    stopShell();
   });
 });
