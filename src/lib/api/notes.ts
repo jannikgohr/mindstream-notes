@@ -227,6 +227,8 @@ export interface UpdateNoteInput {
    * Without it the save replaces what is there.
    */
   base_revision?: number;
+  /** The version `yrs_state` is of, from an editor that converted the note. */
+  payload_schema?: number;
 }
 
 export function listNotes(includeTrashed = false): Promise<NoteSummary[]> {

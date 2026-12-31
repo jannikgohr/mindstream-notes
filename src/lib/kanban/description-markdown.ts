@@ -3,7 +3,7 @@
  *
  * One detached editor is shared by every card. It provides the same CommonMark
  * parser and ProseMirror DOM serializer as the note editor without mounting an
- * editor per card. Generated HTML is cached in the board document on save.
+ * editor per card.
  */
 
 import {
@@ -78,8 +78,8 @@ function sanitizeElement(element: Element): void {
   }
 }
 
-/** Sanitize cached HTML before it enters Svelte's `{@html}` block. */
-export function sanitizeKanbanDescriptionHtml(html: string): string {
+/** Sanitize HTML before it enters Svelte's `{@html}` block. */
+function sanitizeKanbanDescriptionHtml(html: string): string {
   if (!html || typeof document === 'undefined') return '';
   const template = document.createElement('template');
   template.innerHTML = html;

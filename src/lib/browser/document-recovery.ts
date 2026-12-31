@@ -116,7 +116,11 @@ function start(docs: RecordedDoc[]): Journal {
   return { log, docs: new Set(docs), edits: 0 };
 }
 
-type Content = { body?: string; yrs_state: number[] };
+type Content = {
+  body?: string;
+  yrs_state: number[];
+  payload_schema?: number;
+};
 
 /** The document a log's `updates` make, as a save would send it. */
 export async function replayUpdates(
@@ -138,6 +142,7 @@ export async function replayUpdates(
       for (const update of all) Y.applyUpdate(doc, update);
       const yrs_state = Array.from(Y.encodeStateAsUpdate(doc));
       let body: string | undefined;
+      let payload_schema: number | undefined;
       if (text === 'markdown')
         body =
           ((await connection.request('invoke', {
@@ -145,11 +150,20 @@ export async function replayUpdates(
             args: { state: yrs_state }
           })) as string | null) ?? undefined;
       else if (text === 'kanban') {
-        const { boardToPlainText, readBoardFromYDoc } =
-          await import('$lib/kanban/kanban-yjs');
+        const {
+          BOARD_VERSION,
+          boardToPlainText,
+          isConverted,
+          readBoardFromYDoc
+        } = await import('$lib/kanban/kanban-yjs');
         body = boardToPlainText(readBoardFromYDoc(doc));
+        if (isConverted(doc)) payload_schema = BOARD_VERSION;
       }
-      return { ...(body === undefined ? {} : { body }), yrs_state };
+      return {
+        ...(body === undefined ? {} : { body }),
+        ...(payload_schema === undefined ? {} : { payload_schema }),
+        yrs_state
+      };
     } finally {
       doc.destroy();
     }

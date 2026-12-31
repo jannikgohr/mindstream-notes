@@ -353,7 +353,8 @@ them out of every space a newer app owns.
   existing item never changes its type: an older app would go on writing it
   as the row it had. A new version of a note's shape (`payload_schema`) needs
   no raise from format 2 on: an older app opens such a note read-only, and a
-  pull that brings it never merges it with an edit of another version.
+  pull that brings it never merges it with an edit of another version, unless
+  `note_schema::merges` knows the two to be alike.
 - **A raise is needed** to change what an existing key means or holds, make
   a new key required, change the encoding, or rely on an older app to update
   a field when it changes the item.

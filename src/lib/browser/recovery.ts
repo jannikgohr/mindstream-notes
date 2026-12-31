@@ -15,7 +15,10 @@ import {
   type UpdateLog
 } from './recovery-log';
 
-type Draft = Pick<UpdateNoteInput, 'id' | 'body' | 'yrs_state'>;
+type Draft = Pick<
+  UpdateNoteInput,
+  'id' | 'body' | 'yrs_state' | 'payload_schema'
+>;
 /** Which body recovery makes from the state, for the kinds that store one. */
 export type DraftText = 'markdown' | 'kanban';
 type DraftContent = {

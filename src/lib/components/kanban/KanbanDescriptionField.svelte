@@ -21,17 +21,31 @@
   The syntax is `plain`: a card description is prose, and a `#` in it is a
   hash. See `$lib/diagnostics/syntax`.
 -->
+<script module lang="ts">
+  import type * as Y from 'yjs';
+
+  /** The descriptions of the board's cards, as the document has them. */
+  export interface KanbanDescriptions {
+    read(card: string): string;
+    write(card: string, description: string): void;
+    /** Call `changed` with every change to the board. Returns the way out. */
+    observe(changed: (transaction: Y.Transaction) => void): () => void;
+  }
+</script>
+
 <script lang="ts">
   import { onMount } from 'svelte';
   import {
     Compartment,
     EditorState,
     StateEffect,
+    Transaction,
     type Extension
   } from '@codemirror/state';
   import { EditorView, keymap, placeholder } from '@codemirror/view';
   import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
   import { sourceDiagnostics } from '$lib/editor/plugins';
+  import { textChanges } from '$lib/kanban/kanban-yjs';
   import { plainSyntax } from '$lib/diagnostics/syntax';
   import {
     checkSegments,
@@ -49,24 +63,23 @@
   import type { Diagnostic } from '$lib/diagnostics/types';
 
   interface Props {
-    value?: string;
-    /** The card on show. Two cards can have the same text. */
     cardId?: string | number;
+    descriptions: KanbanDescriptions;
     placeholder?: string;
     disabled?: boolean;
     readonly?: boolean;
     error?: boolean;
     /**
      * SVAR's editor-item contract: `input: true` for a keystroke, absent for a
-     * commit. The card editor debounces the first and saves on the second, so
-     * both have to keep firing exactly as the textarea fired them.
+     * commit. The card editor debounces the first and saves on the second. That
+     * only keeps the card on the board up to date, see `descriptions`.
      */
     onchange?: (ev: { value: string; input?: boolean }) => void;
   }
 
   let {
-    value = '',
     cardId,
+    descriptions,
     placeholder: placeholderText = '',
     disabled = false,
     readonly = false,
@@ -76,21 +89,11 @@
 
   let host = $state<HTMLDivElement | null>(null);
   let view: EditorView | null = null;
-  /** Set while the field takes over a text it is given, which is no typing. */
+  /** Set while the field takes over a text it is given, which is no typing,
+   *  or writes one, which changes the board step by step. */
   let applying = false;
-  let shownCard: string | number | undefined;
+  let shownCard: string | undefined;
   const undoHistory = new Compartment();
-
-  /**
-   * The last text this component emitted.
-   *
-   * The card editor echoes every `onchange` straight back as a new `value`, so
-   * without this the editor would reset its own document — and the caret with
-   * it — on every keystroke. Comparing against what we sent tells an echo
-   * apart from a real external change, which is what opening a different card
-   * looks like.
-   */
-  let emitted = '';
 
   /**
    * The last text committed, i.e. sent without `input: true`.
@@ -201,8 +204,11 @@
       }),
       EditorView.updateListener.of((update) => {
         if (!update.docChanged || applying) return;
-        emitted = update.state.doc.toString();
-        onchange?.({ value: emitted, input: true });
+        const value = update.state.doc.toString();
+        applying = true;
+        if (shownCard !== undefined) descriptions.write(shownCard, value);
+        applying = false;
+        onchange?.({ value, input: true });
       }),
       EditorView.domEventHandlers({
         blur: (_event, v) => {
@@ -218,9 +224,8 @@
 
   onMount(() => {
     if (!host) return;
-    emitted = value;
-    committed = value;
-    shownCard = cardId;
+    shownCard = cardId === undefined ? undefined : String(cardId);
+    committed = stored();
     configuration = JSON.stringify([
       disabled,
       readonly,
@@ -229,33 +234,61 @@
     ]);
     view = new EditorView({
       parent: host,
-      state: EditorState.create({ doc: value, extensions: extensions() })
+      state: EditorState.create({ doc: committed, extensions: extensions() })
     });
+    const stop = descriptions.observe(takeOver);
     return () => {
+      stop();
       view?.destroy();
       view = null;
     };
   });
 
-  // A different card opened, or the board changed underneath — but not our own
-  // keystroke coming back around.
-  $effect(() => {
-    const next = value ?? '';
-    const sameCard = cardId === shownCard;
-    if (!view || (sameCard && next === emitted)) return;
-    shownCard = cardId;
-    emitted = next;
-    committed = next;
+  /** The description of the shown card, with line breaks as the field has
+   *  them. */
+  function stored(): string {
+    if (shownCard === undefined) return '';
+    return descriptions.read(shownCard).replace(/\r\n?/g, '\n');
+  }
+
+  /** Show what changed in the description. The cursor stays at its text, and
+   *  undo keeps to what was typed here. A restore or an undo of the board
+   *  has taken that back already, so then undo starts over. */
+  function takeOver(transaction: Y.Transaction): void {
+    if (!view || applying) return;
+    const next = stored();
+    const now = view.state.doc.toString();
+    if (now === next) return;
+    const changes = textChanges(transaction, now, next);
+    const here = transaction.local;
     applying = true;
-    // Undo would put what was typed before into this text, so it starts over:
-    // taking the history out and putting it back empties it.
-    const { doc, selection } = view.state;
-    const text = view.state.toText(next);
     view.dispatch({
-      changes: { from: 0, to: doc.length, insert: text },
-      selection: {
-        anchor: sameCard ? Math.min(selection.main.head, text.length) : 0
-      },
+      changes,
+      annotations: [
+        Transaction.addToHistory.of(false),
+        Transaction.remote.of(true)
+      ],
+      effects: here ? undoHistory.reconfigure([]) : []
+    });
+    if (here) view.dispatch({ effects: undoHistory.reconfigure(history()) });
+    applying = false;
+    // The card editor may be about to save what was typed before this.
+    if (view.hasFocus) onchange?.({ value: next, input: true });
+    else committed = next;
+  }
+
+  // A different card opened. Undo would put what was typed before into its
+  // text, so it starts over: taking the history out and putting it back
+  // empties it.
+  $effect(() => {
+    const card = cardId === undefined ? undefined : String(cardId);
+    if (!view || card === shownCard) return;
+    shownCard = card;
+    committed = stored();
+    applying = true;
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: committed },
+      selection: { anchor: 0 },
       effects: undoHistory.reconfigure([])
     });
     view.dispatch({ effects: undoHistory.reconfigure(history()) });

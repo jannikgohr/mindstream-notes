@@ -69,9 +69,11 @@
     saveNote as apiSaveNote,
     getRoomSocketUrl,
     onSessionChange,
-    authSession
+    authSession,
+    type UpdateNoteInput
   } from '$lib/api';
   import {
+    isNewerVersionRefusal,
     onRemoteNoteChange,
     takeInSaved,
     type StoredRevision
@@ -84,7 +86,7 @@
     createEdgeAutoScroll,
     type EdgeAutoScroll
   } from '$lib/edge-auto-scroll';
-  import { markNoteSaved, tree } from '$lib/stores/tree.svelte';
+  import { createNoteIn, markNoteSaved, tree } from '$lib/stores/tree.svelte';
   import { getSettingValue } from '$lib/settings/store.svelte';
   import { i18n, tUi, tUiCount, tUiFormat } from '$lib/settings/i18n.svelte';
   import LoadingCover from './LoadingCover.svelte';
@@ -119,15 +121,20 @@
   import KanbanLinkedNoteField, {
     type KanbanNoteOption
   } from './kanban/KanbanLinkedNoteField.svelte';
-  import KanbanDescriptionField from './kanban/KanbanDescriptionField.svelte';
+  import KanbanDescriptionField, {
+    type KanbanDescriptions
+  } from './kanban/KanbanDescriptionField.svelte';
   import KanbanSearchPanel from './kanban/KanbanSearchPanel.svelte';
   import KanbanAddListControl from './kanban/KanbanAddListControl.svelte';
   import KanbanListHeader from './kanban/KanbanListHeader.svelte';
   import KanbanMobileListManager from './kanban/KanbanMobileListManager.svelte';
   import {
+    BOARD_VERSION,
+    boardToPlainText,
     KANBAN_LOCAL_ORIGIN,
-    KANBAN_RENDER_ORIGIN,
     KANBAN_RESTORE_ORIGIN,
+    isConverted,
+    observeConversion,
     createKanbanUndoManager,
     isLocalOnly,
     moveColumnInYDoc,
@@ -136,6 +143,7 @@
     readBoardFromYDoc,
     removeCardFromYDoc,
     removeColumnFromYDoc,
+    readCardDescription,
     removeLabelFromYDoc,
     seedDefaultBoard,
     updateCardInYDoc,
@@ -155,7 +163,6 @@
     type KanbanSearchFilters,
     type KanbanSearchLookups
   } from '$lib/kanban/kanban-search';
-  import { captureKanbanSave } from '$lib/kanban/save-snapshot';
   import { isMobile } from '$lib/platform';
   import NameInputSheet from '$lib/mobile/NameInputSheet.svelte';
   import {
@@ -284,6 +291,9 @@
   let editorListener: EditorListener | null = $state(null);
 
   let saveReady = false;
+  /** Something was written at `BOARD_VERSION` since the board was opened, so
+   *  the note is of that version once it is saved. */
+  let converted = false;
   let collabReady = false;
   let lastSeenPushed = false;
   let capturingHistory = false;
@@ -385,7 +395,12 @@
       // label so the description stays worded like the fields around it.
       .map((item) =>
         item.key === 'description'
-          ? { ...item, comp: 'mindstream-description', cardId: $openCard?.id }
+          ? {
+              ...item,
+              comp: 'mindstream-description',
+              cardId: $openCard?.id,
+              descriptions
+            }
           : item
       ),
     {
@@ -450,8 +465,6 @@
       label: typeof c.label === 'string' ? c.label : '',
       column: String(c.column ?? ''),
       description,
-      descriptionHtml:
-        typeof c.descriptionHtml === 'string' ? c.descriptionHtml : undefined,
       priority: typeof c.priority === 'number' ? c.priority : undefined,
       progress: typeof c.progress === 'number' ? c.progress : undefined,
       deadline:
@@ -466,11 +479,35 @@
   /** Write a change the user made. For one made in the widget this runs within
    *  the action, so the doc has it before a remote change can rebuild the
    *  widget from the doc. */
-  function write(change: (doc: Y.Doc) => void): void {
+  function write(change: (doc: Y.Doc) => void, typedIn?: string): void {
     if (!yDoc || isTrashed) return;
+    // Every change is an undo step of its own, but typing makes one until it
+    // pauses.
+    if (undoManager)
+      undoManager.captureTimeout =
+        typedIn !== undefined && typedIn === lastTypedIn ? TYPING_PAUSE_MS : 0;
+    lastTypedIn = typedIn;
     change(yDoc);
+    if (undoManager) undoManager.captureTimeout = 0;
     updateUndoState();
   }
+  const TYPING_PAUSE_MS = 500;
+  /** The card whose description the last write typed in. */
+  let lastTypedIn: string | undefined;
+
+  /** The description field works on the doc itself: the widget hands on whole
+   *  texts, some time after they were typed, which would undo what others
+   *  typed there meanwhile. */
+  const descriptionChanges = new Set<(transaction: Y.Transaction) => void>();
+  const descriptions: KanbanDescriptions = {
+    read: (card) => (yDoc ? readCardDescription(yDoc, card) : ''),
+    write: (card, description) =>
+      write((doc) => updateCardInYDoc(doc, card, { description }), card),
+    observe: (changed) => {
+      descriptionChanges.add(changed);
+      return () => descriptionChanges.delete(changed);
+    }
+  };
 
   /** Store the card at `index` of the widget's cards where it is there. */
   function placeFromWidget(index: number): void {
@@ -498,7 +535,11 @@
     });
     kanbanApi.on('update-card', ({ id, card }) => {
       const now = mapCard({ ...card, id });
-      const changed = Object.entries(now).filter(([key]) => key in card);
+      // The description is in the doc already, see `descriptions`.
+      const changed = Object.entries(now).filter(
+        ([key]) => key in card && key !== 'id' && key !== 'description'
+      );
+      if (changed.length === 0) return;
       write((doc) =>
         updateCardInYDoc(doc, now.id, Object.fromEntries(changed))
       );
@@ -1191,7 +1232,16 @@
   function captureSave(): (() => Promise<void>) | null {
     if (!yDoc) return null;
     const capturedNoteId = noteId;
-    const renderSnapshot = captureKanbanSave(yDoc);
+    const captured = {
+      id: capturedNoteId,
+      body: boardToPlainText(readBoardFromYDoc(yDoc)),
+      yrs_state: Y.encodeStateAsUpdate(yDoc),
+      ...(converted ? { payload_schema: BOARD_VERSION } : {})
+    };
+    const copied = isConverted(yDoc)
+      ? { ...captured, payload_schema: BOARD_VERSION }
+      : captured;
+    const here = tree.notesById[noteId];
     const acknowledge = captureBrowserAcknowledgement(capturedNoteId);
     // A sync may store another state before this one lands. Naming the
     // revision it was made from has the two merged.
@@ -1202,15 +1252,22 @@
     return async () => {
       savingState = 'saving';
       try {
-        const captured = await renderSnapshot();
         const saved = await apiSaveNote(
           {
-            id: capturedNoteId,
             ...captured,
             ...(base !== undefined ? { base_revision: base } : {})
           },
           acknowledge.token
-        );
+        ).catch(async (err) => {
+          if (!isNewerVersionRefusal(err)) throw err;
+          await keepAsCopy(copied, here);
+          return null;
+        });
+        if (!saved) {
+          acknowledge();
+          savingState = 'saved';
+          return;
+        }
         if (yDoc && noteId === saved.id && storedRevision.id === saved.id) {
           storedRevision = takeInSaved(
             yDoc,
@@ -1228,6 +1285,25 @@
       }
     };
   }
+
+  /** A newer app converted the board before an edit made here was stored: keep
+   *  the board with that edit next to it, as a pull keeps unsent edits. */
+  async function keepAsCopy(
+    board: Omit<UpdateNoteInput, 'id'>,
+    here: (typeof tree.notesById)[string] | undefined
+  ): Promise<void> {
+    copyId ??= await createNoteIn(
+      here?.parent_collection_id ?? null,
+      `${here?.title ?? 'Untitled'} (conflict, ${new Date().toISOString().slice(0, 10)})`,
+      'kanban',
+      '',
+      here?.tags ?? []
+    );
+    await apiSaveNote({ ...board, id: copyId });
+  }
+  /** Made by {@link keepAsCopy}. What is typed until the tree has the board
+   *  read-only goes into it as well. */
+  let copyId: string | undefined;
 
   // ---- History ----
   function currentSnapshot(): string {
@@ -1249,6 +1325,10 @@
         readBoardFromYDoc(snapshotDoc),
         KANBAN_RESTORE_ORIGIN
       );
+      // Undo would put back once more what the restore has put back already.
+      // The restore has an undo of its own, in the history.
+      undoManager?.clear();
+      updateUndoState();
       board = readBoardFromYDoc(yDoc);
       closeEditorOfRemovedCard();
     } finally {
@@ -1289,6 +1369,9 @@
       const undoKey = `kanban:${noteId}`;
       const note = await loadNote(noteId);
       if (!host) return; // unmounted while awaiting
+      // A newer app converted it before this window's tree heard of it. The
+      // tree has it opened read-only next.
+      if (note.newer_version) return;
       const savedUndo = await takeRetainedUndo<YjsUndoJSON>(
         undoKey,
         note,
@@ -1310,6 +1393,7 @@
       }
       // A brand-new board (never edited) has no columns yet — seed the default
       // three so the user lands on a usable board. No-op for existing boards.
+      observeConversion(localYDoc, () => (converted = true));
       seedDefaultBoard(localYDoc);
       board = readBoardFromYDoc(localYDoc);
       const manager = createKanbanUndoManager(localYDoc);
@@ -1332,11 +1416,12 @@
       // sync merge — lands as a `Y.Doc` 'update'. One hook drives the debounced
       // save; sync-merge updates skip it (already persisted, and the pull
       // recorded it in history). Peer ops count as remote history edits;
-      // render writes and other provider traffic count as none.
+      // other provider traffic counts as none.
       localYDoc.on('update', (_update: Uint8Array, origin: unknown) => {
         if (!saveReady) return;
+        if (isLocalEditOrigin(origin) || origin === KANBAN_RESTORE_ORIGIN)
+          converted = true;
         if (origin === REMOTE_SYNC_ORIGIN) return;
-        if (origin === KANBAN_RENDER_ORIGIN) return;
         scheduleSave();
         if (capturingHistory) return;
         if (isLocalEditOrigin(origin)) historyCapture.schedule();
@@ -1350,6 +1435,8 @@
       // widget keeps its own optimistic state mid-interaction.
       stopObserve = observeBoard(localYDoc, (events) => {
         docChanges += 1;
+        for (const changed of descriptionChanges)
+          changed(events[0].transaction);
         if (isLocalOnly(events)) return;
         board = readBoardFromYDoc(localYDoc);
         const removed = closeEditorOfRemovedCard();
@@ -1377,6 +1464,14 @@
       unsubSync = onRemoteNoteChange(
         () => noteId,
         (fresh) => {
+          // Converted to a version this app cannot write: nothing of it goes
+          // into the document or to the room. The tree has it opened
+          // read-only next; what is not saved yet is kept as a copy.
+          if (fresh.newer_version) {
+            void saveScheduler.flush().catch(() => {});
+            collabSession.disconnect();
+            return;
+          }
           if (yDoc && fresh.yrs_state.length > 0) {
             Y.applyUpdate(
               yDoc,
