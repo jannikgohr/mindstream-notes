@@ -177,10 +177,11 @@ for every kind: a history comes back while the stored note holds all the
 editor had, so a sync that added to the note leaves it, and a note replaced
 meanwhile (a conversion, a Can-view downgrade) opens with none. A text editor
 drops the steps on whole lines or top-level blocks that changed elsewhere or
-read like one that did, and the older ones (`undo-overlap.ts`). The kept
-histories are at most 16 million characters together, and the oldest go first.
-Folio's history can't be saved, because yrs links text an undo brought back to
-its original in memory only, so a Folio tab parks its whole core instead
+read like one that did, and the older ones (`undo-overlap.ts`). Handwriting
+drops all of them at any change from elsewhere. The kept histories are at most
+16 million characters together, and the oldest go first. Folio's history can't
+be saved, because yrs links text an undo brought back to its original in
+memory only, so a Folio tab parks its whole core instead
 (`$lib/editor/folio/parked-cores.ts`, at most eight). Excalidraw gives no
 access to its history, so a drawing loses it. Dockview takes a hidden tab's
 content out of the page, which resets its scroll, so `desktop/note-scroll.ts`

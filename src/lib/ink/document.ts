@@ -399,15 +399,18 @@ export class InkDocument {
   }
 
   applyRemoteUpdate(update: Uint8Array): boolean {
+    // Yjs reports only what is new. A pull often brings back what is here.
+    const end = () => this.resetUndoHistory();
+    this.doc.on('update', end);
     try {
       Y.applyUpdate(this.doc, update);
       this.invalidateVisibleStrokeCache();
       this.invalidateStrokeMapCache();
-      this.undo.length = 0;
-      this.redo.length = 0;
       return true;
     } catch {
       return false;
+    } finally {
+      this.doc.off('update', end);
     }
   }
 

@@ -28,6 +28,7 @@
     type StrokeSmoothing
   } from '$lib/ink/stroke-smoothing';
   import { createInkSaveController } from '$lib/ink/save-controller';
+  import { decodeUpdate } from 'yjs';
   import { createCollabSession } from '$lib/editor/collab-session';
   import {
     drawPages as paintPages,
@@ -50,6 +51,7 @@
     zoomAroundPoint,
     zoomToScale
   } from '$lib/ink/view-transform';
+  import { onRemoteNoteChange } from '$lib/notes/remote-change';
   import { tabMemory } from '$lib/layout/tab-memory';
   import { createHistoryCapture } from '$lib/history/capture-scheduler';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
@@ -290,6 +292,7 @@
   let collabReady = false;
   let lastSeenPushed = false;
   let unsubSession: (() => void) | null = null;
+  let unsubSync: (() => void) | null = null;
   let editorListener: EditorListener | null = null;
   let mobileToolbar = $state(false);
   /** Where a toolbar over the canvas ends, which takes two rows on a phone. */
@@ -720,9 +723,21 @@
     contentRevision = ++contentChanges;
     pruneSelection();
     syncHistoryState();
+    const places = () =>
+      hasSelection
+        ? documentPages.map(({ id }, i) => `${id} ${pageRect(layout, i)}`)
+        : [];
+    const before = places();
     layout = doc.layout();
     const pages = doc.pages();
     documentPages = pages;
+    const now = places();
+    if (now.some((place, i) => place !== (before[i] ?? place))) {
+      // The frame and a drag of it were measured on the pages as they were.
+      const bounds = selectionBounds();
+      selectionFrame = bounds ? frameFromBounds(bounds) : null;
+      cancelSelectionMove();
+    }
     pagesKey = JSON.stringify(
       pages.map(({ width, height, background }) => [
         width,
@@ -1421,6 +1436,7 @@
       void drawingCancelLiveInk();
       void drawingSetLiveInkFingerDrawing(false);
     }
+    takeInHeldChanges();
   }
 
   function updateTouchGesture() {
@@ -2071,6 +2087,7 @@
       sliceRemovedIds.clear();
     } else {
       doc.finishEraserDrag(hits);
+      hits.clear();
     }
     syncHistoryState();
   }
@@ -2081,6 +2098,28 @@
     lastPointer = null;
     touchGesture = null;
     drawingStrokeActive = false;
+    takeInHeldChanges();
+  }
+
+  /**
+   * Edits from elsewhere that wait for the pen. A stroke belongs to the page
+   * it was begun on, and that one may move.
+   */
+  let heldChanges: (() => void)[] = [];
+
+  function takeInBetweenStrokes(change: () => void) {
+    heldChanges.push(change);
+    if (pointerMode !== 'draw') takeInHeldChanges();
+  }
+
+  function takeInHeldChanges() {
+    if (heldChanges.length === 0) return;
+    // An erase so far becomes a step, which ends with the others.
+    for (const hits of [eraserHits, androidStylusEraserHits])
+      finishEraseDrag(hits);
+    const changes = heldChanges;
+    heldChanges = [];
+    for (const change of changes) change();
   }
 
   function releaseActivePointerCapture() {
@@ -2360,7 +2399,8 @@
   }
 
   function undo() {
-    if (!doc) return;
+    // A change that waits for the pen ends the history once it is in.
+    if (!doc || heldChanges.length > 0) return;
     flushQueuedEraserSamples();
     selectedStrokeIds = [];
     selectionFrame = null;
@@ -2371,7 +2411,8 @@
   }
 
   function redo() {
-    if (!doc) return;
+    // A change that waits for the pen ends the history once it is in.
+    if (!doc || heldChanges.length > 0) return;
     flushQueuedEraserSamples();
     selectedStrokeIds = [];
     selectionFrame = null;
@@ -2674,15 +2715,32 @@
       encode_diff_for_state_vector: (stateVector) =>
         doc?.encodeDiffForStateVector(stateVector) ?? new Uint8Array(),
       apply_remote_update: (update) => {
-        const applied = doc?.applyRemoteUpdate(update) ?? false;
-        if (applied) {
+        try {
+          decodeUpdate(update);
+        } catch {
+          return false;
+        }
+        // Saved now, as the app may close before the pen is up.
+        queueSaveUpdates([update]);
+        takeInBetweenStrokes(() => {
+          if (!doc?.applyRemoteUpdate(update)) return;
           refreshFromDoc();
           if (!restoringHistorySnapshot) historyCapture.schedule('remote');
-          queueSaveUpdates([update]);
-        }
-        return applied;
+        });
+        return true;
       }
     };
+    // What a sync stored needs no save and has its version in the history.
+    unsubSync = onRemoteNoteChange(
+      () => noteId,
+      ({ yrs_state }) => {
+        if (yrs_state.length === 0) return;
+        takeInBetweenStrokes(() => {
+          if (doc?.applyRemoteUpdate(new Uint8Array(yrs_state)))
+            refreshFromDoc();
+        });
+      }
+    );
     const settings = currentToolbarSettings();
     tool = normalizeInkTool(settings.tool);
     colorArgb = settings.colorArgb ?? DEFAULT_COLOR;
@@ -2791,6 +2849,8 @@
   });
 
   onDestroy(() => {
+    finishActiveStroke();
+    takeInHeldChanges();
     if (memory && allowPageEditing && viewInitialized)
       memory.inkPlace = placeOfView(view, layoutForPages(documentPages));
     releaseUndo?.();
@@ -2838,6 +2898,8 @@
     collabReady = false;
     unsubSession?.();
     unsubSession = null;
+    unsubSync?.();
+    unsubSync = null;
     collabSession.destroy();
     collabConfigured = false;
     collabOnline = false;
