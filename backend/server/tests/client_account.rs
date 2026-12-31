@@ -422,6 +422,19 @@ fn devices_are_listed_and_signed_out_one_by_one_or_all_at_once() {
     assert!(left[0].current());
 }
 
+/// A member's name is a part of the address their access is changed at. On a
+/// closed server only a name that is refused as such gets this answer.
+#[test]
+fn names_a_member_address_cannot_hold_are_taken() {
+    let url = common::start_server(common::closed_signup);
+    for name in ["leave", "Leave", ".", ".."] {
+        let user = User::new(name, "someone@test.local");
+        let signup =
+            Account::signup_with(device(&url, "Laptop"), &user, PASSWORD, &SignupWith::new());
+        assert_eq!(reason(signup), "user_exists", "{name}");
+    }
+}
+
 #[test]
 fn closed_server_takes_a_signup_with_a_code_and_no_other() {
     let url = common::start_server(common::closed_signup);

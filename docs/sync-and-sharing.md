@@ -87,8 +87,10 @@ again to sync.
 
 **Change password** under **Security** asks for your current password, and a
 code if you use two-factor sign-in. Changing your password or turning on an
-authenticator also signs every other device out. The server signs out a device
-nobody has used for 90 days, unless its administrator changed that.
+authenticator also signs every other device out. If somebody else knew the old
+password, [create a new recovery key](#your-recovery-key) as well. The server
+signs out a device nobody has used for 90 days, unless its administrator
+changed that.
 
 ## How sync works
 
@@ -234,11 +236,12 @@ empty it. **Empty trash** and the automatic cleanup on a member's device leave
 it alone. How long that trash stays is the owner's setting.
 
 **Sharing → Manage access…** lists everyone with access. Change someone's
-access there, or remove them, which takes the folder off their devices.
-Someone you removed can't rejoin by any invite link, not even a new one, until
-you invite them by username. If the folder has invite links left, the app asks
-whether to revoke them. Anyone holding one can still join, including the
-person you removed, with another account.
+access there, or remove them, which takes the folder off their devices. After
+lowering the access of someone who joined by an invite link, remove that link
+as well. Someone you removed can't rejoin by any invite link, not even a new
+one, until you invite them by username. If the folder has invite links left,
+the app asks whether to revoke them. Anyone holding one can still join,
+including the person you removed, with another account.
 
 **Stop sharing…** removes everyone at once, and you keep the folder. It syncs
 first, so it needs the server. What the others wrote reaches you before they

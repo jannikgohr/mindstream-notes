@@ -463,7 +463,7 @@ pub async fn confirm_totp(
     let mut tx = state.pool.begin().await?;
     // Turning a second factor on ends the other sessions. A sign-in on the
     // password alone must not slip in behind that.
-    auth::lock_account(&mut tx, user.account_id).await?;
+    auth::lock_own_account(&mut tx, &user).await?;
     let pending: Option<(i64, Vec<u8>)> = sqlx::query_as(
         "SELECT id, secret FROM second_factors
          WHERE account_id = $1 AND kind = 'totp' AND confirmed_at IS NULL
@@ -650,6 +650,7 @@ pub async fn revoke_session(
     Path(session): Path<i64>,
 ) -> ApiResult<StatusCode> {
     let mut tx = state.pool.begin().await?;
+    auth::lock_own_account(&mut tx, &user).await?;
     let ended = sqlx::query("DELETE FROM sessions WHERE id = $1 AND account_id = $2")
         .bind(session)
         .bind(user.account_id)
@@ -669,6 +670,7 @@ pub async fn revoke_other_sessions(
     user: AuthUser,
 ) -> ApiResult<StatusCode> {
     let mut tx = state.pool.begin().await?;
+    auth::lock_own_account(&mut tx, &user).await?;
     close_sessions(&mut tx, user.account_id, Some(user.session_id)).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)

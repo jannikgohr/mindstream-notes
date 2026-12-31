@@ -40,6 +40,15 @@ use tower::ServiceExt;
 use crate::error::{ApiError, ApiResult};
 use crate::AppState;
 
+/// Whether `ip` is in a trusted network. A listener on `[::]` sees an IPv4
+/// peer as `::ffff:a.b.c.d`, which the IPv4 networks stand for as well.
+fn is_trusted(ip: IpAddr, trusted: &[IpNet]) -> bool {
+    let plain = ip.to_canonical();
+    trusted
+        .iter()
+        .any(|net| net.contains(&ip) || net.contains(&plain))
+}
+
 /// The address a request came from, looking through proxies we trust.
 ///
 /// A proxy appends the address it received a request from to
@@ -47,22 +56,40 @@ use crate::AppState;
 /// proxies ends at the first address nobody we trust vouches for, which is
 /// the client. Anything left of it was supplied by the client and is
 /// ignored, so a caller cannot pick its own address.
-pub fn client_address(peer: IpAddr, forwarded_for: Option<&str>, trusted: &[IpNet]) -> IpAddr {
-    let is_trusted = |ip: &IpAddr| trusted.iter().any(|net| net.contains(ip));
-    if !is_trusted(&peer) {
+///
+/// A proxy may add its address to the last line of the header or as a line
+/// of its own, so the lines count as one list.
+pub fn client_address<'a>(
+    peer: IpAddr,
+    forwarded_for: impl DoubleEndedIterator<Item = &'a [u8]>,
+    trusted: &[IpNet],
+) -> IpAddr {
+    if !is_trusted(peer, trusted) {
         return peer;
     }
     let mut client = peer;
-    for hop in forwarded_for.unwrap_or("").rsplit(',') {
-        let Ok(ip) = hop.trim().parse::<IpAddr>() else {
+    let hops = forwarded_for
+        .rev()
+        .flat_map(|line| line.rsplit(|byte| *byte == b','));
+    for hop in hops {
+        let Some(ip) = hop_address(hop) else {
             break;
         };
         client = ip;
-        if !is_trusted(&ip) {
+        if !is_trusted(ip, trusted) {
             break;
         }
     }
     client
+}
+
+/// The address in one entry of `X-Forwarded-For`, which some proxies write
+/// with the port.
+fn hop_address(hop: &[u8]) -> Option<IpAddr> {
+    let hop = std::str::from_utf8(hop).ok()?.trim();
+    hop.parse()
+        .or_else(|_| hop.parse().map(|hop: SocketAddr| hop.ip()))
+        .ok()
 }
 
 pub struct ClientAddress(pub IpAddr);
@@ -78,8 +105,9 @@ impl FromRequestParts<AppState> for ClientAddress {
             .ok_or_else(|| ApiError::internal("the peer address is not available"))?;
         let forwarded = parts
             .headers
-            .get("x-forwarded-for")
-            .and_then(|value| value.to_str().ok());
+            .get_all("x-forwarded-for")
+            .iter()
+            .map(|line| line.as_bytes());
         Ok(Self(client_address(
             peer,
             forwarded,
@@ -592,7 +620,7 @@ impl CappedListener {
                 }
             };
             let ip = address.ip();
-            let permit = if self.trusted.iter().any(|net| net.contains(&ip)) {
+            let permit = if is_trusted(ip, &self.trusted) {
                 self.gate.enter_shared()
             } else {
                 self.gate.enter(ip)
@@ -1782,11 +1810,15 @@ mod tests {
         text.parse().unwrap()
     }
 
+    fn seen_as(peer: IpAddr, lines: &[&str], trusted: &[IpNet]) -> IpAddr {
+        client_address(peer, lines.iter().map(|line| line.as_bytes()), trusted)
+    }
+
     #[test]
     fn untrusted_peer_cannot_name_its_own_address() {
         let trusted = nets(&["10.0.0.0/8"]);
         assert_eq!(
-            client_address(ip("203.0.113.9"), Some("198.51.100.1"), &trusted),
+            seen_as(ip("203.0.113.9"), &["198.51.100.1"], &trusted),
             ip("203.0.113.9")
         );
     }
@@ -1796,29 +1828,64 @@ mod tests {
         let trusted = nets(&["10.0.0.0/8", "127.0.0.0/8"]);
         // client -> edge proxy (10.0.0.2) -> local proxy (10.0.0.3) -> us
         assert_eq!(
-            client_address(ip("10.0.0.3"), Some("203.0.113.9, 10.0.0.2"), &trusted),
+            seen_as(ip("10.0.0.3"), &["203.0.113.9, 10.0.0.2"], &trusted),
             ip("203.0.113.9")
         );
         // The client put a forged entry in front; it is left of the real
         // one and never reached.
         assert_eq!(
-            client_address(
+            seen_as(
                 ip("10.0.0.3"),
-                Some("198.51.100.1, 203.0.113.9, 10.0.0.2"),
+                &["198.51.100.1, 203.0.113.9, 10.0.0.2"],
                 &trusted
             ),
             ip("203.0.113.9")
         );
         // No header at all: the proxy itself is the best answer there is.
-        assert_eq!(
-            client_address(ip("10.0.0.3"), None, &trusted),
-            ip("10.0.0.3")
-        );
+        assert_eq!(seen_as(ip("10.0.0.3"), &[], &trusted), ip("10.0.0.3"));
         // Garbage ends the walk where it stands.
         assert_eq!(
-            client_address(ip("10.0.0.3"), Some("nonsense, 10.0.0.2"), &trusted),
+            seen_as(ip("10.0.0.3"), &["nonsense, 10.0.0.2"], &trusted),
             ip("10.0.0.2")
         );
+    }
+
+    #[test]
+    fn a_proxy_may_add_a_line_of_its_own() {
+        let trusted = nets(&["10.0.0.0/8"]);
+        for lines in [
+            &["198.51.100.1", "203.0.113.9"][..],
+            &["198.51.100.1, 203.0.113.9", "10.0.0.2"],
+            &["198.51.100.1", "203.0.113.9, 10.0.0.2"],
+        ] {
+            assert_eq!(
+                seen_as(ip("10.0.0.3"), lines, &trusted),
+                ip("203.0.113.9"),
+                "{lines:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_entry_may_name_the_port_and_what_is_left_of_the_client_may_be_anything() {
+        let trusted = nets(&["10.0.0.0/8"]);
+        let seen = |line: &[u8]| client_address(ip("10.0.0.3"), [line].into_iter(), &trusted);
+        assert_eq!(seen(b"203.0.113.9:4711"), ip("203.0.113.9"));
+        assert_eq!(seen(b"[2001:db8::9]:4711"), ip("2001:db8::9"));
+        assert_eq!(seen(b"\xff, 203.0.113.9"), ip("203.0.113.9"));
+    }
+
+    #[test]
+    fn a_listener_on_both_ip_versions_knows_its_ipv4_proxy() {
+        let proxy = ip("::ffff:10.0.0.3");
+        for trusted in [nets(&["10.0.0.0/8"]), nets(&["::ffff:10.0.0.0/104"])] {
+            assert_eq!(
+                seen_as(proxy, &["203.0.113.9"], &trusted),
+                ip("203.0.113.9")
+            );
+        }
+        let other = nets(&["127.0.0.0/8"]);
+        assert_eq!(seen_as(proxy, &["203.0.113.9"], &other), proxy);
     }
 
     #[test]

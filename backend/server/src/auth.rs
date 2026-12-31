@@ -142,6 +142,12 @@ pub fn valid_username(username: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
 }
 
+/// Whether the address of a member, `/collection/{uid}/member/{username}/`,
+/// means something else for this name: the leave route, or a step in the path.
+fn reserved_username(username: &str) -> bool {
+    matches!(username_key(username).as_str(), "leave" | "." | "..")
+}
+
 pub(crate) fn username_key(username: &str) -> String {
     username.to_ascii_lowercase()
 }
@@ -253,6 +259,30 @@ pub(crate) async fn lock_account(conn: &mut PgConnection, account_id: i64) -> Ap
     Ok(())
 }
 
+/// [`lock_account`] for a signed-in device, which what it waited for may
+/// have signed out.
+pub(crate) async fn lock_own_account(conn: &mut PgConnection, user: &AuthUser) -> ApiResult<()> {
+    lock_account(&mut *conn, user.account_id).await?;
+    still_signed_in(conn, user).await
+}
+
+/// Ask this with the account's turn taken: signing another device out takes
+/// that turn as well, so the answer stays true until the transaction ends.
+async fn still_signed_in(conn: &mut PgConnection, user: &AuthUser) -> ApiResult<()> {
+    let stands: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sessions s JOIN accounts a ON a.id = s.account_id
+                        WHERE s.id = $1 AND NOT a.disabled)",
+    )
+    .bind(user.session_id)
+    .fetch_one(conn)
+    .await?;
+    if stands {
+        Ok(())
+    } else {
+        Err(invalid_token())
+    }
+}
+
 /// Find an account and take its turn, see [`lock_account`]. The row comes
 /// back as it is once the turn is ours, so a password changed while we
 /// waited is the one we get.
@@ -334,6 +364,13 @@ pub(crate) fn validate_signup(body: &Signup) -> ApiResult<()> {
     if !valid_username(&body.user.username) {
         return Err(ApiError::bad_request(
             "Usernames may contain letters, digits, '.', '_' and '-', up to 64 characters.",
+        ));
+    }
+    if reserved_username(&body.user.username) {
+        // The code every app has a sentence for.
+        return Err(ApiError::conflict(
+            "user_exists",
+            "That username is reserved.",
         ));
     }
     if body.user.email.is_empty() || body.user.email.len() > MAX_EMAIL_LEN {
@@ -666,7 +703,15 @@ pub(crate) async fn verify_own(
     // the same time. The wait is in the transaction, which is theirs to
     // spend: only an account can get here.
     let due = Instant::now() + SIGN_IN_TAKES;
-    let outcome = verify_signed(state, conn, headers, request, action, SignedBy::Password).await;
+    let outcome = verify_signed(
+        state,
+        &mut *conn,
+        headers,
+        request,
+        action,
+        SignedBy::Password,
+    )
+    .await;
     if outcome.is_err() {
         tokio::time::sleep_until(due).await;
     }
@@ -677,6 +722,7 @@ pub(crate) async fn verify_own(
             "This request was signed for another account.",
         ));
     }
+    still_signed_in(conn, user).await?;
     Ok((account, body))
 }
 
