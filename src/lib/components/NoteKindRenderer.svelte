@@ -8,6 +8,7 @@
   import { pluginById, pluginNoteKind } from '$lib/plugins/registry.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
   import LoadingCover from './LoadingCover.svelte';
+  import OpenedEditor, { type Opened } from './OpenedEditor.svelte';
   import { waitSign } from '$lib/wait-sign.svelte';
 
   interface Props {
@@ -26,9 +27,9 @@
     folio: loadedFolio = false
   }: Props = $props();
 
-  let LoadedComponent = $state<any | null>(null);
+  let opened = $state.raw<Opened | null>(null);
   let loadError = $state<string | null>(null);
-  const loadingSign = waitSign(() => !LoadedComponent && !loadError);
+  const loadingSign = waitSign(() => !opened && !loadError);
   let loadToken = 0;
   let destroyed = false;
 
@@ -37,7 +38,7 @@
   // — MobileEditor passes `note.note_kind` straight out of `tree.notesById` —
   // and every autosave replaces that object wholesale. Reading the prop from
   // inside the effect would subscribe it to the object's identity, so each
-  // save would re-run it, null out LoadedComponent, and remount the editor,
+  // save would re-run it, null out `opened`, and remount the editor,
   // stealing focus mid-keystroke. $derived compares with === and stops the
   // propagation when the kind string is unchanged.
   //
@@ -72,15 +73,16 @@
   });
 
   $effect(() => {
-    void currentNoteId;
+    const openedId = currentNoteId;
+    const openedKind = currentKind;
     void pluginOwner;
     const kind = newerVersion
       ? 'markdown'
       : folio && currentKind === 'markdown'
         ? FOLIO_EDITOR
-        : currentKind;
+        : openedKind;
     const token = ++loadToken;
-    LoadedComponent = null;
+    opened = null;
     loadError = null;
 
     // The loader resolves the kind against the registry synchronously; keep
@@ -88,7 +90,11 @@
     void untrack(() => loadNoteKindComponent(kind))
       .then((component) => {
         if (destroyed || token !== loadToken) return;
-        LoadedComponent = component;
+        opened = {
+          Editor: component as Opened['Editor'],
+          noteId: openedId,
+          noteKind: openedKind
+        };
       })
       .catch((err) => {
         if (destroyed || token !== loadToken) return;
@@ -113,6 +119,8 @@
   <div class="relative h-full">
     <LoadingCover label={tUi('editor.kind.loading')} />
   </div>
-{:else if LoadedComponent}
-  <LoadedComponent {noteId} noteKind={currentKind} />
+{:else if opened}
+  {#key opened}
+    <OpenedEditor {opened} />
+  {/key}
 {/if}

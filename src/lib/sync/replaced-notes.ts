@@ -7,10 +7,14 @@
  * every editor is saved, and then each shell moves its tab to the copy.
  */
 
+import { tick } from 'svelte';
 import { isTauri } from '$lib/api/core';
 import { browserStorageEnabled } from '$lib/browser/commands';
 import { listen, TauriEventName, type NoteReplaced } from '$lib/api/events';
-import { flushPendingEditorSaves } from '$lib/editor/suspend-flush';
+import {
+  flushEditorSavesOnce,
+  flushPendingEditorSaves
+} from '$lib/editor/suspend-flush';
 import {
   currentNoteId,
   forgetReplacedNote,
@@ -50,6 +54,13 @@ export async function notesReplaced(replaced: NoteReplaced[]): Promise<void> {
       console.warn('[sync] moving a tab to a note copy failed', err);
     }
   }
+  // An editor that closed for that sends what was typed since. It has to
+  // reach the copy before the redirect can end, which must not wait for
+  // someone who keeps drawing in another note.
+  await tick();
+  await flushEditorSavesOnce().catch((err) => {
+    console.warn('[sync] saving editors after a note copy failed', err);
+  });
 }
 
 export function installReplacedNotesBridge(): () => void {

@@ -13,6 +13,9 @@ vi.mock('$lib/components/DrawingNoteEditor.svelte', async () => ({
 vi.mock('$lib/components/NoteEditor.svelte', async () => ({
   default: (await import('./note-editor/__tests__/EditorProbe.svelte')).default
 }));
+vi.mock('$lib/components/FolioNoteEditor.svelte', async () => ({
+  default: (await import('./note-editor/__tests__/EditorProbe.svelte')).default
+}));
 vi.mock('$lib/components/FreeformNoteEditor.svelte', async () => ({
   default: (await import('./note-editor/__tests__/EditorProbe.svelte')).default
 }));
@@ -27,6 +30,14 @@ vi.mock('$lib/components/PluginDocumentNoteEditor.svelte', async () => ({
 }));
 
 import NoteKindRenderer from './NoteKindRenderer.svelte';
+import { closedAs } from './note-editor/__tests__/EditorProbe.svelte';
+
+// happy-dom gives comments parsed from a template a prototype Svelte's anchor
+// check does not recognize, which shifts fragments that start with a block.
+Object.defineProperty(Comment, Symbol.hasInstance, {
+  configurable: true,
+  value: (node: unknown) => (node as Node | null)?.nodeType === 8
+});
 
 afterEach(() => {
   cleanup();
@@ -34,6 +45,39 @@ afterEach(() => {
 });
 
 describe('NoteKindRenderer', () => {
+  it.each([
+    ['markdown', false],
+    ['markdown', true],
+    ['freeform', false],
+    ['ink', false],
+    ['pdf', false],
+    ['kanban', false]
+  ])(
+    'closes a %s editor (Folio: %s) as the note it was opened for',
+    async (noteKind, folio) => {
+      closedAs.length = 0;
+      const { rerender } = render(NoteKindRenderer, {
+        noteId: 'note-one',
+        noteKind,
+        folio
+      });
+      const shows = (id: string) =>
+        vi.waitFor(() =>
+          expect(screen.getByLabelText('Editor input')).toHaveProperty(
+            'value',
+            id
+          )
+        );
+      await shows('note-one');
+      const next = noteKind === 'kanban' ? 'ink' : 'kanban';
+      await rerender({ noteId: 'note-two', noteKind: next, folio: false });
+      await shows('note-two');
+
+      const own = `note-one ${noteKind}`;
+      expect(closedAs).toEqual([own, own]);
+    }
+  );
+
   it.each([
     'markdown',
     'freeform',
