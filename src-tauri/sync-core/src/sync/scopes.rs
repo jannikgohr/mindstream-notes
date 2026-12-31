@@ -32,8 +32,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::db::Db;
 use crate::error::{AppError, AppResult};
 use crate::sharing::{
-    decode_manifest, keep_unpushed_notes, open_space, purge_lost_shares, reconcile_revoked_shares,
-    rename_space, share_access_level_to_db, ShareAccessLevel,
+    decode_manifest, keep_unpushed_notes, lost_folders_wait, open_space, purge_lost_shares,
+    reconcile_revoked_shares, rename_space, share_access_level_to_db, ShareAccessLevel,
 };
 
 use super::format::{self, FormatHold, Standing};
@@ -161,6 +161,7 @@ pub(super) async fn pull_scopes(
             live.insert(scope);
         }
         reconcile_revoked_shares(db, &live)?;
+        say_lost(db, show)?;
         return Ok(pulled);
     }
 
@@ -205,7 +206,18 @@ pub(super) async fn pull_scopes(
     }
 
     purge_lost_shares(db, &gone)?;
+    say_lost(db, show)?;
     Ok(pulled)
+}
+
+/// Say `false` if folders with unsent changes were lost. The tree waits for
+/// the end of the sync, which names the copies, and the caller can note the
+/// folders now: what comes next can take long, and the app may end in it.
+fn say_lost(db: &Db, show: &dyn Fn(bool)) -> AppResult<()> {
+    if db.with_conn(lost_folders_wait)? {
+        show(false);
+    }
+    Ok(())
 }
 
 /// Pull one shared folder, and fail when that does not work. For a caller

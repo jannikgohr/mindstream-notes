@@ -109,7 +109,11 @@
   import { importPdfs } from '$lib/import-pdfs';
   import { pushToast } from '$lib/components/toast.svelte';
   import { currentNoteId } from '$lib/notes/replaced-ids';
-  import { onNotesReplaced } from '$lib/sync/replaced-notes';
+  import {
+    copyNotice,
+    onNotesReplaced,
+    showCopyNotice
+  } from '$lib/sync/replaced-notes';
   import { settings } from '$lib/settings/store.svelte';
   import { getNoteStatus } from '$lib/stores/note-status.svelte';
   import { SvelteSet } from 'svelte/reactivity';
@@ -631,7 +635,7 @@
    * copy, in the same place, once the editors have saved into it.
    */
   async function carryOnInCopies(replaced: NoteReplaced[]) {
-    let carried = false;
+    const carried: string[] = [];
     for (const { old_id, new_id } of replaced) {
       const panel = openPanels.get(old_id);
       if (!panel || !dock) continue;
@@ -653,10 +657,9 @@
       }
       previewNotes.delete(old_id);
       panel.api.close();
-      carried ||= !!copy;
+      if (copy) carried.push(new_id);
     }
-    if (carried)
-      pushToast(tUi('notifications.sync.noteCopied'), { durationMs: 0 });
+    if (carried.length > 0) showCopyNotice(await copyNotice(carried));
   }
 
   function activateOpenNote(panel: IDockviewPanel, opts: OpenNoteOptions) {

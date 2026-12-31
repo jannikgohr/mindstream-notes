@@ -117,7 +117,11 @@
   } from './state.svelte';
   import { onOpenTabView } from '$lib/plugins/tab-views';
   import { startUpdateScans } from '$lib/notifications/store.svelte';
-  import { onNotesReplaced } from '$lib/sync/replaced-notes';
+  import {
+    copyNotice,
+    onNotesReplaced,
+    showCopyNotice
+  } from '$lib/sync/replaced-notes';
   import { pushToast } from '$lib/components/toast.svelte';
   import { markStartupShellReady } from '$lib/startup-ready';
 
@@ -175,13 +179,11 @@
       navigateToTabView(pluginId, viewId);
     });
     // A note kept as a copy, see `sync/replaced-notes.ts`.
-    const unsubCopies = onNotesReplaced((replaced) => {
-      let open = false;
-      for (const { old_id, new_id } of replaced) {
-        open = carryOnInCopy(old_id, new_id) || open;
-      }
-      if (open)
-        pushToast(tUi('notifications.sync.noteCopied'), { durationMs: 0 });
+    const unsubCopies = onNotesReplaced(async (replaced) => {
+      const open = replaced
+        .filter(({ old_id, new_id }) => carryOnInCopy(old_id, new_id))
+        .map(({ new_id }) => new_id);
+      if (open.length > 0) showCopyNotice(await copyNotice(open));
     });
     return () => {
       delete document.documentElement.dataset.shell;

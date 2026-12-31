@@ -88,7 +88,7 @@ describe('sharing API fallback (non-Tauri)', () => {
   });
 
   it('resolves the share-lifecycle commands as no-ops', async () => {
-    await expect(leaveSharedCollection('folder_1')).resolves.toBeUndefined();
+    await expect(leaveSharedCollection('folder_1')).resolves.toEqual([]);
     await expect(stopSharingCollection('folder_1')).resolves.toBeUndefined();
   });
 

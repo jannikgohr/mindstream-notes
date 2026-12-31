@@ -35,7 +35,11 @@ export function signedOutRemoteOutcome(
   command: string,
   args?: Record<string, unknown>
 ): SignedOutRemoteOutcome {
-  if (command === 'session' || command === 'note_room_info') {
+  if (
+    command === 'session' ||
+    command === 'note_room_info' ||
+    command === 'take_lost_folders'
+  ) {
     return { handled: true, ok: true, result: null };
   }
   if (command === 'note_room_ticket') {

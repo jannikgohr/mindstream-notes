@@ -652,7 +652,7 @@ fn purge_local_scope_removes_scoped_rows_and_cursors() {
 }
 
 #[test]
-fn purge_local_subtree_removes_root_and_descendants_even_without_scope() {
+fn purge_subtree_rows_removes_root_and_descendants_even_without_scope() {
     // The reconciliation path for a broken / NULL-scope share: removal must
     // work off the collection id alone.
     let db = crate::db::open_memory_for_tests();
@@ -695,7 +695,8 @@ fn purge_local_subtree_removes_root_and_descendants_even_without_scope() {
     })
     .unwrap();
 
-    purge_local_subtree(&db, "root").unwrap();
+    db.with_conn(|conn| purge_subtree_rows(conn, "root"))
+        .unwrap();
 
     db.with_conn(|conn| {
         let gone: i64 = conn.query_row(
@@ -1090,7 +1091,7 @@ fn what_waits_for_another_space_does_not_go_up_with_a_share_that_ended() {
 }
 
 #[test]
-fn a_folder_taken_away_leaves_the_notes_with_unpushed_changes() {
+fn a_folder_taken_away_leaves_the_notes_with_unpushed_changes_in_the_trash() {
     let db = crate::db::open_memory_for_tests();
     db.with_conn(|conn| {
         mindstream_storage_core::spaces::share_for_tests(conn, "scope_1", Some("read_write"), Some("alice"), false)?;
@@ -1171,7 +1172,7 @@ fn a_folder_taken_away_leaves_the_notes_with_unpushed_changes() {
     let kept: Vec<Kept> = db
         .with_conn(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT title, body, parent_collection_id, NULLIF(space_id, 'vault'), (SELECT uid FROM sync_items WHERE kind = 'note' AND row_id = notes.id AND state = 'live'), (rev > pushed_rev)
+                "SELECT iif(trashed_at IS NULL, '', '!') || title, body, parent_collection_id, NULLIF(space_id, 'vault'), (SELECT uid FROM sync_items WHERE kind = 'note' AND row_id = notes.id AND state = 'live'), (rev > pushed_rev)
                    FROM notes ORDER BY title",
             )?;
             let rows = stmt.query_map([], |r| {
@@ -1191,7 +1192,7 @@ fn a_folder_taken_away_leaves_the_notes_with_unpushed_changes() {
         kept,
         [
             (
-                "edited (unsynced, from Team)".into(),
+                "!edited (unsynced, from Team)".into(),
                 "my edit".into(),
                 None,
                 None,
@@ -1199,7 +1200,7 @@ fn a_folder_taken_away_leaves_the_notes_with_unpushed_changes() {
                 1
             ),
             (
-                "new (unsynced, from Team)".into(),
+                "!new (unsynced, from Team)".into(),
                 "my note".into(),
                 None,
                 None,

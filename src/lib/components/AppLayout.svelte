@@ -61,6 +61,7 @@
   import { installWorkerCloseBridge } from '$lib/vaults/close-bridge';
   import { retainUndoWhileHidden } from '$lib/editor/retained-undo';
   import {
+    followLostFolders,
     followSession,
     installSyncStatusBridge
   } from '$lib/notifications/sync-status';
@@ -309,6 +310,10 @@
 
   $effect(() => {
     if (backgroundReady && profilesState.loaded) followSession();
+  });
+
+  $effect(() => {
+    if (backgroundReady && profilesState.loaded) followLostFolders();
   });
 
   // Native startup injects the root appearance before paint. Keep it until

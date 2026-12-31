@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const invokeRemote = vi.fn();
+let lostFolders: object[] = [];
 let vaultChanged = () => {};
 let saveEditors = async () => {};
 vi.mock('./vault', () => ({
-  invokeRemote,
+  invokeRemote: (command: string, ...args: unknown[]) =>
+    command === 'take_lost_folders'
+      ? Promise.resolve(lostFolders.splice(0))
+      : invokeRemote(command, ...args),
   onBrowserVaultChange: (listener: () => void) => (vaultChanged = listener)
 }));
 vi.mock('./server', () => ({
@@ -12,8 +16,16 @@ vi.mock('./server', () => ({
   pageMayBeHosted: () => true
 }));
 const emit = vi.hoisted(() => vi.fn(async (..._event: unknown[]) => {}));
-vi.mock('$lib/api/events', () => ({ emit }));
+let pulled = (_settled: boolean) => {};
+vi.mock('$lib/api/events', () => ({
+  emit,
+  listen: (_event: string, listener: typeof pulled) => {
+    pulled = listener;
+    return Promise.resolve(() => {});
+  }
+}));
 vi.mock('$lib/editor/suspend-flush', () => ({
+  onAppSuspend: () => () => {},
   flushEditorSavesOnce: () => saveEditors(),
   // As while a peer keeps drawing in an open note.
   flushPendingEditorSaves: () => new Promise(() => {})
@@ -50,6 +62,26 @@ it('syncs although an editor could not save', async () => {
     invokeRemote.mockReset();
     emit.mockClear();
   }
+});
+
+it('notes a shared folder that is lost while the sync still runs, for this vault', async () => {
+  const lost = () =>
+    Object.entries(
+      JSON.parse(
+        localStorage.getItem('notes-app:settings:v1:vault:default') ?? '{}'
+      )
+    ).filter(([id]) => id.startsWith('sync.lostFolder.'));
+  invokeRemote.mockReset().mockImplementation(async () => {
+    lostFolders = [{ name: 'Team', notes: 2 }];
+    pulled(false);
+    await vi.waitFor(() => expect(lost()).toHaveLength(1));
+    throw new Error('cut off');
+  });
+  await expect(browserAccount.sync()).rejects.toThrow('cut off');
+  emit.mockClear();
+  expect(lost()).toEqual([
+    [expect.any(String), { name: 'Team', notes: 2, at: expect.any(Number) }]
+  ]);
 });
 
 it('says that a sync has ended when it failed, too', async () => {

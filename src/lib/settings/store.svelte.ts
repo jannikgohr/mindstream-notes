@@ -182,6 +182,8 @@ function scopeForId(id: string): 'V' | 'D' {
   if (id.startsWith('account.')) return 'V';
   // The file tree's open folders name folders of one vault.
   if (id === 'ui.expandedFolders') return 'V';
+  // Its notes are in the trash of one vault.
+  if (id.startsWith('sync.lostFolder.')) return 'V';
   return 'D';
 }
 
@@ -787,7 +789,7 @@ export function resetSettingValue(id: string): Promise<void> {
 async function persistResetSettingValue(id: string): Promise<void> {
   if (!isTauri()) assertVaultNotUnavailable(`resetting ${id}`);
   const def = settingDef(id);
-  if (!def && !id.startsWith('hotkey.')) return;
+  if (!def && !/^(hotkey|sync\.lostFolder)\./.test(id)) return;
   if (externalStore?.owns(id)) {
     await externalStore.clear(id);
     return;

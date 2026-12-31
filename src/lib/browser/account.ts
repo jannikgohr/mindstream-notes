@@ -6,12 +6,14 @@
  */
 import { CommandErrorCode } from '$lib/api/core';
 import { isCommandError, toErrorMessage } from '$lib/api/errors';
-import { emit, type SyncCompletedPayload } from '$lib/api/events';
+import { emit, listen, type SyncCompletedPayload } from '$lib/api/events';
 import { flushEditorSavesOnce } from '$lib/editor/suspend-flush';
 import type { SyncReport } from '$lib/api/sync';
 import { hostingServer, pageMayBeHosted } from './server';
 import { setSessionHeldByTab } from './tab-session';
 import { forgetTrashAgreement } from '$lib/trash/notice.svelte';
+import { LOST_FOLDER_SETTING } from '$lib/notifications/sync-status';
+import { setSettingValue } from '$lib/settings/store.svelte';
 import { invokeRemote, onBrowserVaultChange } from './vault';
 
 interface Credentials {
@@ -178,7 +180,9 @@ export const browserAccount = {
     unsent = undefined;
     allSent = false;
     plan();
-    const result = (await invokeRemote('sync')) as SyncOutcome;
+    const result = (await invokeRemote('sync').finally(
+      rememberLostFolders
+    )) as SyncOutcome;
     switch (result.outcome) {
       case 'completed':
         lastSync = started;
@@ -202,6 +206,26 @@ export const browserAccount = {
     }
   }
 };
+
+/** The user is told of each until they dismiss it. A sync that failed may have
+ *  lost one too. */
+async function rememberLostFolders(): Promise<void> {
+  try {
+    const lost = (await invokeRemote('take_lost_folders')) as object[] | null;
+    for (const folder of lost ?? [])
+      await setSettingValue(LOST_FOLDER_SETTING + crypto.randomUUID(), {
+        ...folder,
+        at: Date.now()
+      });
+  } catch (error) {
+    console.warn('[sync] lost folders could not be noted', error);
+  }
+}
+
+// Said once they are gone, while what the sync sends can still take long.
+void listen('tree-pulled', (settled) => {
+  if (!settled) void rememberLostFolders();
+});
 
 /** With the setting "Live", a change made here goes up once no other has
  *  followed it for this long, */

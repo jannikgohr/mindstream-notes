@@ -247,7 +247,7 @@ fn folder_scope(conn: &Connection, id: &str) -> AppResult<Option<Option<String>>
 
 /// The folder at the top of a space: the shared folder itself, or the root
 /// (`None`) for the vault.
-fn top_of_space(conn: &Connection, scope: Option<&str>) -> AppResult<Option<String>> {
+pub fn top_of_space(conn: &Connection, scope: Option<&str>) -> AppResult<Option<String>> {
     let Some(scope) = scope else {
         return Ok(None);
     };

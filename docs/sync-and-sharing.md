@@ -246,14 +246,23 @@ including the person you removed, with another account.
 **Stop sharing…** removes everyone at once, and you keep the folder. It syncs
 first, so it needs the server. What the others wrote reaches you before they
 lose access. If it fails, the folder stays shared and you can try again.
-Someone you shared with can choose **Leave shared folder…**.
 
-When a folder goes from someone's devices because they left it, they were
-removed, sharing stopped or the folder was deleted, notes with changes that had
-not synced yet stay as their own notes at the top of **Home**, named
-`<title> (unsynced, from <folder>)`. The same happens when someone is changed
-from **Can edit** to **Can view**: their unsynced changes stay as such notes,
-and the folder shows the shared version again.
+Someone you shared with can choose **Leave shared folder…**. The app sends
+their changes first. If some can't be sent, it says how many notes are
+affected, and leaving discards those changes. Leaving needs the server. Without
+a connection nothing changes.
+
+On a device where nobody was asked, unsynced changes go to the trash. That is
+so on someone's other devices when they leave, and on all of them when they
+are removed, sharing stops or the folder is deleted. The copy is named
+`<title> (unsynced, from <folder>)`, and a notice says how many notes there
+are. The time until the trash is emptied starts when the device puts them
+there. A note they had just moved into the folder, and that had not synced
+since, goes back to **Home** instead.
+
+When someone is changed from **Can edit** to **Can view**, their unsynced
+changes stay as such copies at the top of **Home**, and the folder shows the
+shared version again.
 
 ### Invite links
 

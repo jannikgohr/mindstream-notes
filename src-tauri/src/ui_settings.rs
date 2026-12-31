@@ -914,6 +914,34 @@ pub fn remember_ended_session(app: &AppHandle, server_url: &str) -> AppResult<()
     Ok(())
 }
 
+/// Keep for the UI which shared folders this account lost with unsent changes
+/// in them, each under a key of its own, which the UI clears once the user has
+/// dismissed its notice.
+pub fn remember_lost_folders(
+    app: &AppHandle,
+    lost: Vec<mindstream_sync_core::sharing::LostFolder>,
+) -> AppResult<()> {
+    if lost.is_empty() {
+        return Ok(());
+    }
+    let vault_id = app.state::<crate::paths::ActiveProfile>().id.clone();
+    let (root, vault) = context(app, &vault_id)?;
+    for folder in lost {
+        let value = serde_json::json!({
+            "name": folder.name,
+            "notes": folder.notes,
+            "at": mindstream_storage_core::time::now_ms(),
+        });
+        let id = format!("sync.lostFolder.{}", uuid::Uuid::new_v4());
+        access(&root, &vault, Some((id, Some(value))))?;
+    }
+    let event_name = crate::app_events::AppEvent::UiSettingsChanged.as_str();
+    if let Err(err) = app.emit(event_name, ()) {
+        log::warn!("[ui-settings] failed to emit {event_name}: {err}");
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn initialize_ui_settings(
     app: AppHandle,

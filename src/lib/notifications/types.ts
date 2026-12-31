@@ -15,6 +15,7 @@ export type NotificationKind =
   | 'sync-format'
   | 'sync-protocol'
   | 'sync-quarantine'
+  | 'folder-lost'
   | 'plugin-gated'
   | 'plugin-new';
 export type NotificationWidgetType = 'update' | 'share-invite' | 'generic';
