@@ -271,6 +271,7 @@ pub(in crate::sync) fn absorb_unseen_note(
     payload: &NotePayload,
     uid: &str,
 ) -> AppResult<bool> {
+    let alone = conn.is_autocommit();
     in_transaction(conn, |c| {
         let row_scope: Option<Option<String>> = c
             .query_row(
@@ -304,7 +305,15 @@ pub(in crate::sync) fn absorb_unseen_note(
             etag: live.as_ref().map(|(_, etag)| etag.as_str()),
             scope: row_scope.as_deref(),
         };
+        let before = BeforePull::Edited { text: None }.recheck(c, &payload.id)?;
         apply_at(c, payload, home, true)?;
+        // As with a pull, the note does not wait for its history.
+        if let Err(e) = crate::history::after_pull(c, &payload.id, before) {
+            if !alone {
+                return Err(e);
+            }
+            log::warn!("[sync] history of the moved note {}: {e}", payload.id);
+        }
         // What it shows from where it was comes along, as with the move.
         if let Some(left) = left {
             mindstream_storage_core::sharing::bring_shown_assets(c, &payload.id, &left)?;
