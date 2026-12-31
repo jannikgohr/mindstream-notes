@@ -426,6 +426,38 @@ describe('NoteHistorySection on mobile', () => {
     expect(api.captureNoteVersion).not.toHaveBeenCalled();
   });
 
+  it('restores nothing once the note closed while it asks about the others in it', async () => {
+    const restored: string[] = [];
+    const close = registerNoteHistory('n11', {
+      restoreSnapshot: () => void restored.push('n11'),
+      currentSnapshot: () => 'now',
+      snapshotNow: async () => {},
+      peerCount: () => 1
+    });
+    const drawn = { ...version, note_kind: 'ink' as const };
+    api.listNoteVersions.mockReset().mockResolvedValue([drawn]);
+    api.loadNoteVersion.mockReset().mockResolvedValue({ body: 'old' });
+    api.captureNoteVersion.mockReset().mockResolvedValue(null);
+    render(NoteHistorySection, { noteId: 'n11', noteKind: 'ink' });
+    await fireEvent.click(
+      await screen.findByRole('button', { name: /Edited/ })
+    );
+    confirm.mockResolvedValueOnce(true).mockImplementationOnce(async () => {
+      close();
+      return true;
+    });
+    confirm.mockClear();
+    await fireEvent.click(
+      await screen.findByRole('button', { name: 'Restore this version' })
+    );
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(restored).toEqual([]);
+    expect(api.captureNoteVersion).not.toHaveBeenCalled();
+    expect(noteRestoreUndo('n11')).toBeNull();
+  });
+
   it("opens no version of the note before while this one's list loads", async () => {
     api.listNoteVersions.mockReset().mockResolvedValueOnce([version]);
     api.loadNoteVersion.mockReset().mockResolvedValue({ body: 'old' });

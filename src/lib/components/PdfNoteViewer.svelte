@@ -177,7 +177,8 @@
     isTrashed: () => isTrashed,
     isReady: () => yDoc !== null,
     mode: 'debounce',
-    snapshotNowRequiresDirty: true
+    snapshotNowRequiresDirty: true,
+    save: () => saveScheduler.flushOnce()
   });
 
   let hostEl = $state<HTMLDivElement | null>(null);

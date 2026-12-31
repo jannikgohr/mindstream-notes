@@ -346,7 +346,8 @@
           cancelLabel: tUi('history.restoreConfirmCancel'),
           destructive: true
         });
-        if (!ok) return false;
+        // The note can have closed meanwhile. Its editor holds nothing then.
+        if (!ok || getNoteHistory(id) !== bridge) return false;
       }
       restoring = true;
       const replaced = await replaceNote(note, body, shown);

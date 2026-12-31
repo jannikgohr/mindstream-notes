@@ -103,7 +103,8 @@
     isTrashed: () => isTrashed,
     isReady: () => yDoc !== null,
     mode: 'debounce',
-    snapshotNowRequiresDirty: true
+    snapshotNowRequiresDirty: true,
+    save: () => saveScheduler.flushOnce()
   });
 
   /** Mount point for the React island. dockview gives us the full panel;

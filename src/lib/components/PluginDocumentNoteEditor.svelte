@@ -1189,8 +1189,7 @@
     destroyed = true;
     loadToken += 1;
     renderToken += 1;
-    historyCapture.cancel();
-    void saveScheduler.destroy();
+    historyCapture.close(saveScheduler.destroy());
     clearNoteStatus(noteId);
     if (renderTimer) clearTimeout(renderTimer);
     if (editorListener) {

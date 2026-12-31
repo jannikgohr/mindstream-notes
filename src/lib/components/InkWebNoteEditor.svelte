@@ -259,7 +259,8 @@
     isTrashed: () => isTrashed,
     isReady: () => doc !== null,
     mode: 'debounce',
-    snapshotNowRequiresDirty: true
+    snapshotNowRequiresDirty: true,
+    save: () => inkSave.flushOnce()
   });
 
   let hostEl = $state<HTMLDivElement | null>(null);

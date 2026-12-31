@@ -53,6 +53,9 @@ export interface HistoryCaptureOptions {
    * changed since the last capture.
    */
   snapshotNowRequiresDirty: boolean;
+  /** Save the edits made so far. The backend takes a version from what is
+   *  saved. */
+  save?: () => Promise<void>;
   /**
    * Explicit snapshot source for editors that have no Yjs doc of their own — a
    * body-backed source note (e.g. a Typst document is edited as plain source in
@@ -143,24 +146,43 @@ export function createHistoryCapture(options: HistoryCaptureOptions) {
     return remote ? 'remote' : 'local';
   }
 
-  /** Store a version. Rejects when that fails. */
-  async function store(action: VersionAction) {
-    const origin = takeOrigin(action);
+  /** A version of the note that is open now, for when its save is over. */
+  function versionOf(action: VersionAction, origin: VersionOrigin) {
     const noteId = options.noteId();
     // Body-backed editors hand us the snapshot text directly; everyone else
     // lets the backend read the note's latest saved (Yjs) state.
-    const created =
-      options.snapshot && options.noteKind
-        ? await captureNoteVersion(
-            noteId,
-            options.noteKind(),
-            action,
-            options.snapshot(),
-            null,
-            origin
-          )
-        : await captureCurrentNoteVersion(noteId, action, null, origin);
-    if (created) bumpNoteHistory(noteId);
+    const text = options.snapshot?.();
+    const kind = options.noteKind?.();
+    return async () => {
+      const created =
+        text !== undefined && kind
+          ? await captureNoteVersion(noteId, kind, action, text, null, origin)
+          : await captureCurrentNoteVersion(noteId, action, null, origin);
+      if (created) bumpNoteHistory(noteId);
+    };
+  }
+
+  /** Store a version. Rejects when that fails. After that, or when the note
+   *  could not be saved whole, the changes still count as in no version. */
+  async function store(action: VersionAction) {
+    const before = { dirty, localEdit };
+    // An edit made during the save is for the next version.
+    const version = versionOf(action, takeOrigin(action));
+    let kept = false;
+    try {
+      // A drawing is saved even if one of its pictures cannot be.
+      const saved = await options.save?.().then(
+        () => true,
+        () => false
+      );
+      await version();
+      kept = saved !== false;
+    } finally {
+      if (!kept) {
+        dirty ||= before.dirty;
+        localEdit ||= before.localEdit;
+      }
+    }
   }
 
   /**
@@ -231,16 +253,10 @@ export function createHistoryCapture(options: HistoryCaptureOptions) {
   function close(saved: Promise<void>) {
     clearTimer();
     if (!dirty || !options.isReady()) return;
-    const noteId = options.noteId();
-    const origin = takeOrigin('edited');
-    void saved
-      .then(() => captureCurrentNoteVersion(noteId, 'edited', null, origin))
-      .then((created) => {
-        if (created) bumpNoteHistory(noteId);
-      })
-      .catch((err) => {
-        console.debug(`[${options.label}] last history capture failed`, err);
-      });
+    const version = versionOf('edited', takeOrigin('edited'));
+    void saved.then(version).catch((err) => {
+      console.debug(`[${options.label}] last history capture failed`, err);
+    });
   }
 
   /** Drop a pending capture without running it (component teardown). */

@@ -155,6 +155,59 @@ describe('scheduling', () => {
   });
 });
 
+describe('what a version holds', () => {
+  it('saves what is still waiting before it stores the version', async () => {
+    const log: string[] = [];
+    captureCurrentNoteVersion.mockImplementation(async () => {
+      log.push('version');
+      return true;
+    });
+    const history = make({ save: async () => void log.push('save') });
+    history.schedule();
+    await history.snapshotNow();
+    history.schedule();
+    await vi.advanceTimersByTimeAsync(HISTORY_IDLE_DEFAULT_S * 1000);
+    expect(log).toEqual(['save', 'version', 'save', 'version']);
+  });
+
+  it('leaves an edit made during that save to the next version', async () => {
+    let saved = () => {};
+    const history = make({
+      save: () => new Promise<void>((resolve) => (saved = resolve))
+    });
+    history.schedule('remote');
+    const captured = history.snapshotNow();
+    history.schedule();
+    saved();
+    await captured;
+    expect(history.dirty).toBe(true);
+    history.close(Promise.resolve());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(origins).toEqual(['remote', 'local']);
+  });
+
+  it('stores what is saved when a save fails, and the rest on closing', async () => {
+    const history = make({ save: () => Promise.reject(new Error('picture')) });
+    history.schedule('remote');
+    await history.snapshotNow();
+    expect(captureCurrentNoteVersion).toHaveBeenCalledTimes(1);
+    history.close(Promise.resolve());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(origins).toEqual(['remote', 'remote']);
+  });
+
+  it('stores on closing what an earlier capture could not', async () => {
+    captureCurrentNoteVersion.mockRejectedValueOnce(new Error('disk full'));
+    const history = make({});
+    history.schedule('remote');
+    await vi.advanceTimersByTimeAsync(HISTORY_IDLE_DEFAULT_S * 1000);
+    history.close(Promise.resolve());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(origins).toEqual(['remote', 'remote']);
+    expect(captureCurrentNoteVersion).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('debounce mode', () => {
   it('restarts the timer on every edit', async () => {
     getSettingValue.mockReturnValue(10);
@@ -262,6 +315,22 @@ describe('explicit body snapshot', () => {
     );
     expect(captureCurrentNoteVersion).not.toHaveBeenCalled();
     expect(bumpNoteHistory).toHaveBeenCalledWith('note-1');
+  });
+
+  it('stores the text a closed editor had', async () => {
+    let text = 'typed last';
+    const history = make({
+      snapshot: () => text,
+      noteKind: () => 'plugin.com.mindstream.typst.document' as never
+    });
+    history.schedule();
+    history.close(Promise.resolve());
+    text = '';
+    await vi.advanceTimersByTimeAsync(0);
+    expect(captureNoteVersion.mock.calls).toEqual([
+      ['note-1', 'plugin.com.mindstream.typst.document', 'edited', 'typed last']
+    ]);
+    expect(captureCurrentNoteVersion).not.toHaveBeenCalled();
   });
 
   it('falls back to captureCurrentNoteVersion when no snapshot is provided', async () => {

@@ -200,7 +200,8 @@
     isTrashed: () => isTrashed,
     isReady: () => yDoc !== null,
     mode: 'deadline',
-    snapshotNowRequiresDirty: false
+    snapshotNowRequiresDirty: false,
+    save: () => saveScheduler.flushOnce()
   });
 
   const LABEL_COLORS = [
