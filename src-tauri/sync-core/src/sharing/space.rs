@@ -231,9 +231,10 @@ pub(super) async fn recipient_already_on_space(
 /// act on.
 pub(super) fn profile_lookup_error(username: &str, err: &etebase::error::Error) -> AppError {
     if matches!(err, etebase::error::Error::NotFound(_)) {
-        AppError::InvalidArg(format!(
-            "No user named “{username}” was found. Check the spelling."
-        ))
+        AppError::Refused {
+            reason: etebase::refusal::UNKNOWN_USER,
+            message: format!("No user named “{username}” was found. Check the spelling."),
+        }
     } else {
         crate::error::from_server("fetch recipient profile", err.clone())
     }

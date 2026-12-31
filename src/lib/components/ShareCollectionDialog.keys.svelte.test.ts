@@ -127,6 +127,27 @@ describe('inviting someone whose key changed', () => {
     expect((screen.getByRole('textbox') as HTMLInputElement).value).toBe('bob');
   });
 
+  it('can still send it after other names were added, and keeps those', async () => {
+    inviteCollection
+      .mockRejectedValueOnce(new Error('no such user'))
+      .mockRejectedValueOnce(KEY_CHANGED)
+      .mockResolvedValueOnce({});
+    render(ShareCollectionDialog);
+    await invite('ghost, bob');
+    await screen.findByTestId('key-changed-notice');
+
+    const field = screen.getByRole('textbox') as HTMLInputElement;
+    await fireEvent.input(field, { target: { value: 'bob, carol' } });
+    expect(screen.queryByText(/no such user/)).toBeNull();
+    await fireEvent.click(
+      screen.getByRole('button', { name: 'Share with the new key' })
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId('key-changed-notice')).toBeNull()
+    );
+    expect(field.value).toBe('carol');
+  });
+
   it('shows another failure the usual way', async () => {
     inviteCollection.mockRejectedValue(new Error('no such user'));
     render(ShareCollectionDialog);
@@ -144,6 +165,9 @@ describe('inviting someone whose key changed', () => {
     render(ShareCollectionDialog);
     await invite('bob');
     await screen.findAllByTestId('key-fingerprint');
+    await fireEvent.input(screen.getByRole('textbox'), {
+      target: { value: 'bob, carol' }
+    });
 
     await fireEvent.click(
       screen.getByRole('button', { name: 'Share with the new key' })
