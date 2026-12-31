@@ -534,7 +534,9 @@ the same text see the same ids throughout.
   folder came back. A copy holds the whole note, the owner's text included: the
   member could already read it. It is trashed as of now, so the clean-up after
   the same sync leaves it alone. A notice per folder stays until it is
-  dismissed (`sync.lostFolder.*` in the vault's settings).
+  dismissed (`sync.lostFolder.*` in the vault's settings). Typing that is not
+  saved yet when the rows go gets no copy: what was typed during that sync, or
+  what an editor or another window could not save.
 - **What was only just moved in goes back.** A note or folder whose move into
   the folder was not pushed yet still has its item where it came from, and
   returns there (`take_back_moved_in`). One made on this device and moved in
