@@ -588,6 +588,13 @@ struct BackupCodes {
 }
 
 impl Account {
+    /// The `Date` header of the newest answer, whoever in front of the server
+    /// wrote it. `None` when that answer had none, or in a browser on another
+    /// origin, which does not show it.
+    pub fn server_date(&self) -> Option<String> {
+        self.client.server_date()
+    }
+
     /// Sign in to a Mindstream server.
     ///
     /// `code` is a code from the authenticator, or a backup code. Leave it

@@ -8,13 +8,14 @@ use reqwest::{
 
 use crate::error::Result;
 
-use super::{client_impl::Response, timeout_for, TIMEOUT};
+use super::{client_impl::Response, timeout_for, LastDate, TIMEOUT};
 
 static APP_USER_AGENT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"),);
 
 pub(super) struct Client {
     req_client: ReqwestClient,
     space_format: u32,
+    pub last_date: LastDate,
 }
 
 impl Client {
@@ -29,7 +30,14 @@ impl Client {
         Ok(Self {
             req_client,
             space_format,
+            last_date: LastDate::default(),
         })
+    }
+
+    fn answer(&self, resp: reqwest::blocking::Response) -> Result<Response> {
+        self.last_date.note(resp.headers());
+        let status = resp.status().as_u16();
+        Ok(Response::new(resp.bytes()?.to_vec(), status))
     }
 
     fn with_auth_header(
@@ -62,10 +70,7 @@ impl Client {
 
     fn get_inner(&self, url: &str, auth_token: Option<&str>) -> Result<Response> {
         let req = self.prep_client(self.req_client.get(url), auth_token);
-        let resp = req.send()?;
-        let status = resp.status().as_u16();
-        let ret = Response::new(resp.bytes()?.to_vec(), status);
-        Ok(ret)
+        self.answer(req.send()?)
     }
 
     fn post_inner(&self, url: &str, auth_token: Option<&str>, body: Vec<u8>) -> Result<Response> {
@@ -73,10 +78,7 @@ impl Client {
             .prep_client(self.req_client.post(url), auth_token)
             .timeout(timeout_for(body.len()))
             .body(body);
-        let resp = req.send()?;
-        let status = resp.status().as_u16();
-        let ret = Response::new(resp.bytes()?.to_vec(), status);
-        Ok(ret)
+        self.answer(req.send()?)
     }
 
     fn put_inner(&self, url: &str, auth_token: Option<&str>, body: Vec<u8>) -> Result<Response> {
@@ -84,10 +86,7 @@ impl Client {
             .prep_client(self.req_client.put(url), auth_token)
             .timeout(timeout_for(body.len()))
             .body(body);
-        let resp = req.send()?;
-        let status = resp.status().as_u16();
-        let ret = Response::new(resp.bytes()?.to_vec(), status);
-        Ok(ret)
+        self.answer(req.send()?)
     }
 
     fn patch_inner(&self, url: &str, auth_token: Option<&str>, body: Vec<u8>) -> Result<Response> {
@@ -95,18 +94,12 @@ impl Client {
             .prep_client(self.req_client.patch(url), auth_token)
             .timeout(timeout_for(body.len()))
             .body(body);
-        let resp = req.send()?;
-        let status = resp.status().as_u16();
-        let ret = Response::new(resp.bytes()?.to_vec(), status);
-        Ok(ret)
+        self.answer(req.send()?)
     }
 
     fn delete_inner(&self, url: &str, auth_token: Option<&str>) -> Result<Response> {
         let req = self.prep_client(self.req_client.delete(url), auth_token);
-        let resp = req.send()?;
-        let status = resp.status().as_u16();
-        let ret = Response::new(resp.bytes()?.to_vec(), status);
-        Ok(ret)
+        self.answer(req.send()?)
     }
 }
 

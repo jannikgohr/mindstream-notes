@@ -86,7 +86,8 @@ pub fn trash_many_items(conn: &mut Connection, items: Vec<TreeItemRef>) -> AppRe
 }
 
 /// Mark the row `id` of `table` as trashed. A row already in the trash keeps
-/// the time it went there, which the retention sweep counts from.
+/// the time it went there, which the retention sweep counts from. That time is
+/// no earlier than the last sync, as this device's clock may be behind.
 pub fn trash_row(conn: &Connection, table: &str, id: &str, now: i64) -> AppResult<()> {
     let was_trashed: bool = conn.query_row(
         &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id = ?1 AND trashed_at IS NOT NULL)"),
@@ -95,7 +96,10 @@ pub fn trash_row(conn: &Connection, table: &str, id: &str, now: i64) -> AppResul
     )?;
     let changed = conn.execute(
         &format!(
-            "UPDATE {table} SET trashed_at = COALESCE(trashed_at, ?1), modified = ?1, rev = rev + 1
+            "UPDATE {table}
+                SET trashed_at = COALESCE(trashed_at, MAX(?1, IFNULL(
+                        (SELECT synced_at FROM trash_retention), 0))),
+                    modified = ?1, rev = rev + 1
               WHERE id = ?2"
         ),
         params![now, id],

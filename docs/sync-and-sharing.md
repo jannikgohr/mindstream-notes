@@ -147,8 +147,8 @@ on one device and every device shows the new value after its next sync. A new
 account keeps trash for 30 days.
 
 A device deletes old trash only after a sync has told it how long to keep it.
-One that is offline deletes nothing. If two devices change the setting before
-they sync, the longer time stays.
+One that is offline, or whose clock is more than a day off, deletes nothing. If
+two devices change the setting before they sync, the longer time stays.
 
 In an account from before 0.5.2 nobody has chosen a value. A device where you
 changed the setting passes it on to the account. Otherwise the first device

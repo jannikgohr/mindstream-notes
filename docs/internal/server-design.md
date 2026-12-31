@@ -286,6 +286,13 @@ left alone, and trash is kept.
 - **A pulled folder that is in the trash ends that word** until a sync ends with
   every shared folder pulled, so none that waits for a newer app. Its notes come after it, and a purge before them
   would leave them at the top, out of the trash.
+- **A clock more than a day from the server's confirms nothing.** The sync
+  compares it with the `Date` header of the server's answer. An answer without
+  one, or one a browser may not read, does not count against the clock.
+- **Nothing goes to the trash earlier than the last sync.** The time is stamped
+  by the device that puts it there, and every device counts from it, so one
+  whose clock is behind stamps the server's time at its last sync instead
+  (`synced_at`).
 - **A new vault starts with 30**, unless the device that makes it holds trash
   older than that. Then the record stays empty.
 - **In an account without a value**, a device where the user chose one writes it.

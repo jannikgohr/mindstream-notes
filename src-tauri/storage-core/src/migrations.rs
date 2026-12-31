@@ -943,6 +943,17 @@ const MIGRATIONS: &[Migration] = &[
         CREATE INDEX idx_awaited_assets_source ON awaited_assets(source_id);
     "#,
     },
+    Migration {
+        to: 14,
+        sql: r#"
+        -- When the last sync went through, by the server's clock where its
+        -- answer named the time. What goes to the trash is not stamped
+        -- earlier (`tree_batch::trash_row`). Unlike `read_at` it stays when
+        -- the app starts and when the account signs out.
+        ALTER TABLE trash_retention ADD COLUMN synced_at INTEGER CHECK (synced_at > 0);
+        UPDATE trash_retention SET synced_at = read_at;
+    "#,
+    },
 ];
 
 /// What a database file is to this app.
@@ -1422,6 +1433,32 @@ mod lineage_tests {
         let known = |id| crate::restored::in_known_trash(&conn, "collections", id).unwrap();
         assert!(!known("unsent"));
         assert!(known("sent"));
+    }
+
+    #[test]
+    fn a_database_of_0_5_2_keeps_the_accounts_trash_setting() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::search::install(&conn).unwrap();
+        for m in MIGRATIONS.iter().filter(|m| m.to <= 12) {
+            conn.execute_batch(m.sql).unwrap();
+        }
+        conn.pragma_update(None, "application_id", APPLICATION_ID)
+            .unwrap();
+        conn.execute_batch(
+            "UPDATE trash_retention SET days = 90, pick = 7, offered = 1, read_at = 1000;
+             INSERT INTO notes (id, created, modified) VALUES ('n', 1, 1);
+             PRAGMA user_version = 12;",
+        )
+        .unwrap();
+
+        run(&mut conn).unwrap();
+        let kept = crate::trash_retention::get(&conn).unwrap();
+        assert_eq!((kept.days, kept.pick), (Some(90), Some(7)));
+        crate::tree_batch::trash_row(&conn, "notes", "n", 5).unwrap();
+        let trashed_at: i64 = conn
+            .query_row("SELECT trashed_at FROM notes", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(trashed_at, 1000, "the last sync 0.5.2 noted");
     }
 
     #[test]

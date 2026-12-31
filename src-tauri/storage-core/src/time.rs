@@ -3,7 +3,16 @@
 use chrono::{DateTime, SecondsFormat, Utc};
 
 pub fn now_ms() -> i64 {
-    Utc::now().timestamp_millis()
+    let now = Utc::now().timestamp_millis();
+    #[cfg(any(test, feature = "test-support"))]
+    let now = now + CLOCK_OFF_MS.get();
+    now
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// How far this thread's clock is ahead, for tests of a wrong one.
+    pub static CLOCK_OFF_MS: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
 }
 
 /// Fast stack-allocated RFC 3339 millisecond UTC formatter for common 4-digit

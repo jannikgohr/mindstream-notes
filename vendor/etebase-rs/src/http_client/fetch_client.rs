@@ -2,7 +2,7 @@ use reqwest::{header, Client as ReqwestClient, Method};
 
 use crate::error::Result;
 
-use super::{client_impl::Response, timeout_for};
+use super::{client_impl::Response, timeout_for, LastDate};
 
 /// Names the client to a Mindstream server where the browser keeps its own
 /// `User-Agent`.
@@ -15,6 +15,7 @@ const DEVICE_HEADER: &str = "mindstream-device";
 pub(super) struct Client {
     req_client: ReqwestClient,
     client_name: String,
+    pub last_date: LastDate,
 }
 
 impl Client {
@@ -32,6 +33,7 @@ impl Client {
         Ok(Self {
             req_client,
             client_name: client_name.to_string(),
+            last_date: LastDate::default(),
         })
     }
 
@@ -57,6 +59,7 @@ impl Client {
             req = req.body(body);
         }
         let resp = req.send().await?;
+        self.last_date.note(resp.headers());
         let status = resp.status().as_u16();
         Ok(Response::new(resp.bytes().await?.to_vec(), status))
     }

@@ -2,6 +2,7 @@
 
 ## Unreleased
 ### Features
+* `Account::server_date()` gives the `Date` header of the newest answer
 * Mindstream: `Collection::format()` reads a collection's format, and `Mindstream::raise_format()` raises it
 * Mindstream: `Client::new_with_format()` names the format of the spaces a client reads and writes
 * Mindstream: `ItemManager::move_items()` writes items to one collection and deletes items in others in one transaction, for moving an item between collections
