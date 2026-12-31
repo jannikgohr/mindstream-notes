@@ -151,14 +151,25 @@ pub fn written(conn: &Connection, days: u32) -> AppResult<()> {
     Ok(())
 }
 
-/// A sync that knows the account's value went through. Rewritten only now
-/// and then, as every write costs a flush.
-pub fn confirm(conn: &Connection) -> AppResult<()> {
-    let now = now_ms();
+/// A sync that knows the account's value went through at `now`, by this
+/// device's clock. Rewritten only now and then, as every write costs a flush.
+pub fn confirm(conn: &Connection, now: i64) -> AppResult<()> {
     conn.execute(
         "UPDATE trash_retention SET read_at = ?1
           WHERE read_at IS NULL OR read_at NOT BETWEEN ?1 - ?2 AND ?1",
         params![now, READ_LASTS_MS / 6],
+    )?;
+    Ok(())
+}
+
+/// A sync went through at `at`. Another one may correct it in both
+/// directions, so a time from a wrong clock does not stay. Like
+/// [`confirm`], written only now and then.
+pub fn synced(conn: &Connection, at: i64) -> AppResult<()> {
+    conn.execute(
+        "UPDATE trash_retention SET synced_at = ?1
+          WHERE synced_at IS NULL OR synced_at NOT BETWEEN ?1 - ?2 AND ?1",
+        params![at, READ_LASTS_MS],
     )?;
     Ok(())
 }
@@ -209,7 +220,7 @@ mod tests {
         let conn = db();
         settle(&conn, None, true).unwrap();
         assert_eq!(found(&conn, days).unwrap(), None);
-        confirm(&conn).unwrap();
+        confirm(&conn, now_ms()).unwrap();
         conn
     }
 
@@ -221,7 +232,7 @@ mod tests {
 
         forget_reading(&conn).unwrap();
         assert_eq!(in_force(&conn, 30, true).unwrap(), None);
-        confirm(&conn).unwrap();
+        confirm(&conn, now_ms()).unwrap();
         assert_eq!(in_force(&conn, 30, true).unwrap(), Some(90));
 
         // Offline since: another device may have changed it.
@@ -231,14 +242,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(in_force(&conn, 30, true).unwrap(), None);
-        confirm(&conn).unwrap();
+        confirm(&conn, now_ms()).unwrap();
         assert_eq!(in_force(&conn, 30, true).unwrap(), Some(90));
 
         // The clock was ahead at that sync.
         conn.execute("UPDATE trash_retention SET read_at = read_at + 60000", [])
             .unwrap();
         assert_eq!(in_force(&conn, 30, true).unwrap(), None);
-        confirm(&conn).unwrap();
+        confirm(&conn, now_ms()).unwrap();
 
         // A change of this device's that no sync has written.
         pick(&conn, 7);
@@ -253,7 +264,7 @@ mod tests {
         // The device's own setting has not been heard yet.
         let conn = db();
         found(&conn, Some(30)).unwrap();
-        confirm(&conn).unwrap();
+        confirm(&conn, now_ms()).unwrap();
         assert_eq!(in_force(&conn, 90, true).unwrap(), None);
     }
 
@@ -282,7 +293,7 @@ mod tests {
 
         // Over before the setting was handed over, in an account without a value.
         let conn = db();
-        confirm(&conn).unwrap();
+        confirm(&conn, now_ms()).unwrap();
         signed_out(&conn).unwrap();
         assert!(!settle(&conn, None, true).unwrap().read);
 
@@ -307,7 +318,7 @@ mod tests {
 
         settle(&conn, Some(7), true).unwrap();
         found(&conn, Some(30)).unwrap();
-        confirm(&conn).unwrap();
+        confirm(&conn, now_ms()).unwrap();
         assert_eq!(in_force(&conn, 7, true).unwrap(), Some(30));
     }
 
@@ -376,6 +387,34 @@ mod tests {
         pick(&conn, 0);
         written(&conn, 7).unwrap();
         assert_eq!(found(&conn, Some(7)).unwrap(), Some(0));
+    }
+
+    #[test]
+    fn trash_counts_from_the_last_sync_when_the_clock_is_behind_it() {
+        const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+        let conn = synced(Some(30));
+        let last_sync = now_ms() - DAY_MS;
+        super::synced(&conn, last_sync).unwrap();
+        // It outlasts the session and the run of the app.
+        signed_out(&conn).unwrap();
+        crate::sync_items::forget_account(&conn).unwrap();
+        forget_reading(&conn).unwrap();
+
+        conn.execute_batch(
+            "INSERT INTO collections (id, name, created, modified) VALUES ('f', 'F', 1, 1);
+             INSERT INTO notes (id, created, modified) VALUES ('n', 1, 1), ('later', 1, 1);",
+        )
+        .unwrap();
+        let trashed = |table: &str, id: &str, now: i64| -> i64 {
+            crate::tree_batch::trash_row(&conn, table, id, now).unwrap();
+            let sql = format!("SELECT trashed_at FROM {table} WHERE id = ?1");
+            conn.query_row(&sql, [id], |r| r.get(0)).unwrap()
+        };
+        let behind = last_sync - 60 * DAY_MS;
+        assert_eq!(trashed("notes", "n", behind), last_sync);
+        assert_eq!(trashed("collections", "f", behind), last_sync);
+        assert_eq!(trashed("notes", "later", last_sync + 1), last_sync + 1);
+        assert_eq!(trashed("notes", "n", now_ms()), last_sync, "it stays");
     }
 
     #[test]

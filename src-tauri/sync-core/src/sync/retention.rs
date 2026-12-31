@@ -111,48 +111,108 @@ impl Visit {
         Ok(Visit::Read)
     }
 
-    /// The sync went through, so what it knows of the value may be acted on,
-    /// if this device can tell how old its trash is.
-    pub(super) fn confirm(&self, db: &Db, server_date: Option<&str>) -> AppResult<()> {
+    /// The sync went through. If it was `whole`, what it knows of the value
+    /// may be acted on, unless this device cannot tell how old its trash is.
+    pub(super) fn confirm(&self, db: &Db, server_date: Option<&str>, whole: bool) -> AppResult<()> {
         let now = mindstream_storage_core::time::now_ms();
-        match self {
-            Visit::Unread => Ok(()),
-            _ if clock_is_off(now, server_date) => {
-                log::warn!("[sync] trash is kept, as this device's clock is not the server's");
-                Ok(db.with_conn(trash_retention::forget_reading)?)
-            }
-            _ => Ok(db.with_conn(trash_retention::confirm)?),
+        let server = server_date.and_then(server_time);
+        let clock_is_off = server.is_some_and(|server| (now - server).abs() > MOST_OFF_MS);
+        if clock_is_off {
+            log::warn!("[sync] trash is kept, as this device's clock is not the server's");
         }
+        let stands = whole && !matches!(self, Visit::Unread);
+        db.with_conn_mut(|c| {
+            let tx = c.transaction()?;
+            trash_retention::synced(&tx, server.unwrap_or(now))?;
+            if clock_is_off {
+                trash_retention::forget_reading(&tx)?;
+            } else if stands {
+                trash_retention::confirm(&tx, now)?;
+            }
+            Ok(tx.commit()?)
+        })
     }
 }
 
-/// Whether `now` is more than a day from the `Date` header of an answer.
-/// Without a header that can be read the clock is taken as it is.
-fn clock_is_off(now: i64, server_date: Option<&str>) -> bool {
-    server_date
-        .and_then(|date| chrono::DateTime::parse_from_rfc2822(date).ok())
-        .is_some_and(|date| (now - date.timestamp_millis()).abs() > MOST_OFF_MS)
+/// The time in the `Date` header of an answer, if it can be read.
+fn server_time(date: &str) -> Option<i64> {
+    let date = chrono::DateTime::parse_from_rfc2822(date).ok()?;
+    wire_time(date.timestamp_millis())
 }
 
 #[cfg(test)]
 mod tests {
+    use mindstream_storage_core::db::open_memory_for_tests;
+    use mindstream_storage_core::time::now_ms;
+
     use super::*;
 
+    fn synced_at(db: &Db) -> Option<i64> {
+        db.with_conn(
+            |c| Ok(c.query_row("SELECT synced_at FROM trash_retention", [], |r| r.get(0))?),
+        )
+        .unwrap()
+    }
+
+    /// The header of an answer sent `off` milliseconds from now.
+    fn date(off: i64) -> String {
+        chrono::DateTime::from_timestamp_millis(now_ms() + off)
+            .unwrap()
+            .format("%a, %d %b %Y %H:%M:%S GMT")
+            .to_string()
+    }
+
     #[test]
-    fn a_clock_more_than_a_day_from_the_servers_is_off() {
-        let date = Some("Sun, 06 Nov 1994 08:49:37 GMT");
-        let now = 784_111_777_000;
-        for (off, is_off) in [
-            (0, false),
-            (MOST_OFF_MS, false),
-            (-MOST_OFF_MS, false),
-            (MOST_OFF_MS + 1, true),
-            (-MOST_OFF_MS - 1, true),
+    fn a_clock_more_than_a_day_from_the_servers_does_not_confirm() {
+        const MINUTE: i64 = 60_000;
+        for (server, confirms) in [
+            (Some(date(0)), true),
+            (Some(date(MOST_OFF_MS - MINUTE)), true),
+            (Some(date(MINUTE - MOST_OFF_MS)), true),
+            (Some(date(MOST_OFF_MS + MINUTE)), false),
+            (Some(date(-MOST_OFF_MS - MINUTE)), false),
+            (None, true),
+            (Some("yesterday".into()), true),
+            (Some("Sun, 06 Nov 1904 08:49:37 GMT".into()), true),
         ] {
-            assert_eq!(clock_is_off(now + off, date), is_off, "{off}");
+            let db = open_memory_for_tests();
+            Visit::Read.confirm(&db, server.as_deref(), true).unwrap();
+            let read = db.with_conn(trash_retention::get).unwrap().read;
+            assert_eq!(read, confirms, "{server:?}");
         }
-        for unknown in [None, Some(""), Some("yesterday")] {
-            assert!(!clock_is_off(0, unknown), "{unknown:?}");
+        // A sync that answered without the header stood by the value before.
+        let db = open_memory_for_tests();
+        for (server, confirms) in [
+            (None, true),
+            (Some(date(-2 * MOST_OFF_MS)), false),
+            (Some(date(0)), true),
+        ] {
+            Visit::Read.confirm(&db, server.as_deref(), true).unwrap();
+            let read = db.with_conn(trash_retention::get).unwrap().read;
+            assert_eq!(read, confirms, "{server:?}");
         }
+        let db = open_memory_for_tests();
+        Visit::Read.confirm(&db, None, false).unwrap();
+        assert!(!db.with_conn(trash_retention::get).unwrap().read);
+        assert!(synced_at(&db).is_some());
+    }
+
+    #[test]
+    fn the_time_of_the_last_sync_follows_the_server_in_both_directions() {
+        const DAY: i64 = 86_400_000;
+        let db = open_memory_for_tests();
+        let sync = |server: Option<i64>| {
+            let server = server.map(date);
+            Visit::Unchanged
+                .confirm(&db, server.as_deref(), true)
+                .unwrap();
+            // The header is to the second.
+            (synced_at(&db).unwrap() - now_ms() + 30_000).div_euclid(DAY)
+        };
+        // The device's own clock, then the server's: behind it and ahead.
+        assert_eq!(sync(None), 0);
+        assert_eq!(sync(Some(-60 * DAY)), -60);
+        assert_eq!(sync(Some(60 * DAY)), 60);
+        assert_eq!(sync(None), 0);
     }
 }

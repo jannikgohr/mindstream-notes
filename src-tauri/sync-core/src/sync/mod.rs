@@ -544,9 +544,8 @@ pub async fn run(
     // A share whose pull failed, or that waits for a newer app, may hold a
     // trashed folder with a part of its notes, see `pull::write`. What was
     // taken away then stays away.
-    if (shared.complete && !paused) || db.with_conn(trash_retention::get)?.read {
-        retention.confirm(db, account.server_date().as_deref())?;
-    }
+    let whole = (shared.complete && !paused) || db.with_conn(trash_retention::get)?.read;
+    retention.confirm(db, account.server_date().as_deref(), whole)?;
 
     // The account's cursor moves last, and only when everything the list
     // named was applied. A folder that failed, or a space still waiting for

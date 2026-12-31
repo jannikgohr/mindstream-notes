@@ -318,3 +318,44 @@ fn a_clock_that_is_ahead_takes_nothing_from_the_trash() {
     a.sync();
     assert_eq!(a.sweep(), Some(1), "the clock is right again");
 }
+
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_note_put_in_the_trash_by_a_clock_that_is_behind_stays_its_days() {
+    let account = signup("trash-behind");
+    let (a, b) = (Device::new(&account, None), Device::new(&account, None));
+    a.sync();
+    a.db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO notes (id, title, created, modified) VALUES ('kept', 'Kept', 1, 1)",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    a.sync();
+    let last_sync: i64 = a
+        .db
+        .with_conn(|c| Ok(c.query_row("SELECT synced_at FROM trash_retention", [], |r| r.get(0))?))
+        .unwrap();
+    with_clock_off(-60, || {
+        a.db.with_conn(|c| mindstream_storage_core::notes::trash(c, "kept"))
+            .unwrap()
+    });
+    a.sync();
+    b.sync();
+    for device in [&a, &b] {
+        assert_eq!(device.sweep(), Some(0));
+        let trashed_at: Option<i64> = device
+            .db
+            .with_conn(|c| {
+                Ok(
+                    c.query_row("SELECT trashed_at FROM notes WHERE id = 'kept'", [], |r| {
+                        r.get(0)
+                    })?,
+                )
+            })
+            .unwrap();
+        assert_eq!(trashed_at, Some(last_sync));
+    }
+}
