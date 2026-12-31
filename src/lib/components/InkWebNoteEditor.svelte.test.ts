@@ -11,9 +11,12 @@ import { emit, TauriEventName, type TauriEvents } from '$lib/api/events';
 import { parseHistorySnapshot } from '$lib/history/snapshot';
 import { InkDocument } from '$lib/ink/document';
 import { DEFAULT_PAGE, type InkPage } from '$lib/ink/page';
+import { INK_FINGER_SETTING } from '$lib/ink/editor-helpers';
 import { INK_PAGES } from '$lib/ink/page-document';
 import type { createCollabSession } from '$lib/editor/collab-session';
+import { setSettingValue } from '$lib/settings/store.svelte';
 import { getNoteHistory } from '$lib/stores/note-history-bridge.svelte';
+import { tree } from '$lib/stores/tree.svelte';
 
 const stored = vi.hoisted(() => ({
   state: [] as number[],
@@ -56,6 +59,7 @@ Object.defineProperty(Comment, Symbol.hasInstance, {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  tree.ready = false;
 });
 
 const shown = () => {
@@ -126,11 +130,18 @@ async function openNote(seedPages?: InkPage[]) {
       clientX: x,
       clientY: y
     });
+  const touch = (type: 'Down' | 'Move' | 'Up', pointerId: number, x: number) =>
+    fireEvent[`pointer${type}`](canvas, {
+      pointerId,
+      pointerType: 'touch',
+      clientX: x,
+      clientY: 500
+    });
   const press = (name: string) =>
     fireEvent.click(screen.getByRole('button', { name }));
   // The tool is remembered from one note to the next.
   await press('Pen');
-  return { component, unmount, peer, pull, pen, press };
+  return { component, unmount, peer, pull, pen, touch, press };
 }
 
 it.each([
@@ -293,3 +304,79 @@ it('saves what a live room sends during a stroke, and the stroke on closing', as
   unmount();
   await waitFor(() => expect(saved()).toHaveLength(2));
 });
+
+it.each([
+  ['drawing with a finger is on', true],
+  ['drawing with a finger is off', false]
+])('keeps a pen stroke when a palm touches and %s', async (_, finger) => {
+  await setSettingValue(INK_FINGER_SETTING, finger);
+  const { pen, touch } = await openNote();
+  const write = async (during: () => Promise<unknown>) => {
+    await pen('Down', 300);
+    await pen('Move', 340);
+    await during();
+    await pen('Move', 380);
+    await pen('Up', 380);
+    return strokes().at(-1)!.points;
+  };
+  const alone = await write(async () => {});
+
+  const during = await write(async () => {
+    await touch('Down', 2, 500);
+    await touch('Move', 2, 520);
+    await touch('Down', 3, 600);
+    await touch('Move', 3, 640);
+  });
+  await touch('Move', 2, 560);
+  await touch('Up', 3, 640);
+  await touch('Up', 2, 560);
+
+  await touch('Down', 4, 500);
+  await touch('Move', 4, 500);
+  await touch('Down', 5, 600);
+  const after = await write(async () => {
+    await touch('Move', 4, 560);
+  });
+  await touch('Move', 4, 600);
+  await touch('Up', 5, 600);
+  await touch('Up', 4, 600);
+
+  // The same points each time: the page didn't move either.
+  expect(during).toEqual(alone);
+  expect(after).toEqual(alone);
+  expect(strokes()).toHaveLength(3);
+});
+
+it.each([
+  ['Pen', false],
+  ['Lasso select', false],
+  ['Eraser', false],
+  ['Pen', true]
+])(
+  'lets a finger draw after the pen button took over from the %s (in the trash: %s)',
+  async (tool, trashed) => {
+    await setSettingValue(INK_FINGER_SETTING, true);
+    const { pen, touch, press } = await openNote();
+    const button = (action: string) =>
+      window.dispatchEvent(
+        new CustomEvent('mindstream:android-stylus-eraser', {
+          detail: { action, points: [{ x: 700, y: 500 }] }
+        })
+      );
+    await press(tool);
+    // A note missing from a loaded tree is in the trash.
+    tree.ready = trashed;
+    await pen('Down', 300);
+    await pen('Move', 340);
+    // From here on the page hears nothing more of the pen, its lifting included.
+    button('move');
+    button('up');
+    tree.ready = false;
+    await press('Pen');
+    const before = strokes().length;
+    await touch('Down', 2, 400);
+    await touch('Move', 2, 440);
+    await touch('Up', 2, 440);
+    expect(strokes()).toHaveLength(before + 1);
+  }
+);
