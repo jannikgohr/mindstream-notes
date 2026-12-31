@@ -70,7 +70,7 @@ import {
   type UserMentionBridge,
   type WikilinkBridge
 } from './plugins';
-import { undoEndsAtRemoteEdit } from './prosemirror-undo-snapshot';
+import { onlyOwnUndo, undoEndsAtRemoteEdit } from './prosemirror-undo-snapshot';
 import { crepeLabels } from './crepe-labels';
 import { mobileToolbarRoom } from './mobile-toolbar-room';
 import { useNoteLinkRules } from './note-link-schema';
@@ -422,6 +422,7 @@ export function buildCrepe(opts: CrepeSetupOptions): Crepe {
   crepe.editor.use(plainTextBlocks(plainTextLabel));
 
   crepe.editor.use($prose(undoEndsAtRemoteEdit));
+  crepe.editor.use($prose(onlyOwnUndo));
   crepe.editor.use(collab);
 
   // In-document find & replace. Registered unconditionally — it only does

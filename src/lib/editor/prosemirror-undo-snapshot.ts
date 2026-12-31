@@ -19,6 +19,7 @@ import {
   type Transaction
 } from '@milkdown/kit/prose/state';
 import { redo, undo } from '@milkdown/kit/prose/history';
+import { keydownHandler } from '@milkdown/kit/prose/keymap';
 import {
   ReplaceStep,
   Step,
@@ -163,6 +164,29 @@ export const undoEndsAtRemoteEdit = () =>
         return endUndo(state, state.tr);
     }
   });
+
+/**
+ * Claims the undo keys, also when there is nothing to undo. Unclaimed, they
+ * reach a second history that Milkdown's collaboration plugin keeps, which
+ * still has the steps that were dropped here.
+ */
+export const onlyOwnUndo = () => {
+  const claim =
+    (command: Command): Command =>
+    (state, dispatch) => {
+      command(state, dispatch);
+      return true;
+    };
+  return new Plugin({
+    props: {
+      handleKeyDown: keydownHandler({
+        'Mod-z': claim(undo),
+        'Mod-y': claim(redo),
+        'Mod-Shift-z': claim(redo)
+      })
+    }
+  });
+};
 
 /** What a top-level block reads like, in any format. Empty for an empty
  *  paragraph. */
