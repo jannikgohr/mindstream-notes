@@ -2803,11 +2803,9 @@
       boundsFrame = null;
     }
     flushQueuedEraserSamples();
-    historyCapture.cancel();
-    void historyCapture.capture('edited');
+    historyCapture.close(inkSave.destroy());
     unregisterHistory?.();
     unregisterHistory = null;
-    void inkSave.destroy();
     if (editorListener) {
       unregisterEditor(editorListener);
       editorListener = null;

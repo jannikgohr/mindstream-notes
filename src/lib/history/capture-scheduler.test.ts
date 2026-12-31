@@ -467,6 +467,31 @@ describe('captureThenClear', () => {
 });
 
 describe('cancel', () => {
+  it('stores a last version once the last save of a closed note is made', async () => {
+    let open: string | null = 'note-1';
+    const history = make({
+      noteId: () => open ?? 'note-2',
+      isReady: () => open !== null
+    });
+    history.close(Promise.resolve());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(captureCurrentNoteVersion).not.toHaveBeenCalled();
+
+    history.schedule('remote');
+    let saved = () => {};
+    history.close(new Promise<void>((resolve) => (saved = resolve)));
+    open = null;
+    await vi.advanceTimersByTimeAsync(historyIdleMs());
+    expect(captureCurrentNoteVersion).not.toHaveBeenCalled();
+    saved();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(captureCurrentNoteVersion.mock.calls).toEqual([
+      ['note-1', 'edited']
+    ]);
+    expect(origins.at(-1)).toBe('remote');
+    expect(bumpNoteHistory).toHaveBeenCalledWith('note-1');
+  });
+
   it('drops a pending capture', async () => {
     const history = make({});
     history.schedule();

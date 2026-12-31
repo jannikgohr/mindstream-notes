@@ -134,12 +134,18 @@ export function createHistoryCapture(options: HistoryCaptureOptions) {
     }
   }
 
-  /** Store a version. Rejects when that fails. */
-  async function store(action: VersionAction) {
-    const origin: VersionOrigin =
-      action === 'edited' && dirty && !localEdit ? 'remote' : 'local';
+  /** Whose the changes since the last version are. They count as in one from
+   *  here on. */
+  function takeOrigin(action: VersionAction): VersionOrigin {
+    const remote = action === 'edited' && dirty && !localEdit;
     dirty = false;
     localEdit = false;
+    return remote ? 'remote' : 'local';
+  }
+
+  /** Store a version. Rejects when that fails. */
+  async function store(action: VersionAction) {
+    const origin = takeOrigin(action);
     const noteId = options.noteId();
     // Body-backed editors hand us the snapshot text directly; everyone else
     // lets the backend read the note's latest saved (Yjs) state.
@@ -220,6 +226,23 @@ export function createHistoryCapture(options: HistoryCaptureOptions) {
     await capture('edited', true);
   }
 
+  /** The editor closes: store what no version has yet, once `saved`, its last
+   *  save, is over. The document and the note's id are gone by then. */
+  function close(saved: Promise<void>) {
+    clearTimer();
+    if (!dirty || !options.isReady()) return;
+    const noteId = options.noteId();
+    const origin = takeOrigin('edited');
+    void saved
+      .then(() => captureCurrentNoteVersion(noteId, 'edited', null, origin))
+      .then((created) => {
+        if (created) bumpNoteHistory(noteId);
+      })
+      .catch((err) => {
+        console.debug(`[${options.label}] last history capture failed`, err);
+      });
+  }
+
   /** Drop a pending capture without running it (component teardown). */
   function cancel() {
     clearTimer();
@@ -231,6 +254,7 @@ export function createHistoryCapture(options: HistoryCaptureOptions) {
     snapshotNow,
     baseline,
     captureThenClear,
+    close,
     cancel,
     get dirty() {
       return dirty;

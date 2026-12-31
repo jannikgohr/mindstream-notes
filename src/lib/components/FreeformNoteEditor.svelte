@@ -524,9 +524,7 @@
     // synchronously (encodeStateAsUpdate) and this teardown destroys it
     // further down. Only when a save is actually pending, so closing an
     // untouched canvas doesn't write.
-    void saveScheduler.destroy();
-    historyCapture.cancel();
-    void historyCapture.capture('edited');
+    historyCapture.close(saveScheduler.destroy());
     unregisterHistory?.();
     unregisterHistory = null;
     if (editorListener) {

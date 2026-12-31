@@ -1488,8 +1488,7 @@
       mobileListManagerNavHeld = false;
       closeNavOverlay(MOBILE_LIST_MANAGER_NAV_ID);
     }
-    void saveScheduler.destroy();
-    historyCapture.cancel();
+    historyCapture.close(saveScheduler.destroy());
     stopObserve?.();
     unsubSession?.();
     unsubSync?.();

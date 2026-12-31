@@ -1949,9 +1949,7 @@
 
   onDestroy(() => {
     releaseUndo?.();
-    void saveScheduler.destroy();
-    historyCapture.cancel();
-    void historyCapture.capture('edited');
+    historyCapture.close(saveScheduler.destroy());
     unregisterHistory?.();
     unregisterHistory = null;
     saveReady = false;
