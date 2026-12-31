@@ -15,7 +15,8 @@ import { saveFailures } from '$lib/stores/note-status.svelte';
 import { forgetReplacedNote, rememberReplacedNote } from './replaced-ids';
 import {
   explainSaveFailure,
-  reportClosedUnsaved
+  reportClosedUnsaved,
+  unsavedNotes
 } from './save-failures.svelte';
 
 const { deleted } = vi.hoisted(() => ({ deleted: new Set<string>() }));
@@ -73,6 +74,22 @@ it('says why a save failed and tries again until it is made', async () => {
   expect(persist).toHaveBeenCalledTimes(3);
   expect(saveFailures).toEqual({});
   await scheduler.destroy();
+});
+
+it('names the notes that hold unsaved changes, open or closed', async () => {
+  persist.mockRejectedValue(FULL);
+  const [open, closed] = [editor(), editor('note_2')];
+  await expect(open.saveNow()).rejects.toBe(FULL);
+  closed.schedule();
+  await closed.destroy();
+  await vi.waitFor(() => expect(shownNotifications()).toHaveLength(1));
+  expect(unsavedNotes().sort()).toEqual(['note_1', 'note_2']);
+
+  persist.mockResolvedValue(undefined);
+  await open.saveNow();
+  await flushPendingEditorSaves();
+  expect(unsavedNotes()).toEqual([]);
+  await open.destroy();
 });
 
 it('keeps what a note held when it closed before it was saved', async () => {

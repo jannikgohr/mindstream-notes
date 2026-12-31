@@ -52,7 +52,11 @@ vi.mock('$lib/api/auth.svelte', () => ({ authSession, refreshAuthSession }));
 // settings store's import-time hydration reaches for.
 
 import type { SyncFormatHold, SyncLimitReached } from '$lib/api/events';
-import { getSettingValue, setSettingValue } from '$lib/settings/store.svelte';
+import {
+  getSettingValue,
+  setSettingValue,
+  settings
+} from '$lib/settings/store.svelte';
 import { subscribeShowFolder } from '$lib/stores/show-folder-intent';
 import {
   accountNeedsAttention,
@@ -68,7 +72,9 @@ import {
   clearServerUnreachable,
   clearSessionEnded,
   clearSyncLimits,
+  followLostFolders,
   followSession,
+  LOST_FOLDER_SETTING,
   installSyncStatusBridge,
   reportServerUnreachable,
   reportSessionEnded,
@@ -581,5 +587,38 @@ describe('installSyncStatusBridge', () => {
     const teardown = installSyncStatusBridge();
     expect(listen).not.toHaveBeenCalled();
     expect(teardown).toBeTypeOf('function');
+  });
+});
+
+describe('a shared folder that was lost', () => {
+  it('has a notice of its own until it is dismissed', async () => {
+    const lose = (key: string, name: string, notes: number) =>
+      setSettingValue(LOST_FOLDER_SETTING + key, { name, notes, at: 1 });
+    const stop = toStore(() => followLostFolders()).subscribe(() => {});
+    await lose('a', 'Team', 2);
+    await lose('b', 'Trips', 1);
+    flushSync();
+    const messages = () =>
+      shownNotifications().map(
+        (item) => (item.data as { message: string }).message
+      );
+    expect(messages().sort()).toEqual([
+      '1 note from “Trips” had unsynced changes. It is in the trash.',
+      '2 notes from “Team” had unsynced changes. They are in the trash.'
+    ]);
+
+    dismissNotification(LOST_FOLDER_SETTING + 'a');
+    await vi.waitFor(() => {
+      flushSync();
+      expect(messages()).toHaveLength(1);
+    });
+    // As after a restart.
+    notificationState.items = [];
+    followLostFolders();
+    expect(messages()).toHaveLength(1);
+    expect(Object.keys(settings.values)).not.toContain(
+      LOST_FOLDER_SETTING + 'a'
+    );
+    stop();
   });
 });

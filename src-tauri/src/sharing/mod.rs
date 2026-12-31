@@ -92,10 +92,22 @@ pub async fn decline_share(app: AppHandle, invitation_id: String) -> CommandResu
     .await
 }
 
+/// Leave a folder shared with the current user, see
+/// [`mindstream_sync_core::sharing::leave_shared_collection`].
 #[tauri::command]
-pub async fn leave_shared_collection(app: AppHandle, collection_id: String) -> CommandResult<()> {
+pub async fn leave_shared_collection(
+    app: AppHandle,
+    collection_id: String,
+    unsaved: Vec<String>,
+    discard: Vec<String>,
+) -> CommandResult<Vec<String>> {
     with_session_held(app, "leave shared collection", move |session| {
-        mindstream_sync_core::sharing::leave_shared_collection(session, &collection_id)
+        mindstream_sync_core::sharing::leave_shared_collection(
+            session,
+            &collection_id,
+            &unsaved,
+            &discard,
+        )
     })
     .await
 }

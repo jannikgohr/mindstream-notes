@@ -3,11 +3,12 @@ import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 
 import { drawingSaveInkState } from '$lib/api/drawing';
-import { createNote, loadNote, saveNote } from '$lib/api/notes';
+import { createNote, loadNote, saveNote, trashNote } from '$lib/api/notes';
 import { createSaveScheduler } from '$lib/editor/save-scheduler';
 import { onAppSuspend } from '$lib/editor/suspend-flush';
 import { forgetReplacedNote } from '$lib/notes/replaced-ids';
-import { notesReplaced, onNotesReplaced } from './replaced-notes';
+import { tree } from '$lib/stores/tree.svelte';
+import { copyNotice, notesReplaced, onNotesReplaced } from './replaced-notes';
 
 describe('a note the sync replaced with a copy', () => {
   it('saves what an editor holds into the copy before its tab moves', async () => {
@@ -80,4 +81,11 @@ describe('a note the sync replaced with a copy', () => {
     expect((await loadNote(pulled.id)).body).toBe('theirs');
     stopShell();
   });
+});
+
+it('says that a copy is in the trash before the tree has reloaded', async () => {
+  const copy = await createNote({ title: 'copy', body: 'kept' });
+  await trashNote(copy.id);
+  expect(tree.notesById[copy.id]).toBeUndefined();
+  expect(await copyNotice([copy.id])).toBe('note-in-trash');
 });

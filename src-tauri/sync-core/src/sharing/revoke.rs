@@ -3,6 +3,12 @@
 //!
 //! All three end in the same local cleanup: the folder's rows go.
 
+use std::collections::HashMap;
+
+use mindstream_storage_core::sharing::{rehome_folder_subtree, rehome_note_subtree};
+use mindstream_storage_core::sync_items::asset_live_uid_sql;
+use mindstream_storage_core::tree_batch::{top_of_space, trash_row};
+
 use super::*;
 
 /// A folder's local share metadata: `(scope, share_id, shared_role,
@@ -31,18 +37,32 @@ fn share_metadata(db: &Db, collection_id: &str) -> AppResult<Option<ShareMetadat
 }
 
 /// Leave a folder that was shared with the current user. Gives up the
-/// membership on the server and removes the folder's rows here, but for the
-/// notes with unpushed changes. The owner and the other members are
+/// membership on the server and then removes the folder here, with the
+/// changes in it that were not sent. The owner and the other members are
 /// unaffected, and the user can be invited again.
-/// No sync may run meanwhile: it must not write into the folder's space
-/// while it goes.
+///
+/// Returns the notes with such changes that are not in `discard`, the ones
+/// the user agreed to lose, along with those that are: the folder is still
+/// here then, and the user has to be asked about them. Empty once the folder
+/// is gone. `unsaved` names the notes an editor holds changes of that it could
+/// not save.
+///
+/// A server that cannot be asked, or that does not confirm, is an error, and
+/// nothing changes here. No sync may run meanwhile: it must not write into
+/// the folder's space while it goes.
 #[maybe_async::maybe_async]
-pub async fn leave_shared_collection(session: &Session<'_>, collection_id: &str) -> AppResult<()> {
+pub async fn leave_shared_collection(
+    session: &Session<'_>,
+    collection_id: &str,
+    unsaved: &[String],
+    discard: &[String],
+) -> AppResult<Vec<String>> {
     let Session { db, account, .. } = *session;
 
+    // The last sync may have found it taken away.
     let Some((scope, share_id, shared_role, shared_by_me)) = share_metadata(db, collection_id)?
     else {
-        return Err(AppError::NotFound(format!("collection {collection_id}")));
+        return Ok(Vec::new());
     };
     if shared_by_me {
         return Err(AppError::InvalidArg(
@@ -57,59 +77,300 @@ pub async fn leave_shared_collection(session: &Session<'_>, collection_id: &str)
             "collection {collection_id} is not a shared folder"
         )));
     }
+    let Some(scope) = scope else {
+        // No membership is left to give up.
+        return db.with_conn_mut(|conn| {
+            let tx = conn.transaction()?;
+            let to_ask = to_ask_about(&tx, None, Some(collection_id), unsaved, discard)?;
+            if to_ask.is_empty() {
+                purge_subtree_rows(&tx, collection_id)?;
+                tx.commit()?;
+            }
+            Ok(to_ask)
+        });
+    };
 
-    // Giving up the membership is best effort. What removes the folder
-    // from this device is the purge below, and a membership that could
-    // not be given up now is found gone or still there by the next sync.
     let cm = account
         .collection_manager()
         .map_err(|e| AppError::InvalidArg(format!("collection_manager: {e}")))?;
-    if let Some(uid) = scope.as_deref().or(share_id.as_deref()) {
-        leave_best_effort(&cm, uid).await;
+    let space = open_space(&cm, &scope).await?;
+    let remove = |and_commit: bool| {
+        db.with_conn_mut(|conn| {
+            let tx = conn.transaction()?;
+            take_back_moved_in(&tx, &scope)?;
+            let to_ask = to_ask_about(&tx, Some(&scope), None, unsaved, discard)?;
+            if to_ask.is_empty() && and_commit {
+                purge_scope_rows(&tx, &scope)?;
+                tx.commit()?;
+            }
+            Ok(to_ask)
+        })
+    };
+    let to_ask = remove(false)?;
+    if !to_ask.is_empty() {
+        return Ok(to_ask);
     }
-
-    if let Some(scope) = scope.as_deref() {
-        purge_local_scope(db, scope)?;
+    if let Some(collection) = space {
+        let members = cm
+            .member_manager(&collection)
+            .map_err(|e| AppError::InvalidArg(format!("member_manager: {e}")))?;
+        #[cfg(test)]
+        let left = match crate::sync::leaving() {
+            Ok(()) => members.leave().await,
+            Err(e) => Err(e),
+        };
+        #[cfg(not(test))]
+        let left = members.leave().await;
+        if let Err(e) = left {
+            // Only the answer may have been lost.
+            if open_space(&cm, &scope).await?.is_some() {
+                return Err(crate::error::from_server("leave shared folder", e));
+            }
+        }
     }
-    // By folder as well as by scope, so that a row whose scope was lost
-    // is still removed.
-    purge_local_subtree(db, collection_id)?;
+    log::info!("[sharing] left shared folder {scope}");
+    // Once more in the transaction that removes the rows: a note may have
+    // been saved while the server was asked.
+    remove(true)
+}
 
+/// Every note of the space `scope`, or under the folder `under`, with changes
+/// that were not sent, if there is one the user has not agreed to lose.
+fn to_ask_about(
+    conn: &Connection,
+    scope: Option<&str>,
+    under: Option<&str>,
+    unsaved: &[String],
+    discard: &[String],
+) -> AppResult<Vec<String>> {
+    let mut notes = unsynced_notes(conn, scope, under)?;
+    for id in notes_within(conn, scope, under, "true")? {
+        if unsaved.contains(&id) && !notes.contains(&id) {
+            notes.push(id);
+        }
+    }
+    if notes.iter().all(|id| discard.contains(id)) {
+        notes.clear();
+    }
+    Ok(notes)
+}
+
+/// Those of these notes that hold something this account made and the server
+/// does not have: an unsent change ([`EDITED`]), or a picture that never went
+/// up, as one too large for the server.
+fn unsynced_notes(
+    conn: &Connection,
+    scope: Option<&str>,
+    under: Option<&str>,
+) -> AppResult<Vec<String>> {
+    notes_within(
+        conn,
+        scope,
+        under,
+        &format!(
+            "({EDITED}) OR EXISTS(
+                SELECT 1 FROM assets a
+                 WHERE a.space_id = notes.space_id AND a.rev > a.pushed_rev AND {} IS NULL
+                   AND (a.owning_note_id = notes.id
+                        OR a.id IN (SELECT asset_id FROM asset_refs WHERE note_id = notes.id)))",
+            asset_live_uid_sql("a")
+        ),
+    )
+}
+
+fn notes_within(
+    conn: &Connection,
+    scope: Option<&str>,
+    under: Option<&str>,
+    which: &str,
+) -> AppResult<Vec<String>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT id FROM notes
+          WHERE (?1 IS NULL OR space_id = ?1) AND ({which})
+            AND (?2 IS NULL OR parent_collection_id IN (
+                WITH RECURSIVE subtree(id) AS (
+                    SELECT ?2
+                    UNION ALL
+                    SELECT c.id FROM collections c
+                      JOIN subtree s ON c.parent_collection_id = s.id
+                )
+                SELECT id FROM subtree))
+          ORDER BY id"
+    ))?;
+    let rows = stmt.query_map(params![scope, under], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Before the shared folder `scope` goes: the notes and folders the user moved
+/// into it, and no sync has sent there yet, go back to the space they came
+/// from, the top of it. The folder never had them, and the space still has
+/// their items. A moved folder takes what is in it along, but not what the
+/// shared folder has.
+fn take_back_moved_in(conn: &Connection, scope: &str) -> AppResult<()> {
+    let mut moved: Vec<(&str, String, Option<String>, String)> = Vec::new();
+    for (table, kind) in [("collections", "folder"), ("notes", "note")] {
+        let mut stmt = conn.prepare(&format!(
+            "SELECT * FROM (
+                SELECT r.id, r.parent_collection_id,
+                       (SELECT t.space_id FROM sync_items t
+                         WHERE t.kind = ?2 AND t.row_id = r.id AND t.state = 'retiring'
+                           AND t.etag IS NOT NULL AND t.deleted_at IS NULL AND t.space_id != ?1
+                         ORDER BY t.space_id != 'vault', t.space_id LIMIT 1) AS home
+                  FROM {table} r
+                 WHERE r.space_id = ?1 AND r.claim = 'home' AND NOT {})
+              WHERE home IS NOT NULL",
+            has_live_sql(kind, "r.id")
+        ))?;
+        let rows = stmt.query_map(params![scope, kind], |r| {
+            Ok((table, r.get(0)?, r.get(1)?, r.get(2)?))
+        })?;
+        for row in rows {
+            moved.push(row?);
+        }
+    }
+    if moved.is_empty() {
+        return Ok(());
+    }
+    let homes: HashMap<&str, &str> = moved
+        .iter()
+        .filter(|(table, ..)| *table == "collections")
+        .map(|(_, id, _, home)| (id.as_str(), home.as_str()))
+        .collect();
+    let set_parent = |table: &str, id: &str, parent: Option<&str>| {
+        conn.execute(
+            &format!(
+                "UPDATE {table} SET parent_collection_id = ?2, {} WHERE id = ?1",
+                unchanged(table)
+            ),
+            params![id, parent],
+        )
+    };
+    for (table, id, parent, home) in &moved {
+        let goes_along = parent
+            .as_deref()
+            .is_some_and(|parent| homes.get(parent) == Some(&home.as_str()));
+        if !goes_along {
+            let home = mindstream_storage_core::spaces::scope(home.clone());
+            set_parent(table, id, top_of_space(conn, home.as_deref())?.as_deref())?;
+        }
+    }
+    let shared_top = top_of_space(conn, Some(scope))?;
+    for (table, kind) in [("collections", "folder"), ("notes", "note")] {
+        let theirs: Vec<String> = conn
+            .prepare(&format!(
+                "SELECT r.id FROM {table} r
+                  WHERE r.space_id = ?1 AND (r.claim != 'home' OR {})
+                    AND r.parent_collection_id IN (
+                        WITH RECURSIVE moved(id) AS (
+                            SELECT value FROM json_each(?2)
+                            UNION
+                            SELECT c.id FROM collections c JOIN moved m
+                                ON c.parent_collection_id = m.id
+                        )
+                        SELECT id FROM moved)",
+                has_live_sql(kind, "r.id")
+            ))?
+            .query_map(
+                params![
+                    scope,
+                    serde_json::to_string(&homes.keys().collect::<Vec<_>>())
+                        .map_err(|e| AppError::InvalidArg(e.to_string()))?
+                ],
+                |r| r.get(0),
+            )?
+            .collect::<rusqlite::Result<_>>()?;
+        for id in theirs {
+            set_parent(table, &id, shared_top.as_deref())?;
+        }
+    }
+    for (table, id, _, home) in &moved {
+        let home = mindstream_storage_core::spaces::scope(home.clone());
+        if *table == "collections" {
+            rehome_folder_subtree(conn, id, home.as_deref())?;
+        } else {
+            rehome_note_subtree(conn, id, home.as_deref())?;
+        }
+    }
+    log::info!(
+        "[sharing] {} row(s) on their way into {scope} went back where they came from",
+        moved.len()
+    );
     Ok(())
 }
 
-/// Give up membership of one collection. Failing is logged and no more.
-#[maybe_async::maybe_async]
-async fn leave_best_effort(cm: &CollectionManager, uid: &str) {
-    let collection = match open_space(cm, uid).await {
-        Ok(Some(collection)) => collection,
-        Ok(None) => return,
-        Err(e) => {
-            log::warn!("[sharing] fetch {uid} to leave: {e}");
-            return;
-        }
-    };
-    match cm.member_manager(&collection) {
-        Ok(members) => {
-            if let Err(e) = members.leave().await {
-                log::warn!("[sharing] leave shared folder {uid}: {e}");
-            }
-        }
-        Err(e) => log::warn!("[sharing] member_manager for {uid}: {e}"),
-    }
+/// A shared folder this account lost while notes in it had changes that were
+/// not sent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LostFolder {
+    pub name: String,
+    /// How many of its notes went to the trash.
+    pub notes: usize,
 }
 
-/// Delete every row this device holds of a scope: its folders, notes and
-/// attachments, the deletions queued for it, and the space itself. Used when the
-/// folder is left or taken away, so it stops showing and nothing of it is
-/// pushed again. The notes with unpushed changes are moved out first, see
-/// [`keep_unpushed_notes`]. One transaction, so no save can land between the
-/// two.
+/// Note a lost folder for the user to be told of. In a temporary table of the
+/// one connection, so that a transaction that rolls back says nothing.
+fn record_lost_folder(conn: &Connection, folder: &LostFolder) -> AppResult<()> {
+    conn.execute_batch(LOST_FOLDERS)?;
+    conn.execute(
+        "INSERT INTO temp.lost_folders (name, notes) VALUES (?1, ?2)",
+        params![folder.name, folder.notes as i64],
+    )?;
+    Ok(())
+}
+
+const LOST_FOLDERS: &str =
+    "CREATE TEMP TABLE IF NOT EXISTS lost_folders (name TEXT, notes INTEGER)";
+
+/// The folders lost since the last call, see [`record_lost_folder`]. A sync
+/// that failed later on may have lost some too.
+pub fn take_lost_folders(conn: &Connection) -> AppResult<Vec<LostFolder>> {
+    conn.execute_batch(LOST_FOLDERS)?;
+    let lost = conn
+        .prepare("SELECT name, notes FROM temp.lost_folders ORDER BY rowid")?
+        .query_map([], |r| {
+            Ok(LostFolder {
+                name: r.get(0)?,
+                notes: r.get::<_, i64>(1)? as usize,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    conn.execute("DELETE FROM temp.lost_folders", [])?;
+    Ok(lost)
+}
+
+/// Whether [`take_lost_folders`] has something to give.
+pub(crate) fn lost_folders_wait(conn: &Connection) -> AppResult<bool> {
+    conn.execute_batch(LOST_FOLDERS)?;
+    Ok(
+        conn.query_row("SELECT EXISTS (SELECT 1 FROM temp.lost_folders)", [], |r| {
+            r.get(0)
+        })?,
+    )
+}
+
+/// Delete every row this device holds of a scope the account has lost: its
+/// folders, notes and attachments, the deletions queued for it, and the space
+/// itself, so it stops showing and nothing of it is pushed again. The user
+/// was not asked, so copies of the notes with unsent changes go to the trash
+/// first, see [`keep_notes`]. One transaction, so no save can land between.
 pub(super) fn purge_local_scope(db: &Db, scope: &str) -> AppResult<()> {
     log::info!("[sharing] removing shared folder {scope} from this device");
     db.with_conn_mut(|conn| {
         let tx = conn.transaction()?;
-        keep_unpushed_notes(&tx, scope, None)?;
+        take_back_moved_in(&tx, scope)?;
+        let unsynced = unsynced_notes(&tx, Some(scope), None)?;
+        if !unsynced.is_empty() {
+            for (old, new) in keep_notes(&tx, scope, &unsynced, KeptIn::Trash)? {
+                crate::sync::record_replaced(&tx, &old, &new)?;
+            }
+            record_lost_folder(
+                &tx,
+                &LostFolder {
+                    name: folder_name(&tx, scope)?,
+                    notes: unsynced.len(),
+                },
+            )?;
+        }
         purge_scope_rows(&tx, scope)?;
         tx.commit()?;
         Ok(())
@@ -143,51 +404,47 @@ fn purge_scope_rows(tx: &Connection, scope: &str) -> AppResult<()> {
 /// Delete a folder subtree locally: the root, the folders under it, their
 /// notes and attachments, and the deletions queued for those rows. What
 /// makes "Leave" remove a folder whatever state its share columns are in.
-pub(super) fn purge_local_subtree(db: &Db, root_id: &str) -> AppResult<()> {
+pub(super) fn purge_subtree_rows(tx: &Connection, root_id: &str) -> AppResult<()> {
     const SUBTREE_CTE: &str = "WITH RECURSIVE subtree(id) AS (
             SELECT ?1
             UNION ALL
             SELECT c.id FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
         )";
-    db.with_conn_mut(|conn| {
-        let tx = conn.transaction()?;
-        // Deletions queued for rows that are about to vanish.
-        tx.execute(
-            &format!(
-                "{SUBTREE_CTE} DELETE FROM sync_items
+    // Deletions queued for rows that are about to vanish.
+    tx.execute(
+        &format!(
+            "{SUBTREE_CTE} DELETE FROM sync_items
                   WHERE kind = 'folder' AND state = 'retiring'
                     AND EXISTS(SELECT 1 FROM collections r
                                 WHERE r.id = sync_items.row_id AND r.space_id = sync_items.space_id
                                   AND r.id IN (SELECT id FROM subtree))"
-            ),
-            params![root_id],
-        )?;
-        tx.execute(
-            &format!(
-                "{SUBTREE_CTE} DELETE FROM sync_items
+        ),
+        params![root_id],
+    )?;
+    tx.execute(
+        &format!(
+            "{SUBTREE_CTE} DELETE FROM sync_items
                   WHERE kind = 'note' AND state = 'retiring'
                     AND EXISTS(SELECT 1 FROM notes r
                                 WHERE r.id = sync_items.row_id AND r.space_id = sync_items.space_id
                                   AND r.parent_collection_id IN (SELECT id FROM subtree))"
-            ),
-            params![root_id],
-        )?;
-        // Children first, so a foreign key check cannot trip.
-        tx.execute(
+        ),
+        params![root_id],
+    )?;
+    // Children first, so a foreign key check cannot trip.
+    tx.execute(
             &format!("{SUBTREE_CTE} DELETE FROM assets WHERE owning_note_id IN (SELECT id FROM notes WHERE parent_collection_id IN (SELECT id FROM subtree))"),
             params![root_id],
         )?;
-        tx.execute(
+    tx.execute(
             &format!("{SUBTREE_CTE} DELETE FROM notes WHERE parent_collection_id IN (SELECT id FROM subtree)"),
             params![root_id],
         )?;
-        tx.execute(
-            &format!("{SUBTREE_CTE} DELETE FROM collections WHERE id IN (SELECT id FROM subtree)"),
-            params![root_id],
-        )?;
-        tx.commit()?;
-        Ok(())
-    })
+    tx.execute(
+        &format!("{SUBTREE_CTE} DELETE FROM collections WHERE id IN (SELECT id FROM subtree)"),
+        params![root_id],
+    )?;
+    Ok(())
 }
 
 /// The scopes this device holds as shared with it.
@@ -232,49 +489,56 @@ pub(crate) fn reconcile_revoked_shares(db: &Db, live_scopes: &HashSet<String>) -
     Ok(())
 }
 
-/// Before rows of a folder that was shared with this account are removed here,
-/// because the user left it or because it, or a folder in it, was taken away,
-/// keep the notes with unpushed edits ([`EDITED`]). Each becomes a note of the
-/// user's own at the top of the vault, named after the shared folder it came
-/// from, and goes up with the next sync. The folder's owner never sees it:
-/// what was written here and never arrived is not lost with the access.
-/// `under` narrows it to one folder's subtree.
-///
-/// The kept note is a new row, as a conflict copy is. Under its old id it
-/// would stand in the way of the shared note if the folder came back. A note
-/// that was never sent keeps its id: the folder never had it. Returns each
-/// replaced note's old and new id.
+/// Before rows of a folder that was shared with this account are removed here
+/// because this member may only read it now, or a folder in it was taken away,
+/// keep the notes with unpushed edits ([`EDITED`]) at the top of the vault, see
+/// [`keep_notes`]. `under` narrows it to one folder's subtree.
 pub(crate) fn keep_unpushed_notes(
     conn: &Connection,
     scope: &str,
     under: Option<&str>,
 ) -> AppResult<Vec<(String, String)>> {
-    let folder: String = conn
+    let unpushed = notes_within(conn, Some(scope), under, EDITED)?;
+    keep_notes(conn, scope, &unpushed, KeptIn::Home)
+}
+
+/// Where [`keep_notes`] puts them, both in the vault.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeptIn {
+    Home,
+    /// Trashed now, however long the note itself was in the trash.
+    Trash,
+}
+
+fn folder_name(conn: &Connection, scope: &str) -> AppResult<String> {
+    Ok(conn
         .query_row(
             "SELECT name FROM collections WHERE space_id = ?1 AND anchor = 1",
             params![scope],
             |r| r.get(0),
         )
         .optional()?
-        .unwrap_or_default();
-    let unpushed: Vec<String> = {
-        let mut stmt = conn.prepare(&format!(
-            "SELECT id FROM notes
-              WHERE space_id = ?1 AND {EDITED}
-                AND (?2 IS NULL OR parent_collection_id IN (
-                    WITH RECURSIVE subtree(id) AS (
-                        SELECT ?2
-                        UNION ALL
-                        SELECT c.id FROM collections c
-                          JOIN subtree s ON c.parent_collection_id = s.id
-                    )
-                    SELECT id FROM subtree))"
-        ))?;
-        let rows = stmt.query_map(params![scope, under], |r| r.get(0))?;
-        rows.collect::<rusqlite::Result<_>>()?
-    };
+        .unwrap_or_default())
+}
+
+/// Make each of `notes`, which are in the shared folder `scope`, a note of the
+/// user's own, named after the folder it came from. It goes up with the next
+/// sync. The folder's owner never sees it: what was written here and never
+/// arrived is not lost with the access.
+///
+/// The kept note is a new row, as a conflict copy is. Under its old id it
+/// would stand in the way of the shared note if the folder came back. A note
+/// that was never sent keeps its id: the folder never had it. Returns each
+/// replaced note's old and new id.
+fn keep_notes(
+    conn: &Connection,
+    scope: &str,
+    notes: &[String],
+    place: KeptIn,
+) -> AppResult<Vec<(String, String)>> {
+    let folder = folder_name(conn, scope)?;
     let mut kept_as = Vec::new();
-    for old in &unpushed {
+    for old in notes {
         // Never sent: nobody else has its id, and it keeps it. A note that
         // waits for where it was moved has no item here either, and was.
         let sent = conn.query_row(
@@ -332,6 +596,18 @@ pub(crate) fn keep_unpushed_notes(
               WHERE assets.owning_note_id IS NULL",
             params![old, kept, scope],
         )?;
+        if place == KeptIn::Trash {
+            conn.execute(
+                "UPDATE notes SET trashed_at = NULL WHERE id = ?1",
+                params![kept],
+            )?;
+            trash_row(
+                conn,
+                "notes",
+                &kept,
+                mindstream_storage_core::time::now_ms(),
+            )?;
+        }
         if !sent {
             continue;
         }
@@ -347,14 +623,14 @@ pub(crate) fn keep_unpushed_notes(
         conn.execute("DELETE FROM notes WHERE id = ?1", params![old])?;
         kept_as.push((old.clone(), kept));
     }
-    if !unpushed.is_empty() {
+    if !notes.is_empty() {
         // A note on its way in from the vault is back where its item is. Not
         // so its images: an item another device deleted meanwhile would come
         // back as one to change, and the image could never go up.
         mindstream_storage_core::sharing::take_back_left_items(conn, "notes", "note")?;
         log::info!(
             "[sharing] kept {} note(s) with unpushed changes from {scope}",
-            unpushed.len()
+            notes.len()
         );
     }
     Ok(kept_as)

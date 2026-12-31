@@ -26,6 +26,7 @@ mod push_parts;
 mod quarantine;
 mod restored_folder;
 mod retention;
+mod share_ended;
 mod space_format;
 mod stable_assets;
 mod stale_body;
@@ -154,6 +155,26 @@ thread_local! {
     /// Runs once, right before the next request that finishes a move.
     static BEFORE_MOVE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         std::cell::RefCell::new(None);
+}
+
+type Leaving = Box<dyn FnOnce() -> Result<(), EtebaseError>>;
+
+thread_local! {
+    /// Runs once, right before the next request that leaves a shared folder.
+    static BEFORE_LEAVE: std::cell::RefCell<Option<Leaving>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `hook` right before the next request that leaves a shared folder. Its
+/// error takes the place of the request.
+pub(super) fn before_next_leave(hook: impl FnOnce() -> Result<(), EtebaseError> + 'static) {
+    BEFORE_LEAVE.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+}
+
+pub(crate) fn leaving() -> Result<(), EtebaseError> {
+    match BEFORE_LEAVE.with(|slot| slot.borrow_mut().take()) {
+        Some(hook) => hook(),
+        None => Ok(()),
+    }
 }
 
 /// [`before_next_commit`] for the request that sends a move.

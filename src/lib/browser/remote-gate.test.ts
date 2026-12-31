@@ -8,6 +8,11 @@ describe('signedOutRemoteOutcome', () => {
       ok: true,
       result: null
     });
+    expect(signedOutRemoteOutcome('take_lost_folders')).toEqual({
+      handled: true,
+      ok: true,
+      result: null
+    });
     expect(signedOutRemoteOutcome('note_room_info', { id: 'n1' })).toEqual({
       handled: true,
       ok: true,

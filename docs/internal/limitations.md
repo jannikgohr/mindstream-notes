@@ -508,7 +508,7 @@ the same text see the same ids throughout.
 - Dedup by content hash stays inside one space (`find_asset_in_scope`), and
   `pdf_page_text` is per space too.
 
-### Losing a shared folder keeps unpushed work — _by design_
+### Unpushed work is discarded only where the user agreed — _by design_
 
 - **Stop sharing syncs first.** `stop_sharing_collection` runs a sync and then
   pulls the folder once more (`pull_shared_folder`), and fails when either
@@ -520,13 +520,30 @@ the same text see the same ids throughout.
   shares gone releases the rows to the vault (`release_owned_scope`), where the
   copies of the device that stopped sharing claim them by id and its own
   unpushed edits merge in.
-- **A member keeps what never synced.** When a folder goes (the member leaves,
-  sharing stopped, member removed, folder deleted), notes with edits to push move
-  to the top of the member's vault before the purge (`keep_unpushed_notes`), as
-  new rows: under its old id a kept note would block the shared one if the folder
-  came back. A kept note holds the whole note, the owner's text included: the
-  member could already read it. A downgrade to Can view keeps them the same
-  way, and the shared note comes back as the folder has it.
+- **Leaving asks, and only on this device.** The app syncs, then
+  `leave_shared_collection` gives up the membership and removes the rows. If
+  notes in the folder have unpushed changes, an attachment that never went up,
+  or typing an editor could not save, it does nothing and returns their ids for
+  the user to agree to. It checks again in the transaction that removes the
+  rows and returns the ids if one is new. The membership is gone by then, so a
+  user who says no gets what the next bullet says from the next sync.
+- **Elsewhere they go to the trash.** When a sync finds the folder gone (left on
+  another device, sharing stopped, member removed, folder deleted), copies of
+  those notes go to the member's trash before the purge (`purge_local_scope`),
+  as new rows: under its old id a kept note would block the shared one if the
+  folder came back. A copy holds the whole note, the owner's text included: the
+  member could already read it. It is trashed as of now, so the clean-up after
+  the same sync leaves it alone. A notice per folder stays until it is
+  dismissed (`sync.lostFolder.*` in the vault's settings). Typing that is not
+  saved yet when the rows go gets no copy: what was typed during that sync, or
+  what an editor or another window could not save.
+- **What was only just moved in goes back.** A note or folder whose move into
+  the folder was not pushed yet still has its item where it came from, and
+  returns there (`take_back_moved_in`). One made on this device and moved in
+  before its first sync has no such item, and counts as made in the folder.
+- **A downgrade to Can view keeps the edits in Home.** The copies go to the top
+  of the vault (`keep_unpushed_notes`), and the shared note comes back as the
+  folder has it.
 - **A deleted folder stays deleted, and takes no note with it.** A folder
   deleted for good goes on every device, whatever this one did to it or in
   it since. Only taking it out of the trash keeps it (below).
@@ -748,7 +765,7 @@ moved out of reach (above):
   note keeps the data, merged with the pulled one's. An unsent change to
   plugin data alone is lost when the note was moved out of reach, or when a
   pull brings another version of the note (below) — _known limitation_.
-- **A note kept from a folder this account lost** (`keep_unpushed_notes`) is
+- **A note kept from a folder this account lost** (`keep_notes`) is
   not a conflict copy: it is the account's only copy of the note, carries
   its plugin data and gets a random id.
 

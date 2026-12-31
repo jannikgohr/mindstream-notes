@@ -2,11 +2,15 @@ import { cleanup, render, screen } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-const h = vi.hoisted(() => ({ leaveSharedCollection: vi.fn() }));
-vi.mock('./confirm-dialog.svelte', () => ({ confirm: async () => true }));
+const h = vi.hoisted(() => ({ runSync: vi.fn() }));
+vi.mock('./confirm-dialog.svelte', () => ({
+  confirm: async () => true,
+  showBusy: () => () => {}
+}));
+vi.mock('$lib/sync/runner', () => ({ runSync: h.runSync }));
 vi.mock('$lib/stores/tree.svelte', async (original) => ({
   ...(await original<object>()),
-  leaveSharedCollection: h.leaveSharedCollection
+  leaveSharedCollection: async () => []
 }));
 
 import { pullProgress } from '$lib/sync/pull-progress.svelte';
@@ -59,21 +63,19 @@ it('is not shown for a sync that starts later', () => {
 });
 
 it('is part of the toast while a shared folder is left', async () => {
-  let left = () => {};
-  h.leaveSharedCollection.mockReturnValue(
-    new Promise<void>((resolve) => (left = resolve))
-  );
+  let sent = () => {};
+  h.runSync.mockReturnValue(new Promise<void>((resolve) => (sent = resolve)));
   render(ToastHost);
   sync(true);
   const leaving = leaveShared('f1');
-  await vi.waitFor(() => expect(h.leaveSharedCollection).toHaveBeenCalled());
+  await vi.waitFor(() => expect(h.runSync).toHaveBeenCalled());
   later();
-  expect(screen.queryByText(/Leaving the shared folder…/)).not.toBeNull();
+  expect(screen.queryByText(/Sending your changes…/)).not.toBeNull();
   expect(waits()).toBe(true);
 
   sync(false);
-  expect(screen.queryByText(/Leaving the shared folder…/)).not.toBeNull();
+  expect(screen.queryByText(/Sending your changes…/)).not.toBeNull();
   expect(waits()).toBe(false);
-  left();
+  sent();
   await leaving;
 });

@@ -3,7 +3,8 @@
 // notes for good. m has one in P, and an unsent card in Q, when a1 removes m
 // from the shared folder F.
 //   Expect X gone on a1 and a2, and K back on both with the card.
-//   Expect no "(unsynced, from SL F)" note of P on m, and one of Q.
+//   Expect no "(unsynced, from SL F)" note of P on m, and one of Q in
+//   the trash.
 import type { Device } from '../lab.js';
 import {
   accept,
@@ -94,7 +95,7 @@ await scenario(
         {
           title: 'SL Q (unsynced, from SL F)',
           notId: ids.Q,
-          at: '/',
+          at: '/ [trashed]',
           seen: ['m'],
           marks: ['CARD-1', 'CARD-2']
         }

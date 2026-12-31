@@ -4,6 +4,7 @@ import {
   assertBoolean,
   assertRecord,
   assertString,
+  assertStringArray,
   assertVoid,
   TauriCommandName,
   invokeOrFallback,
@@ -200,16 +201,23 @@ export function declineShare(invitationId: string): Promise<void> {
 
 /**
  * Leave a folder shared *with* the current user. Gives up the membership on
- * the server and removes the folder from this device. No-op fallback in
- * browser mode (sharing is Tauri-only).
+ * the server and removes the folder from this device.
+ *
+ * Answers with the notes that have changes the server does not have, unless
+ * the user agreed to `discard` all of them: then nothing was done yet, and
+ * they have to be asked. `unsaved` are notes an editor could not save.
  */
-export function leaveSharedCollection(collectionId: string): Promise<void> {
+export function leaveSharedCollection(
+  collectionId: string,
+  unsaved: string[] = [],
+  discard: string[] = []
+): Promise<string[]> {
   assertRequiredString(collectionId, 'collectionId');
-  return invokeOrFallback<void>(
+  return invokeOrFallback<string[]>(
     TauriCommandName.LeaveSharedCollection,
-    { collectionId },
-    async () => undefined,
-    (value) => assertVoid(value, 'leave_shared_collection response')
+    { collectionId, unsaved, discard },
+    async () => [],
+    (value) => assertStringArray(value, 'leave_shared_collection response')
   );
 }
 

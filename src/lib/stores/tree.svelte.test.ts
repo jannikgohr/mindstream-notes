@@ -612,10 +612,21 @@ describe('collection mutations', () => {
     // Both share-exit paths reload rather than patch local state: the backend
     // purges a whole subtree, so the store can't reconstruct the result itself.
     loadTreeMock.mockClear();
+    leaveSharedCollectionMock
+      .mockResolvedValueOnce(['n1'])
+      .mockResolvedValueOnce([]);
+    const leave = () => leaveSharedCollection('coll_shared', ['n2'], ['n3']);
 
-    await leaveSharedCollection('coll_shared');
+    // Nothing was done yet.
+    await expect(leave()).resolves.toEqual(['n1']);
+    expect(loadTreeMock).not.toHaveBeenCalled();
 
-    expect(leaveSharedCollectionMock).toHaveBeenCalledWith('coll_shared');
+    await expect(leave()).resolves.toEqual([]);
+    expect(leaveSharedCollectionMock).toHaveBeenLastCalledWith(
+      'coll_shared',
+      ['n2'],
+      ['n3']
+    );
     expect(loadTreeMock).toHaveBeenCalled();
   });
 
@@ -795,7 +806,8 @@ describe('changes made in another window', () => {
     await restoreNote('n1');
     await emptyTrash();
     await stopSharingCollection('f');
-    await leaveSharedCollection('f');
+    leaveSharedCollectionMock.mockResolvedValueOnce([]);
+    await leaveSharedCollection('f', [], []);
     off();
     expect(announced).toHaveBeenCalledTimes(6);
   });

@@ -583,14 +583,21 @@ export async function trashCollection(id: string): Promise<void> {
 }
 
 /**
- * Leave a folder that was shared with the current user: relinquishes membership
- * server-side and purges the locally-pulled subtree, then refreshes the tree so
- * the folder disappears from the "Shared" view.
+ * Leave a folder that was shared with the current user, and refresh the tree so
+ * that it disappears from the "Shared" view. Answers with the notes the user
+ * has to be asked about first, see `api.leaveSharedCollection`.
  */
-export async function leaveSharedCollection(id: string): Promise<void> {
-  await api.leaveSharedCollection(id);
-  broadcastTreeChange();
-  await loadTree();
+export async function leaveSharedCollection(
+  id: string,
+  unsaved: string[],
+  discard: string[]
+): Promise<string[]> {
+  const unsynced = await api.leaveSharedCollection(id, unsaved, discard);
+  if (unsynced.length === 0) {
+    broadcastTreeChange();
+    await loadTree();
+  }
+  return unsynced;
 }
 
 /**

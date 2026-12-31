@@ -23,12 +23,19 @@ import type { SyncFormatHold, SyncLimitReached } from '$lib/api/events';
 import { syncNow } from '$lib/api/sync';
 import { describeStorageFailure } from '$lib/notes/storage-failure';
 import { isMobile } from '$lib/platform';
-import { tUi, tUiFormat, type UiKey } from '$lib/settings/i18n.svelte';
+import {
+  tUi,
+  tUiCount,
+  tUiFormat,
+  type UiKey
+} from '$lib/settings/i18n.svelte';
 import {
   closeSettings,
   getSettingValue,
   openSettings,
-  setSettingValue
+  resetSettingValue,
+  setSettingValue,
+  settings
 } from '$lib/settings/store.svelte';
 import { requestShowFolder } from '$lib/stores/show-folder-intent';
 import { shortName } from '$lib/utils';
@@ -231,6 +238,46 @@ export function followSession(): void {
     dropAccountNotices();
     if (localOnly) clearSessionEnded();
     else if (typeof ended === 'string' && ended) reportSessionEnded(ended);
+  });
+}
+
+/** One setting for each shared folder this account lost while notes in it had
+ *  unsent changes, until the user has dismissed its notice. Rust writes it in
+ *  the app, where no window may be open, see `ui_settings.rs`. */
+export const LOST_FOLDER_SETTING = 'sync.lostFolder.';
+
+interface LostFolder {
+  name: string;
+  /** How many of its notes went to the trash. */
+  notes: number;
+  at: number;
+}
+
+/** Show a notice for each folder that was lost. Runs in an effect. */
+export function followLostFolders(): void {
+  const lost = Object.entries(settings.values).filter(([id]) =>
+    id.startsWith(LOST_FOLDER_SETTING)
+  ) as [string, LostFolder][];
+  const notices = lost.map(([id, { name, notes, at }]): AppNotification => {
+    const folder = folderWord(name || null);
+    return {
+      id,
+      kind: 'folder-lost',
+      widgetType: 'generic',
+      createdAt: at,
+      data: {
+        title: tUiFormat('notifications.sync.folderLost.title', { folder }),
+        message: tUiCount('notifications.sync.folderLost', notes, { folder })
+      },
+      onDismiss: () => resetSettingValue(id)
+    };
+  });
+  untrack(() => {
+    for (const { id, kind } of notificationState.items) {
+      if (kind === 'folder-lost' && !notices.some((notice) => notice.id === id))
+        removeNotification(id);
+    }
+    notices.forEach(upsertNotification);
   });
 }
 

@@ -8,7 +8,8 @@
 // C is in G too, and nobody has a change of it. a1 renames it once G is no
 // longer shared.
 //   Expect L and C on a1 and a2, C under its new name.
-//   Expect a placeholder in the "(unsynced, from …)" copy of L that m keeps.
+//   Expect the "(unsynced, from …)" copy of L in m's trash. m restores it.
+//   Expect a placeholder in it.
 import type { Device } from '../lab.js';
 import {
   accept,
@@ -22,7 +23,7 @@ import {
   share,
   stopSharing
 } from '../helpers/data.js';
-import { notes } from '../helpers/read.js';
+import { inTrash, notes } from '../helpers/read.js';
 import { scenario } from '../helpers/scenario.js';
 import { step, steps } from '../helpers/sync.js';
 import { openNote, reload, waitInPage } from '../helpers/ui.js';
@@ -93,6 +94,11 @@ await scenario(
     const kept = notes(m).find((n) => n.title.startsWith('SL L of m ('));
     if (!kept) problems.push('m: kept no copy of L');
     else {
+      if (!inTrash(m, kept))
+        problems.push('m: the copy of L is not in the trash');
+      await m.invoke('restore_many', {
+        items: [{ kind: 'note', id: kept.id }]
+      });
       await reload(m);
       await openNote(m, kept.id);
       const shown = await shownEmbed(m);

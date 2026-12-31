@@ -173,7 +173,10 @@ pub(crate) enum RemoteRequest {
     },
     LeaveSharedCollection {
         collection_id: String,
+        unsaved: Vec<String>,
+        discard: Vec<String>,
     },
+    TakeLostFolders,
     StopSharingSynced {
         collection_id: String,
     },
@@ -434,6 +437,7 @@ async fn run(
             Ok(JsValue::NULL)
         }
         R::Sync => json(&sync_once(db, remote, on_pulled).await?),
+        R::TakeLostFolders => json(&db.with_conn(sharing::take_lost_folders)?),
         R::NoteRoomInfo { id } => {
             let (Some(signed), Some((collection, item))) =
                 (remote.signed(), collab_room::room_of(db, &id)?)
@@ -513,10 +517,16 @@ async fn share(
             sharing::decline_share(session, &invitation_id).await?;
             Ok(JsValue::NULL)
         }
-        R::LeaveSharedCollection { collection_id } => {
+        R::LeaveSharedCollection {
+            collection_id,
+            unsaved,
+            discard,
+        } => {
             let _turn = remote.turn.lock().await;
-            sharing::leave_shared_collection(session, &collection_id).await?;
-            Ok(JsValue::NULL)
+            json(
+                &sharing::leave_shared_collection(session, &collection_id, &unsaved, &discard)
+                    .await?,
+            )
         }
         R::StopSharingSynced { collection_id } => {
             let _turn = remote.turn.lock().await;

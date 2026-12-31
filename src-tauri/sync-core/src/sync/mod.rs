@@ -63,6 +63,7 @@ use sha2::Sha256;
 use apply::*;
 use changes::*;
 pub use changes::{forget_account_cursor, sign_in};
+pub(crate) use claim::record_replaced;
 use claim::*;
 pub use claim::{take_replaced, NoteReplaced};
 pub use collections::{ensure_vault, VaultServer};
@@ -594,5 +595,7 @@ fn now_unix_ms() -> i64 {
     Utc::now().timestamp_millis()
 }
 
+#[cfg(test)]
+pub(crate) use tests::leaving;
 #[cfg(test)]
 mod tests;

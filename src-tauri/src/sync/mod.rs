@@ -78,10 +78,15 @@ pub(crate) fn run_session(
     let seal = started.room_key_seal();
     let result = check_and_run(db, account, info, seal.as_ref(), &|settled| {
         let _ = app.emit(AppEvent::TreePulled.as_str(), settled);
+        if !settled {
+            note_lost_folders(app, db);
+        }
     });
     app.state::<scheduler::SyncScheduler>().set_all_sent(
         matches!(&result, Ok(delta) if delta.limits.is_empty() && delta.formats.is_empty()),
     );
+    // Whatever came of the sync after it lost them.
+    note_lost_folders(app, db);
     match result {
         Ok(mut delta) => {
             delta
@@ -111,6 +116,16 @@ pub(crate) fn run_session(
             ))
         }
         Err(RunError::Failed(err)) => Err(err.into()),
+    }
+}
+
+/// Keep the shared folders this sync lost for the UI to tell of.
+fn note_lost_folders(app: &AppHandle, db: &Db) {
+    if let Err(err) = db
+        .with_conn(|c| Ok(mindstream_sync_core::sharing::take_lost_folders(c)?))
+        .and_then(|lost| crate::ui_settings::remember_lost_folders(app, lost))
+    {
+        log::error!("[sync] could not note the lost shared folders: {err}");
     }
 }
 

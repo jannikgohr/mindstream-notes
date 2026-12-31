@@ -71,6 +71,15 @@ export async function explainSaveFailure(noteId: string): Promise<void> {
 }
 
 let unsaved = 0;
+/** The note of each notice below that is up. */
+const closedUnsaved = new Map<string, string>();
+
+/** The notes with changes that could not be saved, open or closed. */
+export function unsavedNotes(): string[] {
+  const ids = [...Object.keys(saveFailures), ...closedUnsaved.values()];
+  return [...new Set(ids.map(currentNoteId))];
+}
+
 /** How to show the notice of a save anew, nothing once it is settled. A failed
  *  retry can report the same save again. Another save of the same note has
  *  content of its own. */
@@ -103,6 +112,7 @@ export async function reportClosedUnsaved(
     stopWaiting();
     stopWatching();
     removeNotification(id);
+    closedUnsaved.delete(id);
   };
   let trying: Promise<void> | null = null;
   const tryAgain = () => (trying ??= attempt().finally(() => (trying = null)));
@@ -149,6 +159,7 @@ export async function reportClosedUnsaved(
     });
   };
   reported.set(save, show);
+  closedUnsaved.set(id, noteId);
   show(error);
   const stopWatching = $effect.root(() => {
     $effect(() => {

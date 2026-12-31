@@ -15,7 +15,16 @@ export async function invokeSharing<T>(
   fallback: () => T | Promise<T>
 ): Promise<unknown> {
   const hosting = await hostingServer();
-  if (!hosting) return fallback();
+  if (!hosting) {
+    // An empty answer would read as having left.
+    if (command === 'leave_shared_collection')
+      throw {
+        code: 'refused',
+        reason: 'unreachable',
+        message: 'no server answers'
+      };
+    return fallback();
+  }
   // The page talks to its own server alone, and a link's preview would ask
   // the link's server.
   const link =

@@ -2,7 +2,8 @@
  * `sync-completed` → open editors on a note the sync replaced with a copy.
  *
  * A note moved where this device cannot follow, with changes not sent yet,
- * stays as a copy with an id of its own (`claim::keep_as_copy` in Rust).
+ * stays as a copy with an id of its own (`claim::keep_as_copy` in Rust). One
+ * whose shared folder is gone has its copy in the trash.
  * Saves under the old id go to the copy from the moment the event arrives,
  * every editor is saved, and then each shell moves its tab to the copy.
  */
@@ -10,7 +11,13 @@
 import { tick } from 'svelte';
 import { isTauri } from '$lib/api/core';
 import { browserStorageEnabled } from '$lib/browser/commands';
-import { listen, TauriEventName, type NoteReplaced } from '$lib/api/events';
+import {
+  listen,
+  TauriEventName,
+  type NoteReplaced,
+  type NoteWindowNotice
+} from '$lib/api/events';
+import { pushToast } from '$lib/components/toast.svelte';
 import {
   flushEditorSavesOnce,
   flushPendingEditorSaves
@@ -20,6 +27,28 @@ import {
   forgetReplacedNote,
   rememberReplacedNote
 } from '$lib/notes/replaced-ids';
+import { tUi } from '$lib/settings/i18n.svelte';
+import { ensureNoteLoaded, tree } from '$lib/stores/tree.svelte';
+
+/** What to tell someone whose open notes carry on in `copies`. */
+export async function copyNotice(copies: string[]): Promise<NoteWindowNotice> {
+  // The tree reloads after the event that named them, or not at all yet.
+  for (const id of copies) await ensureNoteLoaded(id);
+  return copies.some((id) => tree.notesById[id] && !tree.isLive(id))
+    ? 'note-in-trash'
+    : 'note-copied';
+}
+
+export function showCopyNotice(notice: NoteWindowNotice): void {
+  pushToast(
+    tUi(
+      notice === 'note-in-trash'
+        ? 'notifications.sync.noteInTrash'
+        : 'notifications.sync.noteCopied'
+    ),
+    { durationMs: 0 }
+  );
+}
 
 type Listener = (replaced: NoteReplaced[]) => void | Promise<void>;
 const listeners = new Set<Listener>();
@@ -91,7 +120,18 @@ export function installReplacedNotesBridge(): () => void {
         }
       });
   });
+  // The app's schedule does not know what an editor holds. Once saved, it is
+  // an unsent change, and outlasts a shared folder this sync finds gone.
+  const unlistenRunning = isTauri()
+    ? listen(TauriEventName.SyncRunning, (running) => {
+        if (running)
+          void flushEditorSavesOnce().catch((err) =>
+            console.warn('[sync] saving editors before a sync failed', err)
+          );
+      })
+    : null;
   return () => {
     void unlisten.then((off) => off());
+    void unlistenRunning?.then((off) => off());
   };
 }

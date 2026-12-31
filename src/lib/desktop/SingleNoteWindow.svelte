@@ -30,7 +30,11 @@
   } from '$lib/stores/tree.svelte';
   import { subscribeOpenNoteRequest } from '$lib/stores/open-note-intent.svelte';
   import { tUi } from '$lib/settings/i18n.svelte';
-  import { onNotesReplaced } from '$lib/sync/replaced-notes';
+  import {
+    copyNotice,
+    onNotesReplaced,
+    showCopyNotice
+  } from '$lib/sync/replaced-notes';
   import {
     previewRightSidebarWidth,
     setActiveNote,
@@ -82,11 +86,9 @@
   onMount(() => {
     initWindowChrome();
     // Opened for a note a sync kept as a copy, see below.
-    if (
-      new URLSearchParams(window.location.search).get('notice') ===
-      'note-copied'
-    )
-      pushToast(tUi('notifications.sync.noteCopied'), { durationMs: 0 });
+    const notice = new URLSearchParams(window.location.search).get('notice');
+    if (notice === 'note-copied' || notice === 'note-in-trash')
+      showCopyNotice(notice);
     setActiveNote(noteId);
     void ensureTreeLoaded();
     markStartupShellReady();
@@ -136,10 +138,11 @@
     onNotesReplaced(async (replaced) => {
       const copy = replaced.find((r) => r.old_id === noteId);
       if (!copy) return;
+      const notice = await copyNotice([copy.new_id]);
       await requestNoteWindow(
         copy.new_id,
         tree.notesById[copy.new_id]?.title ?? title,
-        'note-copied'
+        notice
       );
       await closeCurrentWindow();
     })
