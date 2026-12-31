@@ -53,6 +53,12 @@ describe('ShareCollectionDialog', () => {
     // The field is rewritten to the failed names so the user can fix + resend
     // without retyping the whole list.
     expect(input.value).toBe('alice, bob');
+
+    // The same names, typed otherwise, are still the ones that failed.
+    await fireEvent.input(input, { target: { value: 'alice,bob' } });
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+    await fireEvent.input(input, { target: { value: 'alice, bobby' } });
+    expect(screen.queryByText("Couldn't invite:")).toBeNull();
   });
 
   it('disables Invite until a name is entered', async () => {

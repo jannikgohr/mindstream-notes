@@ -412,9 +412,10 @@ fn a_note_moved_there_and_back_keeps_its_history_and_shows_its_attachment() {
 #[test]
 fn profile_lookup_error_is_friendly_for_missing_user() {
     let missing = etebase::error::Error::NotFound("User not found.".into());
-    let AppError::InvalidArg(message) = profile_lookup_error("bob", &missing) else {
-        panic!("expected InvalidArg");
+    let AppError::Refused { reason, message } = profile_lookup_error("bob", &missing) else {
+        panic!("expected Refused");
     };
+    assert_eq!(reason, "user_not_found");
     assert!(message.contains("bob"), "{message}");
     assert!(message.contains("Check the spelling"), "{message}");
     assert!(

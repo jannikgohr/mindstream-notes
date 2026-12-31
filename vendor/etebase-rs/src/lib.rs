@@ -19,6 +19,8 @@ pub mod utils;
 pub use crypto::pretty_fingerprint;
 
 pub use http_client::Client;
+#[cfg(not(target_arch = "wasm32"))]
+pub use http_client::Stop;
 
 pub use online_managers::{
     CollectionListResponse, CollectionMember, FetchOptions, ItemListResponse, IteratorListResponse,

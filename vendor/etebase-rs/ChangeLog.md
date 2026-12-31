@@ -2,6 +2,7 @@
 
 ## Unreleased
 ### Features
+* `Account::stopped_by()` takes a `Stop`, which ends the account's requests from another thread as if the connection were lost. Not in wasm builds
 * `Account::server_date()` gives the `Date` header of the newest answer
 * Mindstream: `Collection::format()` reads a collection's format, and `Mindstream::raise_format()` raises it
 * Mindstream: `Client::new_with_format()` names the format of the spaces a client reads and writes

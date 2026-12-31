@@ -224,6 +224,13 @@ through this protocol. Cancellation, a failed save, an unknown owner or a
 timeout leave the remaining workers usable, and a failed status read never
 implies closure.
 
+A close first waits for the vault's running jobs, up to 30 s, and gives up when
+one is left. It does not wait for the server on behalf of a sync: it ends the
+sync's requests (`SyncScheduler::run_alone`), so the sync stops where a lost
+connection would stop it. If the close is cancelled, the sync starts again once
+its last request has ended. Sharing, leaving a folder, account changes and
+backups are waited for.
+
 Update recovery records every open vault and window before closing them and
 restores visibility, geometry and focus afterwards. Coordinator revival adopts
 surviving workers without opening another vault or activating a window.

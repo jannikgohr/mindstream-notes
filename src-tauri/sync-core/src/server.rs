@@ -12,6 +12,8 @@ use crate::error::{AppError, AppResult};
 pub const REASON_UNREACHABLE: &str = "unreachable";
 /// The address answers, and not the way this app's server does.
 pub const REASON_NOT_A_SERVER: &str = "not_a_mindstream_server";
+/// The address is none: it does not parse.
+pub const REASON_NOT_AN_ADDRESS: &str = "not_a_server_address";
 /// The server answered with a status it did not mean to send: a proxy in
 /// front of it, or its own failure.
 pub const REASON_SERVER_FAILED: &str = "server_failed";
@@ -39,8 +41,10 @@ pub const SUPPORTED_PROTOCOL: u32 = 2;
 /// Requests to the server never follow redirects, like the Etebase client,
 /// so a server cannot send them on to a plain http address.
 pub fn parse_server_url(server_url: &str) -> AppResult<Url> {
-    let url =
-        Url::parse(server_url).map_err(|e| AppError::InvalidArg(format!("server URL: {e}")))?;
+    let url = Url::parse(server_url).map_err(|e| AppError::Refused {
+        reason: REASON_NOT_AN_ADDRESS,
+        message: format!("server URL: {e}"),
+    })?;
     match url.scheme() {
         "https" => Ok(url),
         "http" if url.host_str().is_some_and(is_local_host) => Ok(url),
@@ -190,7 +194,16 @@ mod tests {
             "https://example.com/notes/api/v1/mindstream/info/"
         );
         assert!(info_url("ftp://example.com").is_err());
-        assert!(info_url("not a url").is_err());
+        for nonsense in [
+            "not a url",
+            "https://not%20an%20address",
+            "https://xn--a.example",
+        ] {
+            assert!(
+                matches!(info_url(nonsense), Err(AppError::Refused { reason, .. }) if reason == REASON_NOT_AN_ADDRESS),
+                "{nonsense}"
+            );
+        }
     }
 
     #[test]

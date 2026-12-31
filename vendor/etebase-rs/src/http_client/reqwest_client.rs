@@ -2,13 +2,13 @@ use std::time::Duration;
 
 use reqwest::{
     blocking::{Client as ReqwestClient, RequestBuilder},
-    header,
+    header::{self, HeaderMap},
     redirect::Policy,
 };
 
 use crate::error::Result;
 
-use super::{client_impl::Response, timeout_for, LastDate, TIMEOUT};
+use super::{client_impl::Response, timeout_for, LastDate, Stop, TIMEOUT};
 
 static APP_USER_AGENT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"),);
 
@@ -16,6 +16,7 @@ pub(super) struct Client {
     req_client: ReqwestClient,
     space_format: u32,
     pub last_date: LastDate,
+    stop: Option<Stop>,
 }
 
 impl Client {
@@ -31,13 +32,36 @@ impl Client {
             req_client,
             space_format,
             last_date: LastDate::default(),
+            stop: None,
         })
     }
 
-    fn answer(&self, resp: reqwest::blocking::Response) -> Result<Response> {
-        self.last_date.note(resp.headers());
-        let status = resp.status().as_u16();
-        Ok(Response::new(resp.bytes()?.to_vec(), status))
+    pub fn stopped_by(&self, stop: Stop) -> Self {
+        Self {
+            req_client: self.req_client.clone(),
+            space_format: self.space_format,
+            last_date: LastDate::default(),
+            stop: Some(stop),
+        }
+    }
+
+    fn send(&self, req: RequestBuilder) -> Result<(HeaderMap, Response)> {
+        let send = move || {
+            let resp = req.send()?;
+            let headers = resp.headers().clone();
+            let status = resp.status().as_u16();
+            Ok((headers, Response::new(resp.bytes()?.to_vec(), status)))
+        };
+        match &self.stop {
+            Some(stop) => stop.or_answer(send),
+            None => send(),
+        }
+    }
+
+    fn answer(&self, req: RequestBuilder) -> Result<Response> {
+        let (headers, response) = self.send(req)?;
+        self.last_date.note(&headers);
+        Ok(response)
     }
 
     fn with_auth_header(
@@ -70,7 +94,7 @@ impl Client {
 
     fn get_inner(&self, url: &str, auth_token: Option<&str>) -> Result<Response> {
         let req = self.prep_client(self.req_client.get(url), auth_token);
-        self.answer(req.send()?)
+        self.answer(req)
     }
 
     fn post_inner(&self, url: &str, auth_token: Option<&str>, body: Vec<u8>) -> Result<Response> {
@@ -78,7 +102,7 @@ impl Client {
             .prep_client(self.req_client.post(url), auth_token)
             .timeout(timeout_for(body.len()))
             .body(body);
-        self.answer(req.send()?)
+        self.answer(req)
     }
 
     fn put_inner(&self, url: &str, auth_token: Option<&str>, body: Vec<u8>) -> Result<Response> {
@@ -86,7 +110,7 @@ impl Client {
             .prep_client(self.req_client.put(url), auth_token)
             .timeout(timeout_for(body.len()))
             .body(body);
-        self.answer(req.send()?)
+        self.answer(req)
     }
 
     fn patch_inner(&self, url: &str, auth_token: Option<&str>, body: Vec<u8>) -> Result<Response> {
@@ -94,12 +118,12 @@ impl Client {
             .prep_client(self.req_client.patch(url), auth_token)
             .timeout(timeout_for(body.len()))
             .body(body);
-        self.answer(req.send()?)
+        self.answer(req)
     }
 
     fn delete_inner(&self, url: &str, auth_token: Option<&str>) -> Result<Response> {
         let req = self.prep_client(self.req_client.delete(url), auth_token);
-        self.answer(req.send()?)
+        self.answer(req)
     }
 }
 
@@ -112,15 +136,9 @@ impl Client {
     }
 
     pub fn get_open(&self, url: &str, timeout: Duration) -> Response {
-        self.req_client
-            .get(url)
-            .timeout(timeout)
-            .send()
-            .and_then(|resp| {
-                let status = resp.status().as_u16();
-                Ok(Response::new(resp.bytes()?.to_vec(), status))
-            })
-            .unwrap_or_else(|err| Response::new_err(err.into()))
+        self.send(self.req_client.get(url).timeout(timeout))
+            .map(|(_, response)| response)
+            .unwrap_or_else(Response::new_err)
     }
 
     pub fn post(&self, url: &str, auth_token: Option<&str>, body: Vec<u8>) -> Response {

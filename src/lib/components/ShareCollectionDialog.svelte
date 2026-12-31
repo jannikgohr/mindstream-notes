@@ -47,6 +47,8 @@
   /** Per-recipient invite failures from the last submit (best-effort batch:
    *  the valid recipients still get invited, these are the ones that didn't). */
   let failures = $state<InviteFailure[]>([]);
+  /** The names in the field when `failures` was last set. */
+  let failedNames = '';
 
   const recipients = $derived(parseRecipients(username));
 
@@ -64,6 +66,21 @@
   const canManageSharing = $derived(
     collection ? collectionUserCanManageSharing(collection) : false
   );
+
+  function setFailures(next: InviteFailure[]) {
+    failures = next;
+    failedNames = recipients.join();
+  }
+
+  /** With other names in the field, only a changed key still stands, as long
+   *  as its name is there. */
+  function namesTyped(field: string) {
+    const names = parseRecipients(field);
+    if (names.join() === failedNames) return;
+    failures = failures.filter(
+      (f) => f.keyChanged && names.includes(f.username)
+    );
+  }
 
   /**
    * Invite every recipient in the field (comma-separated) at the chosen access
@@ -112,9 +129,9 @@
       );
     }
 
-    failures = failed;
     // Keep the failed names for a quick retry; clear the field on a clean run.
     username = failed.map((f) => f.username).join(', ');
+    setFailures(failed);
     pending = false;
   }
 
@@ -130,15 +147,17 @@
         access_level: accessLevel,
         trust_changed_key: true
       });
-      failures = failures.filter((f) => f.username !== recipient);
-      username = failures.map((f) => f.username).join(', ');
+      username = recipients.filter((name) => name !== recipient).join(', ');
+      setFailures(failures.filter((f) => f.username !== recipient));
       await loadTree();
       pushToast(tUi('sharing.toast.invited').replace('{names}', recipient), {
         variant: 'success'
       });
     } catch (err) {
-      failures = failures.map((f) =>
-        f.username === recipient ? failureOf(recipient, err) : f
+      setFailures(
+        failures.map((f) =>
+          f.username === recipient ? failureOf(recipient, err) : f
+        )
       );
     } finally {
       pending = false;
@@ -192,6 +211,7 @@
           >
           <Input
             bind:value={username}
+            oninput={(event) => namesTyped(event.currentTarget.value)}
             autocomplete="off"
             placeholder={tUi('sharing.dialog.userPlaceholder')}
             class="h-8"
