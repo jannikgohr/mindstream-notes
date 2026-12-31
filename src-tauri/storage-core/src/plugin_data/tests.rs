@@ -449,6 +449,7 @@ fn update(id: &str) -> UpdateNote {
         tags: None,
         yrs_state: None,
         base_revision: None,
+        payload_schema: None,
     }
 }
 

@@ -69,6 +69,7 @@ fn retag(c: &mut Connection, id: &str, tags: &[&str]) {
             tags: Some(tags.iter().map(|tag| tag.to_string()).collect()),
             yrs_state: None,
             base_revision: None,
+            payload_schema: None,
         },
     )
     .unwrap();
@@ -1013,6 +1014,7 @@ fn notes_changed_on_both(name: &str) -> (Account, String, Db, Db) {
                         tags: None,
                         yrs_state: None,
                         base_revision: None,
+                        payload_schema: None,
                     },
                 )
             })
@@ -2265,6 +2267,7 @@ fn edit_note(db: &Db, id: &str, title: Option<String>, body: Option<&str>) {
                 tags: None,
                 yrs_state: None,
                 base_revision: None,
+                payload_schema: None,
             },
         )
     })

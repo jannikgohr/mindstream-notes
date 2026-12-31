@@ -78,6 +78,7 @@ fn save_updates_body_and_modified_changes() {
                 tags: None,
                 yrs_state: None,
                 base_revision: None,
+                payload_schema: None,
             },
         )
     })
@@ -116,6 +117,7 @@ fn move_note_into_collection_then_back_to_root() {
                 parent_collection_id: Some(Some(coll.id.clone())),
                 yrs_state: None,
                 base_revision: None,
+                payload_schema: None,
             },
         )
     })
@@ -139,6 +141,7 @@ fn move_note_into_collection_then_back_to_root() {
                 parent_collection_id: Some(None),
                 yrs_state: None,
                 base_revision: None,
+                payload_schema: None,
             },
         )
     })
@@ -203,6 +206,7 @@ fn list_attaches_tags_per_note_without_a_query_each() {
                     tags: Some(tags.clone()),
                     yrs_state: None,
                     base_revision: None,
+                    payload_schema: None,
                 },
             )
         })
@@ -245,6 +249,7 @@ fn save_with_tags_persists_them() {
                 tags: Some(vec!["work".into(), "urgent".into()]),
                 yrs_state: None,
                 base_revision: None,
+                payload_schema: None,
             },
         )
     })
@@ -473,6 +478,7 @@ fn body_edit_re_marks_dirty_and_updates_yrs_state() {
                 tags: None,
                 yrs_state: None,
                 base_revision: None,
+                payload_schema: None,
             },
         )
     })
@@ -673,6 +679,7 @@ fn move_note(db: &Db, id: &str, parent: Option<&str>) {
                 tags: None,
                 yrs_state: None,
                 base_revision: None,
+                payload_schema: None,
             },
         )
     })
@@ -844,6 +851,7 @@ fn save(
                 tags: None,
                 yrs_state: state,
                 base_revision,
+                payload_schema: None,
             },
         )
     })
@@ -888,6 +896,7 @@ fn a_body_saved_from_an_older_revision_is_refused_and_not_written() {
                 tags: None,
                 yrs_state: None,
                 base_revision: Some(latest),
+                payload_schema: None,
             },
         )
     })

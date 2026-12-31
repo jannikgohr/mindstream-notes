@@ -381,11 +381,15 @@ fn apply_at(
         // is stored as it came, and nothing here can have edited it.
         let opaque =
             !note_schema::is_known(&payload.note_kind, payload.payload_schema.map(i64::from));
-        // Notes of two versions are never merged: the pulled one is taken
+        // Notes of two versions that don't merge: the pulled one is taken
         // whole, and unsent edits here go into a conflict copy.
-        let version_changes = existing
-            .as_ref()
-            .is_some_and(|local| local.payload_schema != payload.payload_schema);
+        let version_changes = existing.as_ref().is_some_and(|local| {
+            !note_schema::merges(
+                &payload.note_kind,
+                local.payload_schema.map(i64::from),
+                payload.payload_schema.map(i64::from),
+            )
+        });
         // A state that does not decode cannot be compared or merged. One
         // here gives way to the pulled revision. One that came leaves the
         // content here as it is, and nothing goes up for it.
@@ -689,7 +693,15 @@ fn apply_at(
         // lacks: edits made where it was. Those go up, without its name and
         // place going with them.
         let brings_content = preserve_local_edits && changes_space && local_adds_content;
+        // Two versions that merge make the newer one.
+        let schema = match &existing {
+            Some(local) if preserve_local_edits && mergeable => {
+                local.payload_schema.max(payload.payload_schema)
+            }
+            _ => payload.payload_schema,
+        };
         let final_unsent = keep_local_meta
+            || (preserve_local_edits && schema != payload.payload_schema)
             || brings_content
             || lost_on_server
             || (preserve_local_edits && (tags_need_push || plugin_data_needs_push))
@@ -780,7 +792,7 @@ fn apply_at(
                         unknown,
                         final_plugin_data_state,
                         machine_only,
-                        payload.payload_schema,
+                        schema,
                     ],
                 )? > 0)
             })?
@@ -815,7 +827,7 @@ fn apply_at(
                     order.carried_at,
                     unknown,
                     final_plugin_data_state,
-                    payload.payload_schema,
+                    schema,
                 ],
             )?;
             true

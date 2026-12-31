@@ -271,6 +271,11 @@ pub struct UpdateNote {
     /// change again. Without it the save replaces, as an import does.
     #[serde(default)]
     pub base_revision: Option<i64>,
+    /// The version `yrs_state` is of, from an editor that may have converted
+    /// the note. It raises the note's version and never lowers it; what the
+    /// note held before goes into its history.
+    #[serde(default)]
+    pub payload_schema: Option<i64>,
 }
 
 pub(crate) fn row_to_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteSummary> {
@@ -844,14 +849,15 @@ pub fn create(conn: &Connection, input: CreateNote) -> AppResult<Note> {
 /// and of those a sync has yet to bring once they are here.
 pub fn create_from(conn: &Connection, mut input: CreateNote, source: &str) -> AppResult<Note> {
     let tx = conn.unchecked_transaction()?;
-    let found: Option<(NoteKind, String, Option<Vec<u8>>, String)> = tx
+    type Source = (NoteKind, String, Option<Vec<u8>>, String, Option<i64>);
+    let found: Option<Source> = tx
         .query_row(
-            "SELECT note_kind, body, yrs_state, space_id FROM notes WHERE id = ?1",
+            "SELECT note_kind, body, yrs_state, space_id, payload_schema FROM notes WHERE id = ?1",
             params![source],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .optional()?;
-    let Some((kind, body, state, from)) = found else {
+    let Some((kind, body, state, from, version)) = found else {
         let note = create(&tx, input)?;
         tx.commit()?;
         return Ok(note);
@@ -871,8 +877,18 @@ pub fn create_from(conn: &Connection, mut input: CreateNote, source: &str) -> Ap
             .transpose()?;
         input.body = Some(body);
     }
+    let copied = document.is_some();
     let id = format!("note_{}", uuid::Uuid::new_v4());
     let note = create_as(&tx, id.clone(), input, document)?;
+    if copied && version.is_some() {
+        crate::note_schema::write_converted(&tx, &id, || {
+            tx.execute(
+                "UPDATE notes SET payload_schema = ?2 WHERE id = ?1",
+                params![id, version],
+            )?;
+            Ok(())
+        })?;
+    }
     if note.summary.space_id != from {
         crate::sharing::bring_shown_assets(&tx, &id, &from)?;
         crate::sharing::await_assets(&tx, &id, source, &from, crate::assets::shown_by(&tx, &id)?)?;
@@ -977,6 +993,18 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
     let tx = conn.transaction()?;
     if let Some(state) = input.yrs_state.as_deref().filter(|s| !s.is_empty()) {
         ensure_layout(&tx, &input.id, state)?;
+    }
+
+    let raised = match input.payload_schema {
+        Some(version) => raises_version(&tx, &input.id, version)?.then_some(version),
+        None => None,
+    };
+    if raised.is_some() {
+        let (kind, before) = crate::history::current_note_snapshot(&tx, &input.id)?;
+        let empty = crate::history::build_snapshot(kind.clone(), String::new(), None)?;
+        if before != empty {
+            crate::history::capture(&tx, &input.id, kind, "edited", None, &before)?;
+        }
     }
 
     // The edit was made from a revision that is no longer the latest, see
@@ -1107,6 +1135,15 @@ pub fn update(conn: &mut Connection, input: UpdateNote) -> AppResult<Note> {
             params![state, now, input.id],
         )?;
     }
+    if let Some(version) = raised {
+        crate::note_schema::write_converted(&tx, &input.id, || {
+            tx.execute(
+                "UPDATE notes SET payload_schema = ?1 WHERE id = ?2",
+                params![version, input.id],
+            )?;
+            Ok(())
+        })?;
+    }
     crate::assets::register_body_refs(&tx, &input.id, "")?;
     if let Some(parent) = &input.parent_collection_id {
         let was_in = crate::moves::folder_of(&tx, "notes", &input.id)?;
@@ -1179,6 +1216,32 @@ pub fn save(conn: &mut Connection, input: UpdateNote) -> AppResult<SavedNote> {
         body: note.body,
         revision: note.revision,
     })
+}
+
+/// Whether a save of the note `id` at `version` makes its version a higher
+/// one. Refuses a version the note's content does not merge into, and one
+/// this app could not open again.
+fn raises_version(conn: &Connection, id: &str, version: i64) -> AppResult<bool> {
+    use crate::note_schema::{is_known, merges, unknown_version};
+    let found: Option<(String, Option<i64>)> = conn
+        .query_row(
+            "SELECT note_kind, payload_schema FROM notes WHERE id = ?1",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((kind, stored)) = found else {
+        return Ok(false);
+    };
+    if !is_known(&kind, stored) {
+        return Err(unknown_version());
+    }
+    if !is_known(&kind, Some(version)) || !merges(&kind, stored, Some(version)) {
+        return Err(AppError::InvalidArg(format!(
+            "a {kind} note cannot be saved at version {version}"
+        )));
+    }
+    Ok(stored < Some(version))
 }
 
 /// Refuse an editor state of the other layout than the note's: an editor that
@@ -1548,6 +1611,7 @@ mod update_tests {
                 tags: None,
                 yrs_state: Some(state),
                 base_revision,
+                payload_schema: None,
             },
         )
         .unwrap()
@@ -1677,6 +1741,7 @@ mod update_tests {
                 tags: None,
                 yrs_state: None,
                 base_revision: None,
+                payload_schema: None,
             },
         )
         .unwrap();
@@ -1712,6 +1777,7 @@ mod update_tests {
                         tags: Some(tags.iter().map(|tag| tag.to_string()).collect()),
                         yrs_state: None,
                         base_revision: None,
+                        payload_schema: None,
                     },
                 )
                 .unwrap();
@@ -1807,6 +1873,7 @@ mod seed_tests {
                     tags: None,
                     yrs_state: None,
                     base_revision: None,
+                    payload_schema: None,
                 },
             )
             .unwrap();
@@ -1899,7 +1966,11 @@ mod create_from_tests {
                     );
                 }
                 let cards = doc.get_or_insert_array("kanban:cards");
-                cards.remove(&mut doc.transact_mut(), 0);
+                let mut txn = doc.transact_mut();
+                cards.remove(&mut txn, 0);
+                // A description somebody changed, see `note_schema::BOARD`.
+                let card = cards.get(&txn, 0).unwrap().cast::<yrs::MapRef>().unwrap();
+                card.insert(&mut txn, "description:", yrs::TextPrelim::new("Shared"));
             }
             "freeform" => {
                 map("excalidraw:scene", "elementOrder", vec!["el"].into());
@@ -2001,10 +2072,16 @@ mod create_from_tests {
                 tags: None,
                 yrs_state: Some(document(kind, &asset)),
                 base_revision: None,
+                payload_schema: (kind == "kanban").then_some(crate::note_schema::BOARD),
             },
         )
         .unwrap();
         (id, asset)
+    }
+
+    fn version(conn: &Connection, id: &str) -> Option<i64> {
+        let sql = "SELECT payload_schema FROM notes WHERE id = ?1";
+        conn.query_row(sql, [id], |r| r.get(0)).unwrap()
     }
 
     /// The new note is a document of its own: it holds what the template
@@ -2021,6 +2098,7 @@ mod create_from_tests {
                 let copy = create_from(&conn, input(kind, folder, "rendered"), &source).unwrap();
                 assert_eq!(copy.summary.title, "Copy");
                 assert_eq!(copy.body, original.body, "{kind}: the text of its document");
+                assert_eq!(version(&conn, &copy.summary.id), version(&conn, &source));
                 assert_eq!(
                     content(&copy.yrs_state),
                     content(&original.yrs_state),
@@ -2178,6 +2256,7 @@ mod folio_tests {
                 tags: None,
                 yrs_state: Some(yrs_doc::editor_state_for_tests("Text")),
                 base_revision: None,
+                payload_schema: None,
             },
         )
         .unwrap_err();
@@ -2209,6 +2288,7 @@ mod folio_tests {
                     tags: None,
                     yrs_state: Some(mixed.clone()),
                     base_revision: None,
+                    payload_schema: None,
                 },
             )
             .unwrap_err();

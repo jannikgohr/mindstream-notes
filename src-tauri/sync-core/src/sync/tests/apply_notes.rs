@@ -625,6 +625,7 @@ pub(super) fn save_body(db: &Db, id: &str, body: &str) {
                 tags: None,
                 yrs_state: None,
                 base_revision: None,
+                payload_schema: None,
             },
         )
     })
@@ -2021,4 +2022,127 @@ fn a_plugin_document_with_nothing_unsent_takes_another_version_without_a_copy() 
 
     assert_eq!(note_ids(&db), vec![id.clone()]);
     assert_eq!(body_state(&db, &id).0, "back");
+}
+
+/// A board, its cards in an array as the board editor stores them.
+fn board(cards: &[&str]) -> Vec<u8> {
+    use yrs::{Array, Doc, MapPrelim, ReadTxn, StateVector, Transact};
+    let doc = Doc::with_client_id(cards.len() as u64 + 10);
+    let array = doc.get_or_insert_array("kanban:cards");
+    let mut txn = doc.transact_mut();
+    for id in cards {
+        array.push_back(&mut txn, MapPrelim::from([("id", *id)]));
+    }
+    txn.encode_state_as_update_v1(&StateVector::default())
+}
+
+/// A board of the version before and a converted one hold each other's
+/// content: they merge, whichever side has which, and the result is of the
+/// later version and goes up when the server's is not.
+#[test]
+fn a_board_and_its_converted_version_merge_without_a_copy() {
+    let (ours, theirs) = (board(&["a"]), board(&["b", "c"]));
+    let both = yrs_doc::merge_remote(&ours, &theirs);
+    for (here, there, unsent, theirs) in [
+        (None, Some(3), true, &theirs),
+        (Some(3), None, true, &theirs),
+        (Some(2), Some(3), true, &theirs),
+        (None, Some(3), false, &theirs),
+        (Some(3), None, false, &both),
+    ] {
+        let db = open_memory_for_tests();
+        insert_synced_note(&db, &ours);
+        db.with_conn(|c| {
+            mindstream_storage_core::note_schema::write_pulled(c, ["note_x"], || {
+                Ok(c.execute(
+                    "UPDATE notes SET note_kind = 'kanban', payload_schema = ?1 WHERE id = 'note_x'",
+                    params![here],
+                )?)
+            })?;
+            let sent = "UPDATE notes SET pushed_rev = rev - ?1 WHERE id = 'note_x'";
+            Ok(c.execute(sent, params![i64::from(unsent)])?)
+        })
+        .unwrap();
+        let payload = NotePayload {
+            note_kind: "kanban".into(),
+            payload_schema: there,
+            yrs_state: theirs.clone(),
+            ..remote_note("note_x", None, None)
+        };
+
+        apply_note_payload(&db, &payload, "uid_x", "etag_2", None, true).unwrap();
+
+        let (_, state, version, unsent) = content_of(&db, "note_x");
+        for part in [&ours, theirs] {
+            assert!(yrs_doc::contains_state(&state, part), "{here:?} {there:?}");
+        }
+        assert_eq!((version, unsent), (Some(3), true), "{here:?} {there:?}");
+        assert!(copies(&db).is_empty());
+    }
+}
+
+/// Where this account can only read, the server's board is taken whole, and
+/// its version with it.
+#[test]
+fn a_read_only_board_takes_the_pulled_version() {
+    let db = open_memory_for_tests();
+    insert_synced_note(&db, &board(&["a"]));
+    db.with_conn(|c| {
+        mindstream_storage_core::note_schema::write_pulled(c, ["note_x"], || {
+            Ok(c.execute(
+                "UPDATE notes SET note_kind = 'kanban', payload_schema = 3 WHERE id = 'note_x'",
+                [],
+            )?)
+        })
+    })
+    .unwrap();
+    let payload = NotePayload {
+        note_kind: "kanban".into(),
+        yrs_state: board(&["b", "c"]),
+        ..remote_note("note_x", None, None)
+    };
+
+    apply_note_payload(&db, &payload, "uid_x", "etag_2", None, false).unwrap();
+
+    let (_, state, version, _) = content_of(&db, "note_x");
+    assert_eq!((state, version), (payload.yrs_state.clone(), None));
+}
+
+/// Two devices keep a copy of the same board, one of them after it was
+/// converted: one copy, of the later version, with what both had.
+#[test]
+fn copies_of_a_board_and_its_converted_version_are_one() {
+    for (first, second) in [(None, Some(3)), (Some(3), None)] {
+        let db = open_memory_for_tests();
+        let (one, two) = (board(&["a"]), board(&["b", "c"]));
+        insert_synced_note(&db, &one);
+        let keep = |version: Option<i64>, state: &[u8]| {
+            db.with_conn(|c| {
+                mindstream_storage_core::note_schema::write_pulled(c, ["note_x"], || {
+                    Ok(c.execute(
+                        "UPDATE notes SET note_kind = 'kanban', yrs_state = ?1, payload_schema = ?2
+                          WHERE id = 'note_x'",
+                        params![state, version],
+                    )?)
+                })?;
+                crate::sync::claim::keep_copy(
+                    c,
+                    "note_x",
+                    crate::sync::claim::CopyPlace::Beside {
+                        parent: None,
+                        scope: None,
+                    },
+                )
+            })
+            .unwrap()
+        };
+        let copy = keep(first, &one);
+        assert_eq!(keep(second, &two), copy);
+
+        let (_, state, version, _) = content_of(&db, &copy);
+        assert_eq!(version, Some(3));
+        for part in [&one, &two] {
+            assert!(yrs_doc::contains_state(&state, part));
+        }
+    }
 }

@@ -272,6 +272,7 @@ fn rename(db: &Db, id: &str, title: &str) {
                 tags: None,
                 yrs_state: None,
                 base_revision: None,
+                payload_schema: None,
             },
         )
     })

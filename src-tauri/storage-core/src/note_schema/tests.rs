@@ -75,6 +75,7 @@ fn edit(id: &str) -> UpdateNote {
         tags: None,
         yrs_state: None,
         base_revision: None,
+        payload_schema: None,
     }
 }
 
@@ -337,4 +338,96 @@ fn a_note_of_an_unknown_version_says_so_in_its_summary() {
     let flag = |id: &str| listed.iter().find(|n| n.id == id).unwrap().newer_version;
     assert!(flag(&newer));
     assert!(!flag(&classic));
+}
+
+/// The board editor converts a board with the save of an edit. What the
+/// board held before is in its history.
+#[test]
+fn a_save_raises_the_version_of_a_board() {
+    let mut conn = vault();
+    for before in [None, Some(2)] {
+        let id = note(&conn, NoteKind::from("kanban"), before);
+        let old = content(&conn, &id).1;
+        let save = |version| UpdateNote {
+            body: Some("edited".into()),
+            yrs_state: Some(yrs_doc::init_with_markdown("edited")),
+            payload_schema: version,
+            ..edit(&id)
+        };
+        notes::update(&mut conn, save(Some(BOARD))).unwrap();
+        assert_eq!(content(&conn, &id).3, Some(BOARD));
+        let history = crate::history::list(&conn, &id).unwrap();
+        assert_eq!(history.len(), 1);
+        let kept = crate::history::load(&conn, &history[0].id).unwrap().body;
+        assert_eq!(
+            kept,
+            crate::history::build_snapshot("kanban".into(), String::new(), old).unwrap()
+        );
+
+        // Later saves change neither, whatever they name.
+        for version in [Some(BOARD), Some(2), None] {
+            notes::update(&mut conn, save(version)).unwrap();
+        }
+        assert_eq!(content(&conn, &id).3, Some(BOARD));
+        assert_eq!(crate::history::list(&conn, &id).unwrap().len(), 1);
+    }
+
+    // A new board holds nothing yet.
+    let new = note(&conn, NoteKind::from("kanban"), None);
+    let sql = "UPDATE notes SET yrs_state = NULL WHERE id = ?1";
+    conn.execute(sql, [&new]).unwrap();
+    let save = UpdateNote {
+        yrs_state: Some(yrs_doc::init_with_markdown("first")),
+        payload_schema: Some(BOARD),
+        ..edit(&new)
+    };
+    notes::update(&mut conn, save).unwrap();
+    assert_eq!(crate::history::list(&conn, &new).unwrap().len(), 0);
+}
+
+/// A caller that names a version the note cannot have would lock it, or give
+/// it to an editor that cannot read it.
+#[test]
+fn a_save_at_a_version_the_note_cannot_have_is_refused() {
+    let mut conn = vault();
+    for (kind, version) in [
+        ("kanban", NEWER),
+        ("kanban", 0),
+        ("markdown", FOLIO),
+        ("ink", 3),
+    ] {
+        let id = note(&conn, NoteKind::from(kind), None);
+        let before = content(&conn, &id);
+        let save = UpdateNote {
+            yrs_state: Some(yrs_doc::init_with_markdown("edited")),
+            payload_schema: Some(version),
+            ..edit(&id)
+        };
+        assert!(matches!(
+            notes::update(&mut conn, save),
+            Err(AppError::InvalidArg(_))
+        ));
+        assert_eq!(content(&conn, &id), before, "{kind} {version}");
+    }
+    let newer = note(&conn, NoteKind::from("kanban"), Some(NEWER));
+    refused(notes::update(
+        &mut conn,
+        UpdateNote {
+            payload_schema: Some(BOARD),
+            ..edit(&newer)
+        },
+    ));
+}
+
+#[test]
+fn only_boards_merge_across_versions_and_only_those_that_hold_each_other() {
+    for old in [None, Some(1), Some(2)] {
+        assert!(merges("kanban", old, Some(BOARD)));
+        assert!(merges("kanban", Some(BOARD), old));
+        assert!(!merges("kanban", old, Some(NEWER)));
+        assert!(!merges("kanban", old, Some(0)));
+        assert!(!merges("markdown", old, Some(FOLIO)));
+    }
+    assert!(!merges("ink", None, Some(2)));
+    assert!(!merges("kanban", Some(BOARD), Some(NEWER)));
 }
