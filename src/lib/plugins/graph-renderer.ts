@@ -8,6 +8,8 @@
  * Labels stay on a 2D canvas above this one (see SchemaGraph.svelte).
  */
 
+import type { LinkShares } from './graph-detail';
+
 /** Per node, in `styles[2 * i + 1]`. */
 export const NODE_RING = 1;
 export const NODE_LIT = 2;
@@ -65,14 +67,10 @@ export interface GraphFrame {
   nodes: number;
   linkEnds: number;
   /**
-   * Draw one link in this many, for a device the links are too many for:
-   * `linkEvery` of those with both ends on screen, `leavingEvery` of those
-   * with one, `throughEvery` of those that only cross it. 1 draws them all.
-   * The links kept at 4 are kept at 1 too.
+   * The share of links to draw, for a device they are too many for. A link
+   * drawn at one share is drawn at every larger one.
    */
-  linkEvery: number;
-  leavingEvery: number;
-  throughEvery: number;
+  shares: LinkShares;
   /** PALETTE_SIZE colours, four floats each; the last is the accent. */
   palette: Float32Array;
   link: Rgba;
@@ -94,15 +92,14 @@ export interface GraphRenderer {
 
 // A link is two vertices, each holding both node indexes, and reads where
 // they are from a texture. Knowing both ends, it can leave itself out: see
-// `linkEvery`, `leavingEvery` and `throughEvery`. Not an instance per link:
+// `shares`. Multiplying its number by 2^32 over the golden ratio spreads the
+// links evenly over the range a share is a part of. Not an instance per link:
 // a software renderer takes twice as long over instances of two vertices.
 const LINK_VERTEX = `#version 300 es
 in uvec2 a_ends;
 uniform highp sampler2D u_positions;
 uniform vec4 u_view;
-uniform int u_every;
-uniform int u_leaving;
-uniform int u_through;
+uniform highp vec3 u_shares;
 vec2 place(uint node) {
   int wide = textureSize(u_positions, 0).x;
   vec2 world = texelFetch(u_positions, ivec2(int(node) % wide, int(node) / wide), 0).xy;
@@ -112,8 +109,8 @@ void main() {
   vec2 a = place(a_ends.x);
   vec2 b = place(a_ends.y);
   int seen = int(all(lessThan(abs(a), vec2(1.0)))) + int(all(lessThan(abs(b), vec2(1.0))));
-  int every = seen == 2 ? u_every : seen == 1 ? u_leaving : u_through;
-  bool kept = (gl_VertexID / 2) % every == 0;
+  uint order = (uint(gl_VertexID / 2) * 2654435769u) >> 8;
+  bool kept = float(order) < u_shares[seen] * 16777216.0;
   gl_Position = kept
     ? vec4(gl_VertexID % 2 == 0 ? a : b, 0.0, 1.0)
     : vec4(2.0, 2.0, 2.0, 1.0);
@@ -247,9 +244,7 @@ export function createGraphRenderer(
     view: uniform(linkProgram, 'u_view'),
     colour: uniform(linkProgram, 'u_colour'),
     positions: uniform(linkProgram, 'u_positions'),
-    every: uniform(linkProgram, 'u_every'),
-    leaving: uniform(linkProgram, 'u_leaving'),
-    through: uniform(linkProgram, 'u_through')
+    shares: uniform(linkProgram, 'u_shares')
   };
   const litUniforms = {
     view: uniform(litProgram, 'u_view'),
@@ -409,9 +404,8 @@ export function createGraphRenderer(
         gl.useProgram(linkProgram);
         gl.uniform4fv(linkUniforms.view, view);
         gl.uniform4fv(linkUniforms.colour, frame.link);
-        gl.uniform1i(linkUniforms.every, Math.max(1, frame.linkEvery));
-        gl.uniform1i(linkUniforms.leaving, Math.max(1, frame.leavingEvery));
-        gl.uniform1i(linkUniforms.through, Math.max(1, frame.throughEvery));
+        const { none, one, both } = frame.shares;
+        gl.uniform3f(linkUniforms.shares, none, one, both);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, positionTexture);
         gl.uniform1i(linkUniforms.positions, 0);

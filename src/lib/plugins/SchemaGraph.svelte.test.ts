@@ -26,6 +26,11 @@ vi.mock('./graph-layout', async (original) => ({
     };
   }
 }));
+// Three nodes never have too many links; what counts is that it is asked.
+vi.mock('./graph-detail', async (original) => ({
+  ...(await original<typeof import('./graph-detail')>()),
+  linkShares: () => ({ both: 0.5, one: 0.5, none: 0.5 })
+}));
 vi.mock('./graph-renderer', async (original) => ({
   ...(await original<typeof import('./graph-renderer')>()),
   rgba: () => [0, 0, 0, 1],
@@ -98,7 +103,7 @@ async function mountGraph() {
   return graph;
 }
 
-const sampled = () => (h.frames.at(-1) as GraphFrame).throughEvery > 1;
+const sampled = () => (h.frames.at(-1) as GraphFrame).shares.both < 1;
 
 beforeEach(() => {
   now = redrawn = 1000;
