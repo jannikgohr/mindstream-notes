@@ -12,8 +12,6 @@ import type { SyncReport } from '$lib/api/sync';
 import { hostingServer, pageMayBeHosted } from './server';
 import { setSessionHeldByTab } from './tab-session';
 import { forgetTrashAgreement } from '$lib/trash/notice.svelte';
-import { LOST_FOLDER_SETTING } from '$lib/notifications/sync-status';
-import { setSettingValue } from '$lib/settings/store.svelte';
 import { invokeRemote, onBrowserVaultChange } from './vault';
 
 interface Credentials {
@@ -180,6 +178,9 @@ export const browserAccount = {
     unsent = undefined;
     allSent = false;
     plan();
+    noteLostFolders ??= listen('tree-pulled', (settled) => {
+      if (!settled) void rememberLostFolders();
+    });
     const result = (await invokeRemote('sync').finally(
       rememberLostFolders
     )) as SyncOutcome;
@@ -207,12 +208,20 @@ export const browserAccount = {
   }
 };
 
+/** Hears of them once they are gone, while what the sync sends can still take
+ *  long. */
+let noteLostFolders: Promise<unknown> | undefined;
+
 /** The user is told of each until they dismiss it. A sync that failed may have
  *  lost one too. */
 async function rememberLostFolders(): Promise<void> {
   try {
     const lost = (await invokeRemote('take_lost_folders')) as object[] | null;
-    for (const folder of lost ?? [])
+    if (!lost?.length) return;
+    const { LOST_FOLDER_SETTING } =
+      await import('$lib/notifications/sync-status');
+    const { setSettingValue } = await import('$lib/settings/store.svelte');
+    for (const folder of lost)
       await setSettingValue(LOST_FOLDER_SETTING + crypto.randomUUID(), {
         ...folder,
         at: Date.now()
@@ -221,11 +230,6 @@ async function rememberLostFolders(): Promise<void> {
     console.warn('[sync] lost folders could not be noted', error);
   }
 }
-
-// Said once they are gone, while what the sync sends can still take long.
-void listen('tree-pulled', (settled) => {
-  if (!settled) void rememberLostFolders();
-});
 
 /** With the setting "Live", a change made here goes up once no other has
  *  followed it for this long, */

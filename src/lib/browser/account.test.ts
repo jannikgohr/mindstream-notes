@@ -39,6 +39,8 @@ const {
 } = await import('./account');
 const { resetVaultAccessForTests } =
   await import('$lib/storage/vault-access.svelte');
+// The page has loaded it long before a sync ends.
+await import('$lib/notifications/sync-status');
 
 const completed = {
   outcome: 'completed',
