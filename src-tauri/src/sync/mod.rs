@@ -89,14 +89,14 @@ pub(crate) fn run_session(
             note_lost_folders(app, db);
         }
     });
+    // Whatever came of the sync after it lost them.
+    note_lost_folders(app, db);
     if stop.is_stopped() && result.is_err() {
         return Ok(None);
     }
     app.state::<scheduler::SyncScheduler>().set_all_sent(
         matches!(&result, Ok(delta) if delta.limits.is_empty() && delta.formats.is_empty()),
     );
-    // Whatever came of the sync after it lost them.
-    note_lost_folders(app, db);
     match result {
         Ok(mut delta) => {
             delta
