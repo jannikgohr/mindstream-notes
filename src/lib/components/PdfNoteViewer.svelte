@@ -1882,6 +1882,7 @@
       // let the $effect react only to subsequent transitions.
       lastSeenPushed = tree.notesById[noteId]?.pushed ?? false;
       await setupCollabProvider();
+      if (destroyed) return;
       collabReady = true;
 
       unsubSession = onSessionChange(() => {

@@ -330,6 +330,8 @@
 
       lastSeenPushed = tree.notesById[noteId]?.pushed ?? false;
       await collabSession.setup();
+      // Closed meanwhile. `noteId` can be the next note's by now.
+      if (!mountEl) return;
       collabReady = true;
 
       unsubSession = onSessionChange(() => {

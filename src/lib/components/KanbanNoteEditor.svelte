@@ -1366,6 +1366,8 @@
 
       lastSeenPushed = tree.notesById[noteId]?.pushed ?? false;
       await setupCollabProvider();
+      // Closed meanwhile. `noteId` can be the next note's by now.
+      if (!host) return;
       collabReady = true;
       unsubSession = onSessionChange(() => {
         void setupCollabProvider();

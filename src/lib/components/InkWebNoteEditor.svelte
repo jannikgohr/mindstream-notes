@@ -2752,6 +2752,7 @@
     toolbarSettingsReady = true;
     lastSeenPushed = tree.notesById[noteId]?.pushed ?? false;
     await setupCollabProvider();
+    if (!hostEl) return;
     collabReady = true;
     unsubSession = onSessionChange(() => {
       void setupCollabProvider();

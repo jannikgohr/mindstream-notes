@@ -817,6 +817,8 @@
       // broadcast the initial fragment seed.
       lastSeenPushed = tree.notesById[noteId]?.pushed ?? false;
       await setupCollabProvider();
+      // Closed meanwhile. `noteId` can be the next note's by now.
+      if (!host) return;
       // Now that the initial pushed-state is captured, let the $effect
       // react to *changes* (specifically false → true when the
       // post-create sync lands) without re-firing for the value we just
