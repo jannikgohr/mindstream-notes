@@ -225,6 +225,7 @@ fn an_edit_saved_while_a_downgrade_is_pulled_is_not_written_over() {
                     tags: None,
                     yrs_state: None,
                     base_revision: None,
+                    payload_schema: None,
                 },
             )
         });

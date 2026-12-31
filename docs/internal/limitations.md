@@ -811,9 +811,11 @@ moved out of reach (above):
   space stops syncing that space, and the server refuses its writes there
   ([server-design.md](server-design.md#formats)). Within a format, a note can
   come in a newer version (`payload_schema`), which the next point covers.
-- **Two versions of a note never merge.** A pull that brings a note of
-  another version than the row's (`payload_schema`) takes it whole, and
-  unsent content goes into a copy of the row's own version. Rows keep no
+- **Two versions of a note merge only where `note_schema::merges` says so**,
+  which it does for boards up to version 3. The merged board has the higher
+  version, and goes up if the server has the lower one. Otherwise a pull that
+  brings a note of another version than the row's (`payload_schema`) takes it
+  whole, and unsent content goes into a copy of the row's own version. Rows keep no
   synced base, so an unsent rename alone also makes a copy then (accepted).
   An unsent change to plugin data alone is lost then: plugin data belongs to
   the version and does not merge across versions, and copies carry none.
@@ -831,11 +833,41 @@ version keeps its content as it came: it is never merged or rendered here.
 The app opens such a note, whatever its kind, in the Markdown editor's
 read-only mode with an update notice, showing the body the newer app wrote,
 and gives it no live room. Name, place, tags and trash stay writable. When a
-sync converts a note open in the Markdown editor, the editor leaves the
-document and the room first, and a save the storage then refuses is kept as a
-note of its own. The other kinds' editors do not do that yet: no app writes a
-newer version of those kinds, and a release that versions one needs the same
-guard in that editor.
+sync converts a note open in the Markdown or Kanban editor, the editor
+leaves the document and the room first, and a save the storage then refuses is
+kept as a note of its own. The other kinds' editors do not do that yet: no app
+writes a newer version of those kinds, and a release that versions one needs
+the same guard in that editor.
+
+### A board converts with its first edit — _by design_
+
+Up to version 2 a card's description, labels and people were one value each,
+so of two devices that changed one, one lost. Version 3 adds keys to the card
+that merge, and leaves the old ones as they were
+(`src/lib/kanban/kanban-yjs.ts`). Opening a board writes nothing. Its first
+edit stores version 3, and `notes::update` puts the content from before into
+the history first. 0.5.2 then shows the board read-only, and keeps an edit it
+had not sent as a conflict copy.
+
+A 0.5.2 device can still send an edit it made before it saw version 3. That
+edit merges, under these rules:
+
+- **Its description replaces the shared one**, whichever came first. The key
+  of the shared text has a hash of the plain description in it, so a new plain
+  one no longer points there. Put back to exactly what it was, the shared text
+  shows again.
+- **A label or person set here stands** over what 0.5.2 did with the same one.
+- **A change both devices made is there twice** in a description, as in any
+  shared text. Two devices that each restore the same version, or type the
+  same word in the same place before they sync, show it doubled.
+- **The `body` is one side's until the board's next save**, as after any merge
+  of a kind Rust cannot render. Search reads `body`.
+
+Two devices that first edit the same description apart have to make the same
+shared text, or it would show twice. They write it under a client id made from
+the card and the text, and the default lists of a new board under one made from
+those lists. A change to what goes into either is a new version: the test
+`writes these bytes` holds them.
 
 ### Demo and seed notes are separate on every device — _by design_
 

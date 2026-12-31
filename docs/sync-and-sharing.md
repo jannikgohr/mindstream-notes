@@ -113,7 +113,10 @@ problem](#when-sync-has-a-problem).
 
 When two devices change the same note, edits to its content merge. Renames,
 moves, deletes and version history follow the rules in
-[known limitations](known-limitations.md#sync-and-sharing).
+[known limitations](known-limitations.md#sync-and-sharing). On a Kanban board
+this goes for a single card, too: what both typed in its description stays, as
+do the labels and people each added or took off. If both change its title,
+priority, progress, deadline or linked note, the card keeps one of the two.
 
 A server can set storage limits for an account. In a shared folder, the
 owner's limits count. Changes that would go past a limit stay on the device, a

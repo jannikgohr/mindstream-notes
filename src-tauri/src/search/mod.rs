@@ -157,6 +157,7 @@ mod tests {
                     tags: Some(vec!["project-x".into()]),
                     yrs_state: None,
                     base_revision: None,
+                    payload_schema: None,
                 },
             )
         })

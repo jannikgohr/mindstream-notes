@@ -9,19 +9,20 @@ import {
   isLocalOnly,
   moveColumnInYDoc,
   observeBoard,
+  observeConversion,
   placeCardInYDoc,
   readBoardFromYDoc,
   removeCardFromYDoc,
   removeColumnFromYDoc,
   removeLabelFromYDoc,
   seedDefaultBoard,
+  textChange,
   updateCardInYDoc,
   updateColumnInYDoc,
   upsertBoardIntoYDoc,
   writeBoardToYDoc,
   type KanbanBoard
 } from './kanban-yjs';
-import { captureKanbanSave } from './save-snapshot';
 
 function sampleBoard(): KanbanBoard {
   return {
@@ -313,15 +314,12 @@ describe('kanban-yjs cards of a deleted list', () => {
   const storedList = (doc: Y.Doc) =>
     doc.getArray<Y.Map<unknown>>('kanban:cards').get(1).get('column');
 
-  it('shows them in the first list and stores nothing', async () => {
+  it('shows them in the first list and stores nothing', () => {
     const { one, two } = movedIntoDeleted();
     for (const doc of [one, two]) {
       expect(lists(doc)).toEqual(['a todo', 'b todo', 'c todo']);
-      const { body, yrs_state } = await captureKanbanSave(doc)();
-      expect(body).toContain('- b (');
-      const saved = new Y.Doc();
-      Y.applyUpdate(saved, yrs_state);
-      expect(storedList(saved)).toBe('doing');
+      expect(boardToPlainText(readBoardFromYDoc(doc))).toContain('- b (');
+      expect(storedList(doc)).toBe('doing');
     }
   });
 
@@ -357,6 +355,10 @@ describe('kanban-yjs lists stored twice', () => {
     return seen;
   };
 
+  /** The default lists as an app before version 3 stores them. */
+  const seedOldBoard = (doc: Y.Doc) =>
+    upsertBoardIntoYDoc(doc, { columns: defaultColumns(), cards: [] });
+
   /** A new board that two devices open and change before they sync. */
   function openedApart(
     first: (doc: Y.Doc) => void,
@@ -365,7 +367,7 @@ describe('kanban-yjs lists stored twice', () => {
     const docs = [first, second].map((change, i) => {
       const doc = new Y.Doc();
       doc.clientID = i + 1;
-      seedDefaultBoard(doc);
+      seedOldBoard(doc);
       change(doc);
       return doc;
     });
@@ -518,7 +520,7 @@ describe('kanban-yjs lists stored twice', () => {
     const seeds = [1, 2, 3].map((client) => {
       const doc = new Y.Doc();
       doc.clientID = client;
-      seedDefaultBoard(doc);
+      seedOldBoard(doc);
       return Y.encodeStateAsUpdate(doc);
     });
     const devices = [
@@ -555,6 +557,299 @@ describe('kanban-yjs single edits', () => {
       cards: [{ ...c1, label: 'Edited', description: undefined }, c2]
     });
   });
+});
+
+/** A document with everything in `states`. */
+function docOf(...states: Uint8Array[]): Y.Doc {
+  const doc = new Y.Doc();
+  for (const state of states) Y.applyUpdate(doc, state);
+  return doc;
+}
+const stateOf = (doc: Y.Doc) => Y.encodeStateAsUpdate(doc);
+
+function syncDocs(one: Y.Doc, two: Y.Doc) {
+  Y.applyUpdate(two, stateOf(one));
+  Y.applyUpdate(one, stateOf(two));
+  expect(readBoardFromYDoc(one)).toEqual(readBoardFromYDoc(two));
+  expect(readBoardFromYDoc(docOf(stateOf(one)))).toEqual(
+    readBoardFromYDoc(one)
+  );
+}
+
+const storedCard = (doc: Y.Doc) =>
+  doc.getArray<Y.Map<unknown>>('kanban:cards').get(0);
+const readCard = (doc: Y.Doc) => readBoardFromYDoc(doc).cards[0];
+
+/** Copies of a board with one card, as an app before version 3 stores it.
+ *  Such an app changes a card with `storedCard(doc).set(...)`. */
+function oldBoard(description?: string): [Y.Doc, Y.Doc] {
+  const doc = new Y.Doc();
+  doc.transact(() => {
+    const card = new Y.Map<unknown>();
+    doc.getArray('kanban:cards').push([card]);
+    for (const [key, value] of Object.entries({
+      id: 'c1',
+      label: 'First',
+      column: 'todo',
+      order: 0,
+      tags: ['x', 'y'],
+      users: ['ann'],
+      ...(description ? { description, descriptionHtml: '<p>x</p>' } : {})
+    }))
+      card.set(key, value);
+    const list = new Y.Map<unknown>();
+    doc.getArray('kanban:columns').push([list]);
+    list.set('id', 'todo');
+    list.set('label', 'To Do');
+    list.set('order', 0);
+  });
+  return [docOf(stateOf(doc)), docOf(stateOf(doc))];
+}
+const describeCard = (doc: Y.Doc, description: string) =>
+  updateCardInYDoc(doc, 'c1', { description });
+
+describe('kanban-yjs changes made apart to the same card', () => {
+  it('keeps those of both, also when both convert the board', () => {
+    const [one, two] = oldBoard('one two three');
+    updateCardInYDoc(one, 'c1', {
+      description: 'ONE one two three',
+      tags: ['y', 'z'],
+      users: ['ann', 'bob']
+    });
+    updateCardInYDoc(two, 'c1', {
+      description: 'one two three FOUR',
+      tags: ['x', 'y', 'w'],
+      users: [],
+      label: 'Named'
+    });
+    syncDocs(one, two);
+    const card = readCard(one);
+    expect(card).toMatchObject({
+      description: 'ONE one two three FOUR',
+      users: ['bob'],
+      label: 'Named'
+    });
+    expect([...card.tags!].sort()).toEqual(['w', 'y', 'z']);
+    expect(storedCard(one).has('descriptionHtml')).toBe(false);
+  });
+
+  it('takes what an older app wrote, and goes on from it', () => {
+    const [one, two] = oldBoard('one');
+    describeCard(one, 'one two');
+    updateCardInYDoc(one, 'c1', { tags: ['y'] });
+    storedCard(two).set('description', 'other');
+    storedCard(two).set('tags', ['x', 'y', 'late']);
+    syncDocs(one, two);
+    expect(readCard(one)).toMatchObject({
+      description: 'other',
+      tags: ['y', 'late']
+    });
+    describeCard(one, 'an other');
+    describeCard(two, 'other one');
+    syncDocs(one, two);
+    expect(readCard(one).description).toBe('an other one');
+  });
+
+  it('takes back only the own typing', () => {
+    for (const start of ['', 'one']) {
+      const [one, two] = oldBoard(start);
+      const undo = createKanbanUndoManager(one);
+      writeBoardToYDoc(one, {
+        ...readBoardFromYDoc(one),
+        cards: [{ ...readCard(one), description: `${start}!` }]
+      });
+      syncDocs(one, two);
+      describeCard(two, `${start}!?`);
+      syncDocs(one, two);
+      undo.undo();
+      syncDocs(one, two);
+      expect(readCard(two).description).toBe(`${start}?`);
+      undo.redo();
+      expect(readCard(one).description).toBe(`${start}!?`);
+    }
+  });
+
+  it('shows the changed description of a card two devices brought back', () => {
+    for (const changed of [0, 1]) {
+      const docs = oldBoard('one');
+      describeCard(docs[0], 'one two');
+      syncDocs(...docs);
+      for (const doc of docs) {
+        const undo = createKanbanUndoManager(doc);
+        removeCardFromYDoc(doc, 'c1');
+        undo.undo();
+      }
+      describeCard(docs[changed], 'one two three');
+      updateCardInYDoc(docs[1 - changed], 'c1', { priority: 2 });
+      syncDocs(...docs);
+      expect(readCard(docs[0])).toMatchObject({
+        description: 'one two three',
+        priority: 2
+      });
+      // The next edit makes one card of the two.
+      describeCard(docs[0], 'one two three four');
+      syncDocs(...docs);
+      expect(docs[0].getArray('kanban:cards')).toHaveLength(1);
+      expect(readCard(docs[1])).toMatchObject({
+        description: 'one two three four',
+        priority: 2
+      });
+    }
+  });
+
+  it('shows a label the same before and after two cards become one', () => {
+    const [one, two] = oldBoard();
+    for (const doc of [one, two]) {
+      const undo = createKanbanUndoManager(doc);
+      removeCardFromYDoc(doc, 'c1');
+      undo.undo();
+      updateCardInYDoc(doc, 'c1', { tags: ['y'] });
+      if (doc === one) undo.undo();
+    }
+    syncDocs(one, two);
+    const { tags } = readCard(one);
+    updateCardInYDoc(one, 'c1', { priority: 1 });
+    expect(readCard(one).tags).toEqual(tags);
+  });
+
+  it('merges what others write while the shared description is made', () => {
+    const docs = oldBoard('one');
+    docs.forEach((doc, i) => {
+      const card = storedCard(doc);
+      card.observeDeep(() => {
+        if (card.get('priority') !== i) card.set('priority', i);
+      });
+      describeCard(doc, `one ${i}`);
+    });
+    const states = docs.map(stateOf);
+    expect(readCard(docOf(...states))).toEqual(
+      readCard(docOf(...states.reverse()))
+    );
+  });
+});
+
+describe('kanban-yjs parts every device writes alike', () => {
+  const alike = (doc: Y.Doc) =>
+    [...doc.store.clients.keys()].filter((client) => client >= 2 ** 52);
+
+  it('stores the default lists of two devices once', () => {
+    const [one, two] = [new Y.Doc(), new Y.Doc()];
+    seedDefaultBoard(one);
+    seedDefaultBoard(two);
+    updateColumnInYDoc(one, 'todo', { label: 'Mine' });
+    moveColumnInYDoc(two, 'done', 'todo');
+    syncDocs(one, two);
+    expect(one.getArray('kanban:columns')).toHaveLength(3);
+    const [, doing, done] = defaultColumns();
+    expect(readBoardFromYDoc(one).columns.map((list) => list.label)).toEqual([
+      done.label,
+      'Mine',
+      doing.label
+    ]);
+  });
+
+  // The same id with other bytes would leave two devices apart for good.
+  it('writes default lists under its own id where lists were before', () => {
+    const [one, two] = oldBoard();
+    for (const doc of [one, two]) removeColumnFromYDoc(doc, 'todo', true);
+    describeCard(one, 'gone');
+    for (const doc of [one, two]) {
+      seedDefaultBoard(doc);
+      expect(alike(doc)).toEqual([]);
+    }
+    syncDocs(one, two);
+    expect(readBoardFromYDoc(one).columns).toEqual(defaultColumns());
+  });
+
+  it('writes a description under its own id where one was before', () => {
+    const [one, two] = oldBoard();
+    for (const doc of [one, two]) {
+      storedCard(doc).set('description:', 'used');
+      storedCard(doc).delete('description:');
+      describeCard(doc, 'new');
+      expect(alike(doc)).toEqual([]);
+    }
+    syncDocs(one, two);
+    expect(readCard(one).description).toBe('new');
+  });
+
+  // Boards are stored with these bytes. Other bytes under the same id split
+  // devices for good. A field new lists get has to be in the JSON their id is
+  // made from: written beside it, it changes the bytes and not the id.
+  it('writes these bytes', () => {
+    const lists = new Y.Doc();
+    lists.clientID = 7;
+    seedDefaultBoard(lists);
+    const text = new Y.Doc();
+    text.clientID = 7;
+    text.transact(() => {
+      const card = new Y.Map<unknown>();
+      text.getArray('kanban:cards').push([card]);
+      card.set('id', 'c1');
+      card.set('description', 'a\u00e9\u{1f389}');
+    });
+    const before = Y.encodeStateVector(text);
+    describeCard(text, 'a');
+    const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString('hex');
+    expect({
+      lists: alike(lists),
+      listBytes: hex(stateOf(lists)),
+      text: alike(text),
+      textBytes: hex(Y.encodeStateAsUpdate(text, before))
+    }).toMatchInlineSnapshot(`
+      {
+        "listBytes": "020cb59985c9dcbefa090007010e6b616e62616e3a636f6c756d6e73012800b59985c9dcbefa0900026964017704746f646f2800b59985c9dcbefa0900056c6162656c017705546f20446f2800b59985c9dcbefa0900056f72646572017d0087b59985c9dcbefa0900012800b59985c9dcbefa0904026964017705646f696e672800b59985c9dcbefa0904056c6162656c01770b496e2050726f67726573732800b59985c9dcbefa0904056f72646572017d0187b59985c9dcbefa0904012800b59985c9dcbefa0908026964017704646f6e652800b59985c9dcbefa0908056c6162656c017704446f6e652800b59985c9dcbefa0908056f72646572017d0201070028010b6b616e62616e3a6d657461027633017800",
+        "lists": [
+          5605266408164533,
+        ],
+        "text": [
+          8559052382639210,
+        ],
+        "textBytes": "0203eaa886e79a8d9a0f0027000700176465736372697074696f6e3a32616f66346c3876367774020400eaa886e79a8d9a0f00016181eaa886e79a8d9a0f0103020703280007000c6465736372697074696f6e21017828010b6b616e62616e3a6d657461027633017801eaa886e79a8d9a0f010203",
+      }
+    `);
+  });
+});
+
+describe('observeConversion', () => {
+  it('stays quiet for an edit that changes nothing', () => {
+    const [doc] = oldBoard('one');
+    const before = Y.encodeStateAsUpdate(doc);
+    const [card] = readBoardFromYDoc(doc).cards;
+    updateCardInYDoc(doc, card.id, card);
+    updateCardInYDoc(doc, 'gone', { label: 'x', description: 'x' });
+    removeCardFromYDoc(doc, 'gone');
+    writeBoardToYDoc(doc, readBoardFromYDoc(doc));
+    expect(Y.encodeStateAsUpdate(doc)).toEqual(before);
+  });
+
+  it('tells of what only this version writes, from here or elsewhere', () => {
+    const [one, two] = oldBoard('one');
+    const wrote = vi.fn();
+    observeConversion(one, wrote);
+    storedCard(two).set('priority', 1);
+    syncDocs(one, two);
+    expect(wrote).not.toHaveBeenCalled();
+    describeCard(two, 'one two');
+    syncDocs(one, two);
+    expect(wrote).toHaveBeenCalled();
+    wrote.mockClear();
+    updateCardInYDoc(two, 'c1', { tags: [] });
+    syncDocs(one, two);
+    expect(wrote).toHaveBeenCalled();
+  });
+});
+
+it.each([
+  ['one', 'one', null],
+  ['', 'a', { from: 0, to: 0, insert: 'a' }],
+  ['aaa', 'aa', { from: 2, to: 3, insert: '' }],
+  ['one two', 'one 2 two', { from: 4, to: 4, insert: '2 ' }],
+  // Two emoji that share their first or their second half.
+  ['a\u{1f389}b', 'a\u{1f388}b', { from: 1, to: 3, insert: '\u{1f388}' }],
+  ['a\u{1f389}b', 'a\u{1f789}b', { from: 1, to: 3, insert: '\u{1f789}' }]
+])('textChange from %j to %j', (now, next, change) => {
+  expect(textChange(now, next)).toEqual(change);
 });
 
 describe('kanban-yjs seeding', () => {

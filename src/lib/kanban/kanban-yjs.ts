@@ -1,12 +1,13 @@
 /**
  * Yjs adapter for Kanban-board notes.
  *
- * A board lives in the note's Y.Doc as two `Y.Array`s of `Y.Map`s — one for
- * columns, one for cards — so field-level edits from different devices merge
- * cleanly (a title change on device A and a move on device B don't clobber each
- * other). This is the same at-rest + live-collab substrate every other note
- * kind uses: `KanbanNoteEditor` serialises the doc as `yrs_state` into etebase
- * and attaches the generic `CollabProvider` for real-time sync.
+ * A board lives in the note's Y.Doc as `Y.Array`s of `Y.Map`s, one for
+ * columns, one for cards, one for labels, so field-level edits from different
+ * devices merge cleanly (a title change on device A and a move on device B
+ * don't clobber each other). This is the same at-rest + live-collab substrate
+ * every other note kind uses: `KanbanNoteEditor` serialises the doc as
+ * `yrs_state` into etebase and attaches the generic `CollabProvider` for
+ * real-time sync.
  *
  * Ordering is carried in an `order` field on each card/column rather than in the
  * `Y.Array` position. Reordering a shared `Y.Array` across a merge is fiddly and
@@ -15,6 +16,17 @@
  * array. New items append; display order is decided at read time. A move gives
  * the moved item a number between its neighbours' and leaves theirs alone, so
  * two moves made apart both stand.
+ *
+ * Since version 3 (`note_schema::BOARD`) a card's map also holds, from the
+ * first change on:
+ * - `description:<hash>`, a `Y.Text` two devices can type in at once. The hash
+ *   is of the plain `description`, which stays as it was, see {@link textKey}.
+ * - `tag:<id>` and `user:<id>`, which add to the plain `tags` and `users` or
+ *   take away from them, see {@link readSet}.
+ *
+ * Nothing of the older format is taken out, so boards of both versions merge,
+ * and an older app can still show one. The first edit converts a board;
+ * opening it writes nothing.
  *
  * Echo guard: every local write is tagged with {@link KANBAN_LOCAL_ORIGIN}. The
  * editor's `observeDeep` handler ignores transactions carrying that origin, so
@@ -31,12 +43,20 @@ export const KANBAN_LOCAL_ORIGIN = 'kanban-local';
 export const KANBAN_SEED_ORIGIN = 'kanban-seed';
 /** Transaction origin for a history-snapshot restore. */
 export const KANBAN_RESTORE_ORIGIN = 'kanban-restore';
-/** Cached Milkdown HTML refresh. It is persisted but excluded from undo. */
-export const KANBAN_RENDER_ORIGIN = 'kanban-render';
 
 const COLUMNS_KEY = 'kanban:columns';
 const CARDS_KEY = 'kanban:cards';
 const LABELS_KEY = 'kanban:labels';
+const META_KEY = 'kanban:meta';
+
+/** The version of a board as this app writes it. */
+export const BOARD_VERSION = 3;
+/** In {@link META_KEY}, for whoever has the document but not the note's row. */
+const VERSION_KEY = `v${BOARD_VERSION}`;
+
+/** Lists whose entries merge one by one, and what the key of one starts with. */
+const SETS = { tags: 'tag:', users: 'user:' } as const;
+type SetField = keyof typeof SETS;
 
 export interface KanbanColumnData {
   id: string;
@@ -63,8 +83,6 @@ export interface KanbanCardData {
   label: string;
   column: string;
   description?: string;
-  /** Sanitized cached rendering of `description` for card-list display. */
-  descriptionHtml?: string;
   priority?: number;
   progress?: number;
   deadline?: Date;
@@ -86,7 +104,6 @@ const CARD_FIELDS = [
   'label',
   'column',
   'description',
-  'descriptionHtml',
   'priority',
   'progress',
   'deadline',
@@ -171,6 +188,279 @@ function entriesById(
   return out;
 }
 
+/**
+ * A client id made from `text`, above the 32 bits of those Yjs draws. Stored
+ * documents depend on it: a change here makes a text started on two devices
+ * show twice.
+ */
+function clientFor(text: string): number {
+  let a = 0xdeadbeef;
+  let b = 0x41c6ce57;
+  for (const byte of new TextEncoder().encode(text)) {
+    a = Math.imul(a ^ byte, 2654435761);
+    b = Math.imul(b ^ byte, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507);
+  a ^= Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507);
+  b ^= Math.imul(a ^ (a >>> 13), 3266489909);
+  return 2 ** 52 + (b & 0xfffff) * 2 ** 32 + (a >>> 0);
+}
+
+/**
+ * Write what every device writes the same, under a client id made from `what`:
+ * Yjs then takes the writes of two devices for one. They are only the same
+ * when nothing was ever at that place (`unused`), since the bytes name what
+ * was. `what` has to name the place and all that is written there.
+ */
+function writeAlike(
+  doc: Y.Doc,
+  what: string,
+  unused: boolean,
+  change: () => void
+): void {
+  doc.transact(() => {
+    const own = doc.clientID;
+    const shared = clientFor(what);
+    if (unused && Y.getState(doc.store, shared) === 0) doc.clientID = shared;
+    // Back before the observers run: what they write is not alike.
+    try {
+      change();
+    } finally {
+      doc.clientID = own;
+    }
+  }, KANBAN_SEED_ORIGIN);
+}
+
+const hashes = new WeakMap<object, string>();
+
+/**
+ * The key of a card's shared description: a hash of the plain one it was made
+ * from. An app before version 3 only changes the plain one, and what it wrote
+ * is then what the card says. Texts made from different plain ones never mix.
+ */
+function textKey(entry: Y.Map<unknown>): string {
+  const item = entry._map.get('description');
+  if (!item || item.deleted) return 'description:';
+  let hash = hashes.get(item);
+  if (hash === undefined) {
+    const plain = entry.get('description');
+    hash =
+      typeof plain === 'string' && plain ? clientFor(plain).toString(36) : '';
+    hashes.set(item, hash);
+  }
+  return `description:${hash}`;
+}
+
+/** Written by the first two changes of an entry's shared description, so that
+ *  {@link rewritten} tells which of two entries has a changed one. */
+const TEXT_CHANGED = 'description!';
+
+function sharedDescription(entry: Y.Map<unknown>): Y.Text | undefined {
+  const text = entry.get(textKey(entry));
+  return text instanceof Y.Text ? text : undefined;
+}
+
+function entryDescription(entry: Y.Map<unknown>): string {
+  const text = sharedDescription(entry);
+  if (text) return text.toString();
+  const plain = entry.get('description');
+  return typeof plain === 'string' ? plain : '';
+}
+
+function readDescription(entries: Y.Map<unknown>[]): string {
+  const latest = [...entries].reverse();
+  const entry =
+    latest.find(
+      (map) => rewritten(map, 'description') || rewritten(map, TEXT_CHANGED)
+    ) ??
+    latest.find(sharedDescription) ??
+    latest.find((map) => map._map.has('description'));
+  return entry ? entryDescription(entry) : '';
+}
+
+/**
+ * Give the cards whose description differs in `cards` a shared one. Never
+ * inside a transaction that undo takes back: the text would go with it, and
+ * with it what others typed there.
+ */
+function shareDescriptions(
+  doc: Y.Doc,
+  cards: Pick<KanbanCardData, 'id' | 'description'>[]
+): void {
+  const stored = indexById(cardsArray(doc));
+  for (const card of cards) {
+    const entry = stored.get(card.id);
+    if (!entry) continue;
+    const now = entryDescription(entry);
+    if ((card.description ?? '') === now) continue;
+    if (!sharedDescription(entry)) {
+      const key = textKey(entry);
+      const { client, clock } = entry._item!.id;
+      writeAlike(doc, `${client} ${clock} ${key}`, !entry._map.has(key), () =>
+        entry.set(key, new Y.Text(now))
+      );
+    }
+    if (!rewritten(entry, TEXT_CHANGED))
+      doc.transact(() => entry.set(TEXT_CHANGED, true), KANBAN_SEED_ORIGIN);
+  }
+}
+
+/** What to replace in `now` to get `next`: all between what they share at
+ *  either end. Null when they are the same. */
+export function textChange(
+  now: string,
+  next: string
+): { from: number; to: number; insert: string } | null {
+  if (now === next) return null;
+  const shorter = Math.min(now.length, next.length);
+  let start = 0;
+  while (start < shorter && now[start] === next[start]) start++;
+  let end = 0;
+  while (
+    end < shorter - start &&
+    now[now.length - 1 - end] === next[next.length - 1 - end]
+  )
+    end++;
+  // Not through the middle of an emoji, which Yjs would store as two halves.
+  const splits = (text: string, at: number) =>
+    /^[\uD800-\uDBFF][\uDC00-\uDFFF]$/.test(text.slice(at - 1, at + 1));
+  if (splits(now, start) || splits(next, start)) start--;
+  if (splits(now, now.length - end) || splits(next, next.length - end)) end--;
+  return {
+    from: start,
+    to: now.length - end,
+    insert: next.slice(start, next.length - end)
+  };
+}
+
+/**
+ * What to replace in `now` to get `next`, at the places where `transaction`
+ * changed a shared description. A cursor between two of them then stays.
+ */
+export function textChanges(
+  transaction: Y.Transaction,
+  now: string,
+  next: string
+): { from: number; to?: number; insert?: string }[] {
+  for (const [type, events] of transaction.changedParentTypes) {
+    if (!(type instanceof Y.Text)) continue;
+    const changes = [];
+    let result = '';
+    let at = 0;
+    for (const { retain = 0, delete: gone = 0, insert } of events[0].delta) {
+      result += now.slice(at, at + retain);
+      at += retain;
+      if (gone) changes.push({ from: at, to: at + gone });
+      at += gone;
+      if (typeof insert !== 'string') continue;
+      changes.push({ from: at, insert });
+      result += insert;
+    }
+    if (at <= now.length && result + now.slice(at) === next) return changes;
+  }
+  // The card shows another text than before.
+  return [textChange(now, next) ?? []].flat();
+}
+
+/**
+ * A list as the plain one has it, with what the entries' own keys say on top:
+ * a number adds the entry, in the order of the numbers, and `false` takes it
+ * away.
+ */
+function readSet(
+  entries: Y.Map<unknown>[],
+  field: SetField
+): string[] | undefined {
+  const prefix = SETS[field];
+  const plain = readField(entries, field) as string[] | undefined;
+  const keys = new Set(
+    entries.flatMap((entry) =>
+      [...entry.keys()].filter((key) => key.startsWith(prefix))
+    )
+  );
+  if (keys.size === 0) return plain;
+  const added: [string, number][] = [];
+  for (const key of keys) {
+    const at = readField(entries, key);
+    if (typeof at === 'number') added.push([key.slice(prefix.length), at]);
+    // Undone in the entry that counts, as if it had never been set.
+    else if (at === undefined) keys.delete(key);
+  }
+  added.sort(([a, i], [b, j]) => i - j || (a < b ? -1 : 1));
+  return [
+    ...(plain ?? []).filter((id) => !keys.has(prefix + id)),
+    ...added.map(([id]) => id)
+  ];
+}
+
+function writeSet(
+  entry: Y.Map<unknown>,
+  field: SetField,
+  next: readonly string[]
+): void {
+  const now = readSet([entry], field) ?? [];
+  const prefix = SETS[field];
+  for (const id of now) if (!next.includes(id)) entry.set(prefix + id, false);
+  let last = -1;
+  for (const [key, at] of entry.entries())
+    if (key.startsWith(prefix) && typeof at === 'number')
+      last = Math.max(last, at);
+  for (const id of new Set(next))
+    if (!now.includes(id)) entry.set(prefix + id, ++last);
+}
+
+/** Write a field of a card the board has. */
+function writeCardField(
+  entry: Y.Map<unknown>,
+  key: (typeof CARD_FIELDS)[number],
+  value: unknown
+): void {
+  if (key === 'tags' || key === 'users')
+    writeSet(entry, key, (value as string[] | undefined) ?? []);
+  else if (key !== 'description') setIfChanged(entry, key, value);
+  else {
+    const change = textChange(
+      entryDescription(entry),
+      (value as string | undefined) ?? ''
+    );
+    const text = sharedDescription(entry);
+    if (!change || !text) return;
+    text.delete(change.from, change.to - change.from);
+    text.insert(change.from, change.insert);
+  }
+}
+
+/** Whether the document holds anything written at {@link BOARD_VERSION}. */
+export function isConverted(doc: Y.Doc): boolean {
+  return doc.getMap(META_KEY).has(VERSION_KEY);
+}
+
+function convert(doc: Y.Doc): void {
+  if (isConverted(doc)) return;
+  doc.transact(() => {
+    doc.getMap(META_KEY).set(VERSION_KEY, true);
+    // The rendered description older apps stored with each card.
+    cardsArray(doc).forEach((card) => {
+      if (card.has('descriptionHtml')) card.delete('descriptionHtml');
+    });
+  }, KANBAN_SEED_ORIGIN);
+}
+
+/** Call `wrote` when something comes in, from here or elsewhere, that only
+ *  {@link BOARD_VERSION} has. */
+export function observeConversion(doc: Y.Doc, wrote: () => void): void {
+  doc.getMap(META_KEY).observe(wrote);
+  cardsArray(doc).observeDeep((events) => {
+    const own = events.some(
+      ({ target, keys }) =>
+        target instanceof Y.Text ||
+        [...keys.keys()].some((key) => /[:!]/.test(key))
+    );
+    if (own) wrote();
+  });
+}
+
 /** Whether a field was written again or cleared after its entry was made. */
 function rewritten(entry: Y.Map<unknown>, key: string): boolean {
   const value = entry._map.get(key);
@@ -208,7 +498,15 @@ function mergeDuplicates(doc: Y.Doc): void {
         const keys = new Set(entries.flatMap((map) => [...map._map.keys()]));
         const last = entries[entries.length - 1];
         for (const key of keys)
-          setIfChanged(last, key, readField(entries, key));
+          if (!key.startsWith('description'))
+            setIfChanged(last, key, readField(entries, key));
+        const description = readDescription(entries);
+        if (entryDescription(last) !== description) {
+          // Alike on every device that does it: a change of the shared one
+          // would be there once for each.
+          last.set('description', description);
+          if (sharedDescription(last)) last.delete(textKey(last));
+        }
         for (const map of entries) if (map !== last) extra.add(map);
       }
       for (let i = arr.length - 1; extra.size > 0 && i >= 0; i--)
@@ -217,10 +515,15 @@ function mergeDuplicates(doc: Y.Doc): void {
   }, KANBAN_SEED_ORIGIN);
 }
 
-/** Write an edit the user made. */
+/** Write an edit the user made. One that changes nothing, such as closing a
+ *  card, converts nothing either. */
 function edit(doc: Y.Doc, origin: unknown, change: () => void): void {
   mergeDuplicates(doc);
-  doc.transact(change, origin);
+  const changed = doc.transact((transaction) => {
+    change();
+    return transaction.changed.size > 0;
+  }, origin);
+  if (changed) convert(doc);
 }
 
 function readCard(
@@ -237,14 +540,13 @@ function readCard(
     id,
     label: (get('label') as string) ?? '',
     column: (get('column') as string) ?? '',
-    description: get('description') as string | undefined,
-    descriptionHtml: get('descriptionHtml') as string | undefined,
+    description: readDescription(entries) || undefined,
     priority: get('priority') as number | undefined,
     progress: get('progress') as number | undefined,
     deadline:
       deadline && !Number.isNaN(deadline.getTime()) ? deadline : undefined,
-    tags: get('tags') as string[] | undefined,
-    users: get('users') as string[] | undefined,
+    tags: readSet(entries, 'tags'),
+    users: readSet(entries, 'users'),
     linkedNoteId: get('linkedNoteId') as string | undefined,
     order: typeof orderRaw === 'number' ? orderRaw : index
   };
@@ -278,6 +580,15 @@ function readLabel(
     color: get('color') as string | undefined,
     order: typeof orderRaw === 'number' ? orderRaw : index
   };
+}
+
+/** The description of one card, for the field it is typed in. */
+export function readCardDescription(doc: Y.Doc, id: string): string {
+  const entries: Y.Map<unknown>[] = [];
+  cardsArray(doc).forEach((map) => {
+    if (map.get('id') === id) entries.push(map);
+  });
+  return readDescription(entries);
 }
 
 /** Each item of an array once, sorted. */
@@ -343,6 +654,8 @@ export function writeBoardToYDoc(
   origin: unknown = KANBAN_LOCAL_ORIGIN,
   prune = true
 ): void {
+  mergeDuplicates(doc);
+  shareDescriptions(doc, board.cards);
   edit(doc, origin, () => {
     reconcileColumns(doc, board.columns, prune);
     reconcileCards(doc, board.cards, prune);
@@ -460,26 +773,15 @@ export function updateCardInYDoc(
   fields: Partial<KanbanCardData>,
   origin: unknown = KANBAN_LOCAL_ORIGIN
 ): void {
+  mergeDuplicates(doc);
+  if ('description' in fields)
+    shareDescriptions(doc, [{ id, description: fields.description }]);
   edit(doc, origin, () => {
     const stored = indexById(cardsArray(doc)).get(id);
     if (!stored) return;
     for (const key of CARD_FIELDS)
-      if (key in fields) setIfChanged(stored, key, fields[key]);
+      if (key in fields) writeCardField(stored, key, fields[key]);
   });
-}
-
-/** Store the rendered descriptions of `cards`, and nothing else of them. */
-export function writeDescriptionHtml(
-  doc: Y.Doc,
-  cards: Pick<KanbanCardData, 'id' | 'descriptionHtml'>[]
-): void {
-  doc.transact(() => {
-    const stored = indexById(cardsArray(doc));
-    for (const { id, descriptionHtml } of cards) {
-      const map = stored.get(id);
-      if (map) setIfChanged(map, 'descriptionHtml', descriptionHtml);
-    }
-  }, KANBAN_RENDER_ORIGIN);
 }
 
 /** Change the given fields of a list the board still has. */
@@ -621,7 +923,7 @@ function reconcileCards(
   for (const card of cards) {
     const map = existing.get(card.id);
     if (map) {
-      for (const key of CARD_FIELDS) setIfChanged(map, key, card[key]);
+      for (const key of CARD_FIELDS) writeCardField(map, key, card[key]);
       if (map.get('order') !== card.order) map.set('order', card.order);
     } else {
       arr.push([newCard(card)]);
@@ -667,14 +969,18 @@ function reconcileLabels(
   }
 }
 
-/** Seed a fresh doc with the default columns (no-op if it already has data). */
+/**
+ * Seed a fresh doc with the default columns (no-op if it already has data).
+ * Two devices that open a new board apart make the same ones.
+ */
 export function seedDefaultBoard(doc: Y.Doc): void {
   if (!isBoardEmpty(doc)) return;
-  writeBoardToYDoc(
-    doc,
-    { columns: defaultColumns(), cards: [] },
-    KANBAN_SEED_ORIGIN
+  const columns = defaultColumns();
+  const unused = columnsArray(doc)._start === null;
+  writeAlike(doc, JSON.stringify(columns), unused, () =>
+    reconcileColumns(doc, columns, false)
   );
+  convert(doc);
 }
 
 /**
@@ -713,8 +1019,7 @@ export function isLocalOnly(
     return (
       origin === KANBAN_LOCAL_ORIGIN ||
       origin === KANBAN_SEED_ORIGIN ||
-      origin === KANBAN_RESTORE_ORIGIN ||
-      origin === KANBAN_RENDER_ORIGIN
+      origin === KANBAN_RESTORE_ORIGIN
     );
   });
 }

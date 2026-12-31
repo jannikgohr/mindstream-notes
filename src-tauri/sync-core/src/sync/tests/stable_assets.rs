@@ -196,6 +196,7 @@ fn an_editor_open_during_a_move_saves_its_old_state_and_still_shows_the_attachme
                 tags: None,
                 yrs_state: Some(state),
                 base_revision: Some(opened_at),
+                payload_schema: None,
             },
         )
     })

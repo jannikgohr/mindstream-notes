@@ -3,10 +3,10 @@
 //!
 //! A note's `payload_schema` names the shape of its body, editor state and
 //! plugin data. NULL is a note no app gave a version: every note 0.5.0 and
-//! 0.5.1 wrote, and every note this version writes. A note of a version this
-//! app does not know is read-only here: its body, state, plugin data and
-//! version are written only by a pull ([`write_pulled`]). Its name, place,
-//! tags and trash stay writable.
+//! 0.5.1 wrote, and every note this version writes but Folio notes and boards.
+//! A note of a version this app does not know is read-only here: its body,
+//! state, plugin data and version are written only by a pull
+//! ([`write_pulled`]). Its name, place, tags and trash stay writable.
 //!
 //! [`install`] puts the rule on a connection as a temporary trigger, so that
 //! each app brings its own list and a write path that forgets the rule fails
@@ -28,12 +28,25 @@ const KNOWN: &[(&str, i64)] = &[
     ("freeform", 2),
     ("ink", 2),
     ("pdf", 2),
-    ("kanban", 2),
+    ("kanban", BOARD),
 ];
 
 /// The version of a Markdown note whose state is a Folio block tree, not
 /// y-prosemirror's fragment.
 pub const FOLIO: i64 = 3;
+
+/// The version of a board whose descriptions, labels and people merge entry
+/// by entry. See `src/lib/kanban/kanban-yjs.ts` for what it adds.
+pub const BOARD: i64 = 3;
+
+/// Whether two states of a note of `kind` merge although their versions
+/// differ. A board of version 3 holds one of version 2 as it was. A later
+/// version has to be added here by hand, if the same is true of it.
+pub fn merges(kind: &str, a: Option<i64>, b: Option<i64>) -> bool {
+    let holds_a_board =
+        |version: Option<i64>| version.is_none_or(|version| (1..=BOARD).contains(&version));
+    a == b || (kind == "kanban" && holds_a_board(a) && holds_a_board(b))
+}
 
 /// Whether a note of `kind` at `version` keeps a Folio block tree.
 pub fn is_folio(kind: &str, version: Option<i64>) -> bool {

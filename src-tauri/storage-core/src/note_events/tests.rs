@@ -39,6 +39,7 @@ fn edit(conn: &mut Connection, id: &str, body: &str) {
             tags: None,
             yrs_state: None,
             base_revision: None,
+            payload_schema: None,
         },
     )
     .unwrap();

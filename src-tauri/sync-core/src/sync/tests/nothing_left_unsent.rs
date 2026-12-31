@@ -164,6 +164,7 @@ fn edit(db: &Db, made: &Made, n: usize) {
                     tags: Some(vec![format!("at-{n}")]),
                     yrs_state: None,
                     base_revision: None,
+                    payload_schema: None,
                 },
             )?;
             plugin_data::write(c, "plugin", id, &[("n".into(), Some(n.to_string()))])?;

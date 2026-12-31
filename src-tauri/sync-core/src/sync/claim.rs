@@ -35,6 +35,7 @@ use super::*;
 use mindstream_storage_core::assets::Mentions;
 use mindstream_storage_core::deleted_notes;
 use mindstream_storage_core::moves::{read_key, MoveKey, KEY_COLUMNS};
+use mindstream_storage_core::note_schema;
 use mindstream_storage_core::restored;
 
 /// How many syncs a row waits for an item of a space it may write to before
@@ -1533,7 +1534,7 @@ pub(super) fn keep_copy(tx: &Connection, id: &str, place: CopyPlace) -> AppResul
     // A plugin document's text is what its body mirrors; an older app could
     // leave the body behind it. Not of a version this app cannot read.
     let text = (crate::notes::is_valid_plugin_note_kind(&kind)
-        && mindstream_storage_core::note_schema::is_known(&kind, version))
+        && note_schema::is_known(&kind, version))
     .then(|| yrs_doc::text(state.as_deref().unwrap_or_default()))
     .flatten()
     .unwrap_or(body);
@@ -1542,21 +1543,29 @@ pub(super) fn keep_copy(tx: &Connection, id: &str, place: CopyPlace) -> AppResul
         CopyPlace::Beside { parent, scope } => (parent, spaces::id(scope).to_string()),
     };
     let mut new = mindstream_storage_core::notes::copy_id(id, &text);
-    // A copy of the same text that was moved to another space since, or
-    // that is of another version, is no longer this one's to add to.
+    // A copy of the same text that was moved to another space since, or that
+    // is of a version this one does not merge with, is no longer this one's to
+    // add to.
     loop {
-        let elsewhere: Option<String> = tx
+        let there: Option<(String, Option<i64>)> = tx
             .query_row(
-                "SELECT CASE WHEN c.space_id != ?3 THEN ?3
-                             ELSE 'version ' || COALESCE(o.payload_schema, 'none') END
-                   FROM notes c, notes o
-                  WHERE c.id = ?1 AND o.id = ?2
-                    AND (c.space_id != ?3 OR c.payload_schema IS NOT o.payload_schema)",
-                params![new, id, space],
-                |r| r.get(0),
+                "SELECT space_id, payload_schema FROM notes WHERE id = ?1",
+                params![new],
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        let Some(apart) = elsewhere else { break };
+        let Some((its_space, its_version)) = there else {
+            break;
+        };
+        let apart = if its_space != space {
+            space.clone()
+        } else if !note_schema::merges(&kind, version, its_version) {
+            version.map_or("version none".into(), |version| {
+                format!("version {version}")
+            })
+        } else {
+            break;
+        };
         new = mindstream_storage_core::notes::copy_id(&new, &apart);
     }
     let instead = matches!(place, CopyPlace::Instead);
@@ -1612,7 +1621,7 @@ fn copy_title(title: &str, modified: i64) -> String {
 /// it: the later name of the two, the tags, and its content. A drawing or
 /// another kind whose text does not show all of it may hold more here. Not
 /// the content of a copy of a version this app does not know, which nothing
-/// here could have edited, nor across versions.
+/// here could have edited, nor across versions that don't merge.
 fn merge_into_copy(tx: &Connection, id: &str, new: &str) -> AppResult<()> {
     let (title, modified, theirs): (String, i64, i64) = tx.query_row(
         "SELECT o.title, o.modified, c.modified FROM notes o, notes c
@@ -1634,8 +1643,22 @@ fn merge_into_copy(tx: &Connection, id: &str, new: &str) -> AppResult<()> {
         params![id, new],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    if ours != theirs || !mindstream_storage_core::note_schema::content_writable(tx, new)? {
+    let kind: String = tx.query_row(
+        "SELECT note_kind FROM notes WHERE id = ?1",
+        params![new],
+        |r| r.get(0),
+    )?;
+    if !note_schema::merges(&kind, ours, theirs) || !note_schema::content_writable(tx, new)? {
         return Ok(());
+    }
+    if theirs < ours {
+        note_schema::write_converted(tx, new, || {
+            tx.execute(
+                "UPDATE notes SET payload_schema = ?2, rev = rev + 1 WHERE id = ?1",
+                params![new, ours],
+            )?;
+            Ok(())
+        })?;
     }
     let (ours, theirs): (Option<Vec<u8>>, Option<Vec<u8>>) = tx.query_row(
         "SELECT o.yrs_state, c.yrs_state FROM notes o, notes c WHERE o.id = ?1 AND c.id = ?2",
@@ -1649,11 +1672,6 @@ fn merge_into_copy(tx: &Connection, id: &str, new: &str) -> AppResult<()> {
     if ours.is_empty() || !yrs_doc::decodes(&ours) || yrs_doc::contains_state(&theirs, &ours) {
         return Ok(());
     }
-    let kind: String = tx.query_row(
-        "SELECT note_kind FROM notes WHERE id = ?1",
-        params![new],
-        |r| r.get(0),
-    )?;
     let markdown = kind == crate::notes::NoteKind::Markdown.as_str();
     let plugin_text = crate::notes::is_valid_plugin_note_kind(&kind);
     // Two texts of the same words started apart, as two devices' copies of

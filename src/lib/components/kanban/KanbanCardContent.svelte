@@ -18,10 +18,7 @@
   import { tree } from '$lib/stores/tree.svelte';
   import { getPriorityOptions } from '@mindstream/svelte-kanban';
   import type { CardShape, KanbanCard } from '@mindstream/svelte-kanban';
-  import {
-    renderKanbanDescription,
-    sanitizeKanbanDescriptionHtml
-  } from '$lib/kanban/description-markdown';
+  import { renderKanbanDescription } from '$lib/kanban/description-markdown';
   import { followLinks } from '$lib/editor/link-address';
   import { isMobile } from '$lib/platform';
   import { tooltip } from '$lib/actions/tooltip';
@@ -29,7 +26,6 @@
   interface Props {
     card: KanbanCard & {
       linkedNoteId?: string;
-      descriptionHtml?: string;
       tags?: string[];
       users?: string[];
     };
@@ -134,15 +130,20 @@
   $effect(() => {
     const markdown =
       typeof card.description === 'string' ? card.description : '';
-    descriptionHtml = sanitizeKanbanDescriptionHtml(card.descriptionHtml ?? '');
-    if (!markdown) return;
+    if (!markdown) {
+      descriptionHtml = '';
+      return;
+    }
     let cancelled = false;
     void renderKanbanDescription(markdown).then(
       (html) => {
         if (!cancelled) descriptionHtml = html;
       },
       () => {
-        // Keep the last persisted rendering if the shared renderer is unavailable.
+        if (cancelled) return;
+        const text = document.createElement('p');
+        text.textContent = markdown;
+        descriptionHtml = text.outerHTML;
       }
     );
     return () => {

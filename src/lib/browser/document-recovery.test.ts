@@ -12,6 +12,11 @@ import {
 import * as Y from 'yjs';
 import { createFolioSession } from '$lib/editor/folio/session';
 import type { BrowserStorageClient } from './client';
+import {
+  defaultColumns,
+  updateCardInYDoc,
+  upsertBoardIntoYDoc
+} from '$lib/kanban/kanban-yjs';
 import { checkpointBrowserDocument } from './document-recovery';
 import { vaultNamespace } from './namespace';
 import {
@@ -43,7 +48,11 @@ function storage(doc: Y.Doc) {
     yrs_state: stateOf(doc),
     trashed: false
   };
-  const saves: { body?: string; yrs_state: number[] }[] = [];
+  const saves: {
+    body?: string;
+    yrs_state: number[];
+    payload_schema?: number;
+  }[] = [];
   const request = vi.fn(async (method: string, args: unknown) => {
     if (method === 'receipt') return null;
     const { command, args: operation } = args as {
@@ -131,6 +140,24 @@ afterEach(() => {
 });
 
 describe('drafts of an open document', () => {
+  it('saves a board it brings back at the version that wrote it', async () => {
+    const editor = new Y.Doc();
+    upsertBoardIntoYDoc(editor, {
+      columns: defaultColumns(),
+      cards: [{ id: 'c1', label: 'First', column: 'todo', order: 0 }]
+    });
+    const { note, saves, connection } = storage(editor);
+    rememberBrowserNote(note);
+    editor.on('update', () =>
+      checkpointBrowserDocument('note', editor, 'kanban')
+    );
+    updateCardInYDoc(editor, 'c1', { description: 'typed' });
+    await recoverBrowserNotes(connection);
+    expect(saves).toHaveLength(1);
+    expect(saves[0].payload_schema).toBe(3);
+    expect(saves[0].body).toContain('typed');
+  });
+
   it('has every edit in storage as soon as it is made', async () => {
     const editor = open(stored);
     for (const [i, key] of [...' typed'].entries()) {
