@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { collabServiceCtx } from '@milkdown/plugin-collab';
 import * as Y from 'yjs';
+import { undoDepth } from '@codemirror/commands';
+import { EditorView as CodeMirror } from '@codemirror/view';
+import { TextSelection } from '@milkdown/kit/prose/state';
 import { endUndo } from './prosemirror-undo-snapshot';
 import { editorViewCtx } from '@milkdown/kit/core';
 import { replaceAll } from '@milkdown/kit/utils';
@@ -85,6 +88,28 @@ describe('buildCrepe', () => {
     view.dispatch(endUndo(view.state, view.state.tr));
     expect(press()).toBe(true);
     expect(view.state.doc.textContent).toBe('cat');
+  });
+
+  it('keeps no undo history of its own in a code block', async () => {
+    crepe = build({});
+    await crepe.create();
+    crepe.editor.action(replaceAll('```\nabc\n```\n'));
+    const view = crepe.editor.action((ctx) => ctx.get(editorViewCtx));
+    const block = view.nodeDOM(0) as HTMLElement;
+    document.body.append(view.dom);
+    view.dispatch(
+      view.state.tr.setSelection(TextSelection.create(view.state.doc, 4))
+    );
+    view.focus();
+    const code = CodeMirror.findFromDOM(
+      block.querySelector<HTMLElement>('.cm-editor')!
+    )!;
+
+    const tr = view.state.tr.insertText('REMOTE', 4);
+    view.dispatch(tr.setMeta('addToHistory', false));
+    expect(code.state.doc.toString()).toBe('abcREMOTE');
+    expect(undoDepth(code.state)).toBe(0);
+    view.dom.remove();
   });
 
   it.each([
