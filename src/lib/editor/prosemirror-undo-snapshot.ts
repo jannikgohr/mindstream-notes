@@ -13,7 +13,7 @@ import {
   AllSelection,
   type Command,
   EditorState,
-  type Plugin,
+  Plugin,
   type SelectionBookmark,
   TextSelection,
   type Transaction
@@ -25,6 +25,7 @@ import {
   StepMap,
   Transform
 } from '@milkdown/kit/prose/transform';
+import { ySyncPluginKey } from 'y-prosemirror';
 import { hunks } from '$lib/notes/remote-change';
 import { stepsLeft, type UnitChange } from './undo-overlap';
 
@@ -136,6 +137,31 @@ export function captureProseMirrorUndo(
     undone: branchJSON(history.undone)
   };
 }
+
+/**
+ * Empties the history when an edit from elsewhere reaches an open editor.
+ * y-prosemirror replaces the whole document then. The steps before that undo
+ * nothing any more, or everything, with the text that came in.
+ */
+export const undoEndsAtRemoteEdit = () =>
+  new Plugin({
+    appendTransaction(transactions, _, state) {
+      if (
+        !transactions.some((tr) => tr.getMeta(ySyncPluginKey)?.isChangeOrigin)
+      )
+        return;
+      const plugin = historyPlugin(state);
+      const history = plugin?.getState(state) as HistoryState | undefined;
+      if (!plugin || (!history?.done.eventCount && !history?.undone.eventCount))
+        return;
+      const { empty } = history.done.constructor as BranchClass;
+      const History = history.constructor as HistoryClass;
+      return state.tr.setMeta(plugin, {
+        redo: false,
+        historyState: new History(empty, empty, null, 0, -1)
+      });
+    }
+  });
 
 /** What a top-level block reads like, in any format. Empty for an empty
  *  paragraph. */

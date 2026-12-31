@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
+import { prosemirrorToYXmlFragment, ySyncPlugin } from 'y-prosemirror';
 import { Schema, type Node as ProseNode } from '@milkdown/kit/prose/model';
 import { EditorState, TextSelection } from '@milkdown/kit/prose/state';
+import { EditorView } from '@milkdown/kit/prose/view';
 import {
   closeHistory,
   history,
@@ -11,7 +14,8 @@ import {
 } from '@milkdown/kit/prose/history';
 import {
   captureProseMirrorUndo,
-  restoreProseMirrorUndo
+  restoreProseMirrorUndo,
+  undoEndsAtRemoteEdit
 } from './prosemirror-undo-snapshot';
 
 const schema = new Schema({
@@ -253,4 +257,33 @@ describe('ProseMirror undo across an unload', () => {
     const fresh = editor(doc('x'));
     expect(captureProseMirrorUndo(fresh.state)).toBeNull();
   });
+});
+
+it('undoes nothing written elsewhere into an open note', () => {
+  const note = new Y.Doc();
+  const shared = note.getXmlFragment('prosemirror');
+  prosemirrorToYXmlFragment(doc('old'), shared);
+  const view = new EditorView(document.createElement('div'), {
+    state: EditorState.create({
+      schema,
+      plugins: [ySyncPlugin(shared), history(), undoEndsAtRemoteEdit()]
+    })
+  });
+  const { tr } = view.state;
+  view.dispatch(tr.replaceWith(0, tr.doc.content.size, doc('mine').children));
+  expect(undoDepth(view.state)).toBe(1);
+
+  const peer = new Y.Doc();
+  Y.applyUpdate(peer, Y.encodeStateAsUpdate(note));
+  const theirs = new Y.XmlElement('paragraph');
+  theirs.insert(0, [new Y.XmlText('PEER')]);
+  peer.getXmlFragment('prosemirror').push([theirs]);
+  Y.applyUpdate(note, Y.encodeStateAsUpdate(peer));
+  undo(view.state, view.dispatch);
+  expect(view.state.doc.eq(doc('mine', 'PEER'))).toBe(true);
+
+  view.dispatch(view.state.tr.insertText('!', 5));
+  undo(view.state, view.dispatch);
+  expect(view.state.doc.eq(doc('mine', 'PEER'))).toBe(true);
+  view.destroy();
 });
