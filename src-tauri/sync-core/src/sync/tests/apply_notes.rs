@@ -1116,6 +1116,25 @@ fn a_moved_note_takes_in_the_edit_it_never_pulled() {
 }
 
 #[test]
+fn a_moved_note_keeps_a_version_of_the_text_an_unseen_revision_takes_away() {
+    let (db, base, mut theirs) = moved_note_and_unseen_revision();
+    let typed = yrs_doc::append_editor_block_for_tests(&base, 7, "Typed here", None);
+    save_here(&db, &typed);
+    theirs.yrs_state = yrs_doc::remove_editor_blocks_for_tests(&typed, 8, "Typed here");
+    theirs.body = "Draft".into();
+
+    assert!(db
+        .with_conn(|c| absorb_unseen_note(c, &theirs, "uid_x"))
+        .unwrap());
+    assert!(!yrs_doc::live_strings(&body_state(&db, "note_x").1).contains("Typed here"));
+    let kept = versions_of(&db);
+    assert!(
+        kept.iter().any(|(_, body)| body.contains("Typed here")),
+        "{kept:?}"
+    );
+}
+
+#[test]
 fn a_moved_note_takes_in_nothing_of_a_revision_it_could_not_take_whole() {
     let (db, base, theirs) = moved_note_and_unseen_revision();
     let rev = |db: &Db| -> i64 {

@@ -177,7 +177,8 @@
     isTrashed: () => isTrashed,
     isReady: () => yDoc !== null,
     mode: 'debounce',
-    snapshotNowRequiresDirty: true
+    snapshotNowRequiresDirty: true,
+    save: () => saveScheduler.flushOnce()
   });
 
   let hostEl = $state<HTMLDivElement | null>(null);
@@ -1882,6 +1883,7 @@
       // let the $effect react only to subsequent transitions.
       lastSeenPushed = tree.notesById[noteId]?.pushed ?? false;
       await setupCollabProvider();
+      if (destroyed) return;
       collabReady = true;
 
       unsubSession = onSessionChange(() => {
@@ -1948,9 +1950,7 @@
 
   onDestroy(() => {
     releaseUndo?.();
-    void saveScheduler.destroy();
-    historyCapture.cancel();
-    void historyCapture.capture('edited');
+    historyCapture.close(saveScheduler.destroy());
     unregisterHistory?.();
     unregisterHistory = null;
     saveReady = false;

@@ -65,6 +65,13 @@ vi.mock('$lib/api/plugins', async (original) => ({
     available: true
   })
 }));
+const { captureNoteVersion } = vi.hoisted(() => ({
+  captureNoteVersion: vi.fn(async (..._capture: unknown[]) => null)
+}));
+vi.mock('$lib/api/history', async (original) => ({
+  ...(await original<typeof import('$lib/api/history')>()),
+  captureNoteVersion
+}));
 vi.mock('$lib/editor/source/SourceEditor.svelte', async () => ({
   default: (await import('./note-editor/__tests__/SourceEditorProbe.svelte'))
     .default
@@ -177,6 +184,33 @@ it('saves what was typed right before another window put the note in the trash',
 
   answerSave();
   tree.notesById = {};
+  tree.ready = false;
+});
+
+it('keeps a version of what was typed right before the note closes', async () => {
+  registerPlugin(typstManifest);
+  stored.kind = 'plugin.com.mindstream.typst.document';
+  stored.body = 'Plan\n';
+  stored.revision = 1;
+  runPluginScript.mockResolvedValue({ sourceOnly: true, diagnostics: [] });
+  const opened = new Promise<void>((resolve) => (loaded = resolve));
+  const view = render(PluginDocumentNoteEditor, {
+    noteId: 'n',
+    noteKind: stored.kind
+  });
+  await opened;
+  await settle();
+  captureNoteVersion.mockClear();
+
+  sourceProbe.type('Plan, last words\n');
+  view.unmount();
+  await settle();
+  expect(captureNoteVersion).not.toHaveBeenCalled();
+  answerSave();
+  await vi.waitFor(() => expect(captureNoteVersion).toHaveBeenCalled());
+  expect(captureNoteVersion.mock.calls).toEqual([
+    ['n', stored.kind, 'edited', 'Plan, last words\n', null, 'local']
+  ]);
 });
 
 /** plugins-3#5: the Typst compiler could not be downloaded while offline. */

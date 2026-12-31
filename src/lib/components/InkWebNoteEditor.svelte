@@ -259,7 +259,8 @@
     isTrashed: () => isTrashed,
     isReady: () => doc !== null,
     mode: 'debounce',
-    snapshotNowRequiresDirty: true
+    snapshotNowRequiresDirty: true,
+    save: () => inkSave.flushOnce()
   });
 
   let hostEl = $state<HTMLDivElement | null>(null);
@@ -2752,6 +2753,7 @@
     toolbarSettingsReady = true;
     lastSeenPushed = tree.notesById[noteId]?.pushed ?? false;
     await setupCollabProvider();
+    if (!hostEl) return;
     collabReady = true;
     unsubSession = onSessionChange(() => {
       void setupCollabProvider();
@@ -2802,11 +2804,9 @@
       boundsFrame = null;
     }
     flushQueuedEraserSamples();
-    historyCapture.cancel();
-    void historyCapture.capture('edited');
+    historyCapture.close(inkSave.destroy());
     unregisterHistory?.();
     unregisterHistory = null;
-    void inkSave.destroy();
     if (editorListener) {
       unregisterEditor(editorListener);
       editorListener = null;

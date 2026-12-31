@@ -25,7 +25,10 @@ import {
 import { getNoteHistory } from '$lib/stores/note-history-bridge.svelte';
 import { toasts } from './toast.svelte';
 
-const stored = vi.hoisted(() => ({ state: [] as number[] }));
+const stored = vi.hoisted(() => ({
+  state: [] as number[],
+  log: [] as string[]
+}));
 vi.mock('$lib/api', async (original) => ({
   ...(await original<typeof import('$lib/api')>()),
   loadNote: async (id: string) =>
@@ -35,7 +38,18 @@ vi.mock('$lib/api', async (original) => ({
       body: '',
       yrs_state: stored.state
     }) as unknown as Note,
-  saveNote: async ({ id }: { id: string }) => ({ id })
+  saveNote: async ({ id }: { id: string }) => {
+    stored.log.push(`save of ${id}`);
+    return { id };
+  }
+}));
+
+vi.mock('$lib/api/history', async (original) => ({
+  ...(await original<typeof import('$lib/api/history')>()),
+  captureCurrentNoteVersion: async (id: string) => {
+    stored.log.push(`version of ${id}`);
+    return null;
+  }
 }));
 
 import KanbanNoteEditor from './KanbanNoteEditor.svelte';
@@ -69,7 +83,8 @@ it('tells History how many others are on the board', async () => {
  *  wins where both changed the same field. */
 async function openCard(
   milk: Partial<KanbanCardData> = {},
-  others: KanbanCardData[] = []
+  others: KanbanCardData[] = [],
+  noteId = 'board'
 ) {
   const doc = new Y.Doc();
   doc.clientID = 2 ** 32 - 1;
@@ -84,7 +99,7 @@ async function openCard(
     ]
   });
   store();
-  const { container } = render(KanbanNoteEditor, { noteId: 'board' });
+  const { container } = render(KanbanNoteEditor, { noteId });
   await fireEvent.click(await screen.findByText('Buy milk'));
   const title = await waitFor(() => {
     const input = container.querySelector<HTMLInputElement>(
@@ -269,6 +284,16 @@ it('keeps a new label on the open card, and an undo takes it off', async () => {
   expect(
     screen.getByRole('button', { name: 'Delete unused label Groceries' })
   ).toBeTruthy();
+});
+
+it('keeps a version of a changed board when it closes, after its last save', async () => {
+  const { title } = await openCard({}, [], 'closing');
+  await fireEvent.input(title, { target: { value: 'Buy oat milk' } });
+  await fireEvent.keyDown(title, { key: 'Enter' });
+  cleanup();
+  const log = () => stored.log.filter((entry) => entry.endsWith('closing'));
+  await waitFor(() => expect(log()).toHaveLength(2));
+  expect(log()).toEqual(['save of closing', 'version of closing']);
 });
 
 it('shows the board as it is while a list is dragged', async () => {

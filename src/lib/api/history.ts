@@ -18,6 +18,7 @@ import {
 } from './core';
 import { mockApi } from './mock-store';
 import { afterSaves } from '$lib/notes/pending-saves';
+import { currentNoteId } from '$lib/notes/replaced-ids';
 import { isSupportedNoteKind, type NoteKind } from './notes';
 
 /** Why a version exists. Room for `imported` | `manual` later. */
@@ -91,7 +92,15 @@ export function captureNoteVersion(
   const send = () =>
     invokeOrFallback<VersionSummary | null>(
       TauriCommandName.CaptureNoteVersion,
-      { noteId, noteKind, action, origin, refVersionId, markdown: snapshot },
+      {
+        // A sync can replace the note while this waits.
+        noteId: currentNoteId(noteId),
+        noteKind,
+        action,
+        origin,
+        refVersionId,
+        markdown: snapshot
+      },
       () =>
         mockApi.captureNoteVersion(
           noteId,
@@ -103,8 +112,13 @@ export function captureNoteVersion(
         ),
       parseOptionalVersionSummary
     );
-  const earlier = capturing.get(noteId);
-  const capture = earlier ? earlier.then(send, send) : send();
+  const id = currentNoteId(noteId);
+  const earlier = [...capturing].flatMap(([of, capture]) =>
+    currentNoteId(of) === id ? [capture] : []
+  );
+  const capture = earlier.length
+    ? Promise.allSettled(earlier).then(send)
+    : send();
   capturing.set(noteId, capture);
   const settled = () => {
     if (capturing.get(noteId) === capture) capturing.delete(noteId);
@@ -129,7 +143,7 @@ export function captureCurrentNoteVersion(
   return afterSaves(noteId, () =>
     invokeOrFallback<VersionSummary | null>(
       TauriCommandName.CaptureCurrentNoteVersion,
-      { noteId, action, origin, refVersionId },
+      { noteId: currentNoteId(noteId), action, origin, refVersionId },
       () =>
         mockApi.captureCurrentNoteVersion(noteId, action, refVersionId, origin),
       parseOptionalVersionSummary

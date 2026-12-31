@@ -217,6 +217,9 @@
     kind: NoteKind;
     bridge: NoteHistoryApi;
   }
+  /** A closed editor has no document, and its snapshot is empty. */
+  const stillOpen = ({ id, bridge }: EditedNote) =>
+    getNoteHistory(id) === bridge;
   function editedNote(): EditedNote | null {
     const bridge = getNoteHistory(noteId);
     return bridge ? { id: noteId, kind: noteKind, bridge } : null;
@@ -267,6 +270,7 @@
     if (!checkpoint) return null;
     // A sync or a peer can add to the note while the checkpoint is stored.
     const last = await bridge.currentSnapshot();
+    if (!stillOpen(note)) return null;
     if (shown && renewComparison(shown, note, last)) return null;
     await bridge.restoreSnapshot(body);
     if (last === checkpoint.body) return { ...checkpoint, kept: true };
@@ -286,10 +290,9 @@
    * of the other form would make the next checkpoint look like an edit. The
    * restore is done by now, so a failure here does not undo or fail it.
    */
-  async function captureReverted(
-    { id, kind, bridge }: EditedNote,
-    ref: string | null
-  ) {
+  async function captureReverted(note: EditedNote, ref: string | null) {
+    if (!stillOpen(note)) return;
+    const { id, kind, bridge } = note;
     try {
       const body = await bridge.currentSnapshot();
       await captureNoteVersion(id, kind, 'reverted', body, ref);
@@ -346,7 +349,7 @@
           cancelLabel: tUi('history.restoreConfirmCancel'),
           destructive: true
         });
-        if (!ok) return false;
+        if (!ok || !stillOpen(note)) return false;
       }
       restoring = true;
       const replaced = await replaceNote(note, body, shown);
@@ -417,7 +420,8 @@
       confirmLabel: tUi('history.restoreConfirmAction'),
       cancelLabel: tUi('history.restoreConfirmCancel')
     });
-    if (!ok) return;
+    // Another note may be open by now, and the version is not one of its own.
+    if (!ok || detail !== target) return;
     if (await applyRestore(target)) detail = null;
   }
 

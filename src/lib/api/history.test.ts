@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi
+} from 'vitest';
 
 const invoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({
@@ -6,6 +14,10 @@ vi.mock('@tauri-apps/api/core', () => ({
 }));
 
 import { createNote, saveNote } from './notes';
+import {
+  forgetReplacedNote,
+  rememberReplacedNote
+} from '$lib/notes/replaced-ids';
 import {
   captureCurrentNoteVersion,
   captureNoteVersion,
@@ -171,6 +183,33 @@ describe('note history — Tauri parse path', () => {
     await expect(first).rejects.toThrow('disk full');
     await vi.waitFor(() => expect(sent).toHaveLength(3));
     expect(sent[2].body).toBe('n1 after');
+  });
+
+  it('stores what waited under the id a sync gave the note meanwhile', async () => {
+    onTestFinished(() => forgetReplacedNote('n3'));
+    const sent: { id: string; body?: string; done: (_: null) => void }[] = [];
+    invoke.mockImplementation(
+      (_command, args: { noteId: string; markdown?: string }) =>
+        new Promise((done) =>
+          sent.push({ id: args.noteId, body: args.markdown, done })
+        )
+    );
+    void captureNoteVersion('n3', 'markdown', 'edited', 'before');
+    void captureNoteVersion('n3', 'markdown', 'edited', 'after');
+    rememberReplacedNote('n3', 'copy');
+    void captureNoteVersion('copy', 'markdown', 'edited', 'last');
+    void captureCurrentNoteVersion('n3', 'edited');
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    sent[0].done(null);
+    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    sent[2].done(null);
+    await vi.waitFor(() => expect(sent).toHaveLength(4));
+    expect(sent.map(({ id, body }) => [id, body])).toEqual([
+      ['n3', 'before'],
+      ['copy', undefined],
+      ['copy', 'after'],
+      ['copy', 'last']
+    ]);
   });
 
   it('rejects a version with an unknown action or note kind', async () => {

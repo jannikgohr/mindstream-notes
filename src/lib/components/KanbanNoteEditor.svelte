@@ -200,7 +200,8 @@
     isTrashed: () => isTrashed,
     isReady: () => yDoc !== null,
     mode: 'deadline',
-    snapshotNowRequiresDirty: false
+    snapshotNowRequiresDirty: false,
+    save: () => saveScheduler.flushOnce()
   });
 
   const LABEL_COLORS = [
@@ -1366,6 +1367,8 @@
 
       lastSeenPushed = tree.notesById[noteId]?.pushed ?? false;
       await setupCollabProvider();
+      // Closed meanwhile. `noteId` can be the next note's by now.
+      if (!host) return;
       collabReady = true;
       unsubSession = onSessionChange(() => {
         void setupCollabProvider();
@@ -1486,8 +1489,7 @@
       mobileListManagerNavHeld = false;
       closeNavOverlay(MOBILE_LIST_MANAGER_NAV_ID);
     }
-    void saveScheduler.destroy();
-    historyCapture.cancel();
+    historyCapture.close(saveScheduler.destroy());
     stopObserve?.();
     unsubSession?.();
     unsubSync?.();
