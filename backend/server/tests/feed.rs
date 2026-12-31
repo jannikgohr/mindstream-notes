@@ -74,9 +74,10 @@ async fn invitations_and_memberships_are_announced() {
     owner_feed.expect_no_news().await;
 
     // Accepting gives the guest a collection to sync and takes the
-    // invitation off the owner's outgoing list.
+    // invitation off the owner's outgoing list, and off the list on the
+    // guest's other devices.
     guest.accept(&invitation).await;
-    assert_eq!(guest_feed.news().await, Some((true, false)));
+    assert_eq!(guest_feed.news().await, Some((true, true)));
     assert_eq!(owner_feed.news().await, Some((true, true)));
 
     // Being removed is news for the one removed.

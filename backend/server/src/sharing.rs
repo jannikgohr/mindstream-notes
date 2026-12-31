@@ -343,7 +343,7 @@ fn sender_still_admin() -> String {
 }
 
 /// Delete the invitations an account is on one side of in a collection, and
-/// tell the account on the other side, whose lists just got shorter. With
+/// tell the accounts on both sides, whose lists just got shorter. With
 /// `Outgoing` the account sent them, and it is no longer an admin of the
 /// collection. With `Incoming` the account holds them, because it is joining
 /// or has just gone. An invitation is only a way in for someone outside, so
@@ -368,6 +368,10 @@ async fn withdraw_invitations(
     .await?;
     let bytes = withdrawn.iter().map(|(_, bytes)| bytes).sum();
     give_back(conn, collection_id, bytes).await?;
+    if !withdrawn.is_empty() {
+        let account = account_id;
+        events::publish(conn, &Event::Invitation { account }).await?;
+    }
     for (account, _) in withdrawn {
         events::publish(conn, &Event::Invitation { account }).await?;
     }
