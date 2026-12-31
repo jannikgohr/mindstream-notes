@@ -3,7 +3,7 @@
   import { checkpointBrowserDocument } from '$lib/browser/document-recovery';
 
   import { createSaveScheduler } from '$lib/editor/save-scheduler';
-  import { flushIncludes } from '$lib/editor/suspend-flush';
+  import { flushIncludes, onAppClose } from '$lib/editor/suspend-flush';
   import { lateWritesSettled } from '$lib/notes/pending-saves';
   /**
    * Freeform / drawing editor for `note_kind === 'freeform'` notes.
@@ -611,6 +611,21 @@
       landed.then(() => (yDoc ? saveScheduler.flushOnce() : undefined))
     );
   }
+
+  /** Closing the app gives up after 15 s and has to save after this. */
+  const PICTURE_WAIT_MS = 8_000;
+
+  $effect(() =>
+    onAppClose(async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const tooLong = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, PICTURE_WAIT_MS);
+      });
+      await bridge?.picturesStored(tooLong);
+      clearTimeout(timer);
+      if (yDoc) await saveScheduler.flushOnce();
+    })
+  );
 
   function currentFreeformSnapshot(): string {
     if (!yDoc) return serializeYjsSnapshot('freeform', new Uint8Array());

@@ -435,6 +435,69 @@ describe('the Excalidraw bridge', () => {
       expect(readPicture).not.toHaveBeenCalled();
     });
 
+    describe('has what closes the app wait', () => {
+      const over = async (stored: Promise<void>) => {
+        let done = false;
+        void stored.then(() => (done = true));
+        await new Promise((resolve) => setTimeout(resolve));
+        return done;
+      };
+
+      it('until Excalidraw has read it and it is stored', async () => {
+        const { placeholder, bridge, change } = paste();
+        const landing = Promise.withResolvers<object>();
+        uploadDrawingAsset.mockReturnValue(landing.promise);
+        bridge.pictureComing(file);
+        const stored = bridge.picturesStored();
+        expect(await over(stored)).toBe(false);
+        placeholder.fileId = 'file';
+        change({
+          file: { id: 'file', dataURL: 'data:image/png;base64,AAAA' }
+        } as unknown as BinaryFiles);
+        expect(await over(stored)).toBe(false);
+        landing.resolve({ id: 'asset', mime_type: 'image/png' });
+        await stored;
+      });
+
+      it('until it is stored, also when reading it took too long', async () => {
+        const { placeholder, bridge, change } = paste();
+        const landing = Promise.withResolvers<object>();
+        uploadDrawingAsset.mockReturnValue(landing.promise);
+        const enough = Promise.withResolvers<void>();
+        bridge.pictureComing(file);
+        // The write of this one makes the next wait for its turn.
+        change({});
+        const stored = bridge.picturesStored(enough.promise);
+        placeholder.fileId = 'file';
+        change({
+          file: { id: 'file', dataURL: 'data:image/png;base64,AAAA' }
+        } as unknown as BinaryFiles);
+        enough.resolve();
+        expect(await over(stored)).toBe(false);
+        landing.resolve({ id: 'asset', mime_type: 'image/png' });
+        await stored;
+      });
+
+      it('not for one that Excalidraw refused', async () => {
+        const { placeholder, bridge, change } = paste();
+        bridge.pictureComing(file);
+        const stored = bridge.picturesStored();
+        const refused = { ...placeholder, isDeleted: true, version: 2 };
+        change({}, [refused] as unknown as ExcalidrawElement[]);
+        await stored;
+      });
+
+      it('for the copy made here when the drawing closes meanwhile', async () => {
+        const { bridge, holds } = paste();
+        holds();
+        bridge.pictureComing(file);
+        const stored = bridge.picturesStored();
+        bridge.destroy();
+        await stored;
+        expect(storedScene().elements).toHaveLength(1);
+      });
+    });
+
     it('forgets one that Undo removed, as a new object', () => {
       const { placeholder, bridge, change } = paste();
       bridge.pictureComing(file);

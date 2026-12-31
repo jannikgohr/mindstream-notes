@@ -34,10 +34,9 @@
   import { keepNoteScroll } from './note-scroll';
   import { tabMemoryContext, type TabMemory } from '$lib/layout/tab-memory';
   import {
-    dropStashedUndoForNote,
+    endUndoForNote,
     stashRetainedUndoForNote
   } from '$lib/editor/retained-undo';
-  import { dropParked } from '$lib/editor/folio/parked-cores';
   import ResizeHandle from '$lib/components/ResizeHandle.svelte';
   import LazySettingsDialog from '$lib/settings/LazySettingsDialog.svelte';
   import { PopoutHeaderAction } from './dockview-popout-action.svelte';
@@ -290,9 +289,8 @@
       this.scroll = null;
       this.el.removeEventListener('pointerdown', this.touch, true);
       this.el.removeEventListener('keydown', this.touch, true);
-      if (this.noteId) dropStashedUndoForNote(this.noteId);
       this.unmountInstance();
-      if (this.noteId) dropParked(this.noteId);
+      if (this.noteId) endUndoForNote(this.noteId);
     }
   }
 

@@ -1696,21 +1696,20 @@
     let missingFile: string | null = null;
     try {
       const undoKey = `pdf:${noteId}`;
-      const [note, savedUndo] = await Promise.all([
-        loadNote(noteId),
-        takeRetainedUndo<YjsUndoJSON>(undoKey)
-      ]);
+      const note = await loadNote(noteId);
+      if (destroyed) return;
+      const savedUndo = await takeRetainedUndo<YjsUndoJSON>(
+        undoKey,
+        note,
+        () => !destroyed
+      );
+      if (destroyed) return;
       storedRevision = { id: note.id, revision: note.revision };
 
       const localYDoc = new Y.Doc();
       yDoc = localYDoc;
       const restoreUndo =
-        savedUndo &&
-        loadRetainedYjsUndo(
-          localYDoc,
-          savedUndo,
-          new Uint8Array(note.yrs_state)
-        );
+        savedUndo && loadRetainedYjsUndo(localYDoc, savedUndo);
       if (note.yrs_state.length > 0) {
         try {
           Y.applyUpdate(localYDoc, new Uint8Array(note.yrs_state));

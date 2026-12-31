@@ -27,6 +27,7 @@ import type { Ctx } from '@milkdown/kit/ctx';
 import { createFloatingPortal } from './floating-portal';
 import { remarkStringifyOptionsCtx } from '@milkdown/kit/core';
 import { remarkPreserveEmptyLinePlugin } from '@milkdown/kit/preset/commonmark';
+import { EditorState, Transaction } from '@codemirror/state';
 import { collab } from '@milkdown/plugin-collab';
 // Imported via the kit subpath rather than `@milkdown/plugin-listener`
 // directly — keeps us from declaring a transitive dep that's already
@@ -70,6 +71,7 @@ import {
   type UserMentionBridge,
   type WikilinkBridge
 } from './plugins';
+import { onlyOwnUndo, undoEndsAtRemoteEdit } from './prosemirror-undo-snapshot';
 import { crepeLabels } from './crepe-labels';
 import { mobileToolbarRoom } from './mobile-toolbar-room';
 import { useNoteLinkRules } from './note-link-schema';
@@ -194,6 +196,14 @@ export function translatePlaceholder(ctx: Ctx): void {
 }
 
 /**
+ * A code block's undo runs on the note's history. The one CodeMirror keeps
+ * for itself also records what other devices write into the block.
+ */
+const noCodeHistory = EditorState.transactionExtender.of(() => ({
+  annotations: Transaction.addToHistory.of(false)
+}));
+
+/**
  * Build and return a Crepe instance with our standard plugin stack
  * applied. Caller is responsible for awaiting `crepe.create()` and for
  * teardown via `crepe.destroy()`.
@@ -270,6 +280,7 @@ export function buildCrepe(opts: CrepeSetupOptions): Crepe {
       ...blockEditConfig,
       [Crepe.Feature.CodeMirror]: {
         ...labels[Crepe.Feature.CodeMirror],
+        extensions: [noCodeHistory],
         ...(opts.mermaidEnabled ? { renderPreview: renderMermaidPreview } : {}),
         renderLanguage: (language) =>
           language === PLAIN_TEXT_LANG ? plainTextLabel : language
@@ -420,6 +431,8 @@ export function buildCrepe(opts: CrepeSetupOptions): Crepe {
 
   crepe.editor.use(plainTextBlocks(plainTextLabel));
 
+  crepe.editor.use($prose(undoEndsAtRemoteEdit));
+  crepe.editor.use($prose(onlyOwnUndo));
   crepe.editor.use(collab);
 
   // In-document find & replace. Registered unconditionally — it only does

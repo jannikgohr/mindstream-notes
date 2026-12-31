@@ -130,7 +130,7 @@ describe('InkDocument', () => {
       doc.endStroke();
     }
     doc.undoLast();
-    const saved = JSON.parse(JSON.stringify(doc.captureUndoHistory()));
+    const saved = JSON.parse(JSON.stringify(doc.captureUndoHistory()!.history));
 
     const reopened = InkDocument.fromBytes(doc.encode());
     expect(reopened.restoreUndoHistory(saved)).toBe(true);
@@ -151,6 +151,20 @@ describe('InkDocument', () => {
     expect(changed.restoreUndoHistory(saved)).toBe(false);
     expect(changed.undoLast().value).toBe(false);
     expect(new InkDocument().captureUndoHistory()).toBeNull();
+  });
+
+  it('ends undo at a change from elsewhere, and only there', () => {
+    const doc = new InkDocument();
+    const peer = new InkDocument();
+    for (const ink of [doc, peer]) {
+      ink.beginStroke(DEFAULT_COLOR, DEFAULT_WIDTH);
+      ink.pushPoint(1, 1, 1);
+      ink.endStroke();
+    }
+    doc.applyRemoteUpdate(doc.encode());
+    expect(doc.undo).toHaveLength(1);
+    doc.applyRemoteUpdate(peer.encode());
+    expect(doc.captureUndoHistory()).toBeNull();
   });
 
   it('clears undo and redo stacks after a history restore', () => {

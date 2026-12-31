@@ -1287,22 +1287,20 @@
     mobile = isMobile();
     try {
       const undoKey = `kanban:${noteId}`;
-      const [note, savedUndo] = await Promise.all([
-        loadNote(noteId),
-        takeRetainedUndo<YjsUndoJSON>(undoKey)
-      ]);
+      const note = await loadNote(noteId);
       if (!host) return; // unmounted while awaiting
+      const savedUndo = await takeRetainedUndo<YjsUndoJSON>(
+        undoKey,
+        note,
+        () => !!host
+      );
+      if (!host) return;
 
       const localYDoc = new Y.Doc();
       yDoc = localYDoc;
       storedRevision = { id: note.id, revision: note.revision };
       const restoreUndo =
-        savedUndo &&
-        loadRetainedYjsUndo(
-          localYDoc,
-          savedUndo,
-          new Uint8Array(note.yrs_state)
-        );
+        savedUndo && loadRetainedYjsUndo(localYDoc, savedUndo);
       if (note.yrs_state.length > 0) {
         try {
           Y.applyUpdate(localYDoc, new Uint8Array(note.yrs_state));

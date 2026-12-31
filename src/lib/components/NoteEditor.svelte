@@ -71,6 +71,7 @@
   } from '$lib/diagnostics/popover-bridge.svelte';
   import type { Diagnostic } from '$lib/diagnostics/types';
   import { CollabProvider } from '$lib/sync/collab-provider';
+  import { heldBy } from '$lib/sync/held-state';
   import { isMobile } from '$lib/platform';
   import {
     createAssetBridge,
@@ -96,6 +97,7 @@
   } from '$lib/editor/retained-undo';
   import {
     captureProseMirrorUndo,
+    endUndo,
     restoreProseMirrorUndo,
     type ProseMirrorUndoJSON
   } from '$lib/editor/prosemirror-undo-snapshot';
@@ -497,8 +499,6 @@
 
   onMount(async () => {
     if (!host) return;
-    const undoKey = `markdown:${noteId}`;
-    const retainedUndo = takeRetainedUndo<ProseMirrorUndoJSON>(undoKey);
     try {
       mobile = isMobile();
       const note = await loadNote(noteId);
@@ -536,6 +536,7 @@
         try {
           Y.applyUpdate(localYDoc, new Uint8Array(note.yrs_state));
           hydratedFragment = localYDoc.getXmlFragment('prosemirror').length > 0;
+          savedState = heldBy(localYDoc);
         } catch (err) {
           console.warn('[NoteEditor] yrs_state hydration failed', err);
         }
@@ -795,7 +796,13 @@
       mounted = true;
       if (takesNewNoteCursor(noteId)) focusEditorEnd();
 
-      const savedUndo = await retainedUndo;
+      if (!host) return;
+      const undoKey = `markdown:${noteId}`;
+      const savedUndo = await takeRetainedUndo<ProseMirrorUndoJSON>(
+        undoKey,
+        note,
+        () => !!host
+      );
       if (!host || !crepe) return;
       crepe.editor.action((ctx) => {
         const view = ctx.get(editorViewCtx);
@@ -803,11 +810,12 @@
           savedUndo && restoreProseMirrorUndo(view.state, savedUndo);
         if (restore) view.dispatch(restore);
       });
-      releaseUndo = retainUndoOnUnload(undoKey, () =>
-        crepe?.editor.action((ctx) =>
+      releaseUndo = retainUndoOnUnload(undoKey, () => {
+        const history = crepe?.editor.action((ctx) =>
           captureProseMirrorUndo(ctx.get(editorViewCtx).state)
-        )
-      );
+        );
+        return history ? { history, held: savedState } : null;
+      });
 
       // Live collab is opt-in: a relay URL must be configured AND the
       // user has to have a live etebase session AND the note has to
@@ -1349,18 +1357,12 @@
       if (!next) return;
       const diff = minimalDocDiff(view.state.doc, next);
       if (!diff) return; // identical → emit nothing
-      // Keep the restore off the editor's undo stack. Ctrl+Z is for the
-      // user's own typing; reverting a restore is History's job, via its own
-      // "Undo restore" affordance. Without this, one keystroke silently
-      // rolls back a whole restore — and, because the restore is a normal
-      // CRDT edit, that rollback propagates to every connected peer.
-      //
-      // Crepe installs Milkdown's history plugin, which wraps
-      // prosemirror-history, so `addToHistory: false` is the opt-out that
-      // matters here. (plugin-collab also installs y-prosemirror's
-      // yUndoPlugin, but nothing binds Ctrl+Z to it.)
+      // Ctrl+Z is for the user's own typing. Reverting a restore is History's
+      // job, via its own "Undo restore", and any step from before would put
+      // back text that the restore replaced, for every connected peer too.
       const tr = view.state.tr.replace(diff.from, diff.to, diff.slice);
       tr.setMeta('addToHistory', false);
+      endUndo(view.state, tr);
       view.dispatch(tr);
     });
   }
@@ -1553,9 +1555,14 @@
     return trimTrailingOnSave ? trimTrailing(markdown) : markdown;
   }
 
+  /** What the stored note has of this document. y-prosemirror can add to it
+   *  without a change to the text, which is not saved. */
+  let savedState = '';
+
   function currentNoteSaveInput() {
     if (isReadOnlyScope || unknownContent || !getMarkdown) return null;
     const markdown = savedMarkdown(getMarkdown());
+    if (yDoc) savedState = heldBy(yDoc);
     return {
       id: noteId,
       body: markdown,

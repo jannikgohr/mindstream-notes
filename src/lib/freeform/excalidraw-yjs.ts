@@ -103,6 +103,10 @@ export interface BindHandle {
   /** Takes the file of a picture that Excalidraw starts to insert. It reads
    *  the file for a while, and the drawing can close before it is done. */
   pictureComing(file: File): void;
+  /** Resolves once the pictures Excalidraw is reading are stored, or can no
+   *  longer be. Excalidraw can hang: once `enough` resolves, only those it
+   *  has read are waited for. */
+  picturesStored(enough?: Promise<void>): Promise<void>;
   destroy(): void;
 }
 
@@ -111,6 +115,9 @@ interface ComingPicture {
   file: File;
   element: ExcalidrawImageElement;
   view: { height: number; zoom: number };
+  /** Settles with `settle`, once Excalidraw or this module has the file. */
+  read: Promise<void>;
+  settle: (stored?: Promise<void>) => void;
 }
 
 function metaMap(yDoc: Y.Doc): Y.Map<unknown> {
@@ -641,8 +648,10 @@ export function bindExcalidrawToLocalYDoc({
       // Undo and deleting put a new object in the place of an element.
       const shown = elements.find(({ id }) => id === picture.element.id);
       if (shown?.type !== 'image') continue;
-      if (shown.isDeleted || (shown.fileId && fileStore.has(shown.fileId)))
+      if (shown.isDeleted || (shown.fileId && fileStore.has(shown.fileId))) {
         comingPictures.delete(picture);
+        picture.settle();
+      }
     }
   }
 
@@ -658,12 +667,16 @@ export function bindExcalidrawToLocalYDoc({
     }
     // The image tool has the file read before the picture has a place.
     if (!element || element.id === pendingImageElementId) return;
-    const picture = { file, element, view: { height, zoom: zoom.value } };
+    let settle!: ComingPicture['settle'];
+    const read = new Promise<void>((resolve) => (settle = resolve));
+    const view = { height, zoom: zoom.value };
+    const picture = { file, element, view, read, settle };
     if (destroyed) storeAfterClose(picture);
     else comingPictures.add(picture);
   }
 
-  function storeAfterClose({ file, element, view }: ComingPicture): void {
+  function storeAfterClose(picture: ComingPicture): void {
+    const { file, element, view } = picture;
     const stored = readPicture(file).then(
       ({ dataURL, mimeType, ...size }) => {
         if (element.isDeleted) return;
@@ -683,6 +696,7 @@ export function bindExcalidrawToLocalYDoc({
       (error: unknown) =>
         console.warn('[freeform] cannot read a pasted picture:', error)
     );
+    picture.settle(stored);
     trackLateWrite(noteId, stored);
     onUpload?.(stored);
   }
@@ -834,6 +848,13 @@ export function bindExcalidrawToLocalYDoc({
     flush,
     storeFailedImages: () => fileStore.storeFailed(),
     pictureComing,
+    async picturesStored(enough) {
+      const read = Promise.all([...comingPictures].map(({ read }) => read));
+      await (enough ? Promise.race([read, enough]) : read);
+      // One that was read may still wait for its turn to be written.
+      flush();
+      await fileStore.uploadsOver();
+    },
     destroy() {
       if (destroyed) return;
       flush();

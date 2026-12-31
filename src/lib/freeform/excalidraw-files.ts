@@ -219,6 +219,11 @@ export class ExcalidrawFileStore {
     }
   }
 
+  /** Resolves once the uploads on their way are over, failed ones too. */
+  async uploadsOver(): Promise<void> {
+    await Promise.allSettled(this.uploading.values());
+  }
+
   private shownFailures() {
     return [...this.failed].filter(
       ([fileId]) => this.opts.isShown?.(fileId) ?? true

@@ -55,7 +55,12 @@
   import { resolvePluginStringOptional } from '$lib/plugins/plugin-i18n';
   import { readPluginFile } from '$lib/plugins/plugin-files';
   import { getSettingValue } from '$lib/settings/store.svelte';
+  import {
+    retainUndoOnUnload,
+    takeRetainedUndo
+  } from '$lib/editor/retained-undo';
   import SourceEditor from '$lib/editor/source/SourceEditor.svelte';
+  import type { SourceUndoJSON } from '$lib/editor/source/source-undo';
   import {
     checkSegments,
     spellcheckEnabled,
@@ -136,11 +141,15 @@
   let editorRegionEl: HTMLDivElement | null = $state(null);
   let previewIframe: HTMLIFrameElement | null = $state(null);
   let sourceEditor = $state<{
-    setText: (text: string) => void;
+    setText: (text: string, options?: { undoable?: boolean }) => void;
     flush: () => void;
+    captureUndo: () => SourceUndoJSON | null;
     focusEnd: () => void;
     getView: () => EditorView | null;
   } | null>(null);
+  /** The source's undo history while its pane is not shown. */
+  let undoHistory: SourceUndoJSON | null = null;
+  let releaseUndo: (() => void) | null = null;
   let editorListener: EditorListener | null = null;
   let webviewLoadToken = 0;
   /** The current frame said `ready`: its document can take init. */
@@ -331,7 +340,7 @@
     if (isReadOnly) throw new Error(tUi('history.restoreReadOnly'));
     source = snapshot;
     // `setText` is tagged External, so it doesn't echo back as a user edit.
-    sourceEditor?.setText(snapshot);
+    sourceEditor?.setText(snapshot, { undoable: true });
     void saveScheduler.saveNow().catch((error) => {
       console.error('[plugin-note] save failed', error);
     });
@@ -641,6 +650,21 @@
           loadError = `Expected ${kind}, found ${note.note_kind}.`;
           return;
         }
+        const undoKey = `plugin:${id}`;
+        const undo = await takeRetainedUndo<SourceUndoJSON>(
+          undoKey,
+          note,
+          () => !destroyed && token === loadToken
+        );
+        if (destroyed || token !== loadToken) return;
+        undoHistory = undo;
+        releaseUndo?.();
+        releaseUndo = retainUndoOnUnload(undoKey, () => {
+          const history = sourceEditor
+            ? sourceEditor.captureUndo()
+            : undoHistory;
+          return history && { history };
+        });
         scheduleRender(0);
       } catch (err) {
         if (destroyed || token !== loadToken) return;
@@ -1189,6 +1213,7 @@
     destroyed = true;
     loadToken += 1;
     renderToken += 1;
+    releaseUndo?.();
     historyCapture.close(saveScheduler.destroy());
     clearNoteStatus(noteId);
     if (renderTimer) clearTimeout(renderTimer);
@@ -1291,6 +1316,8 @@
           <SourceEditor
             bind:this={sourceEditor}
             getInitialText={() => source}
+            getInitialUndo={() => undoHistory}
+            onUndoLeft={(history) => (undoHistory = history)}
             language={sourceLanguage}
             tabSize={sourceTabSize}
             onInput={onSourceInput}
