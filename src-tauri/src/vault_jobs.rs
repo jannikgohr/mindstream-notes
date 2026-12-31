@@ -4,6 +4,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use tauri::Manager;
+use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
@@ -18,6 +19,8 @@ struct Book {
 struct Shared {
     book: Mutex<Book>,
     changed: Condvar,
+    /// Whether a pause is on, for async tasks to wait on.
+    paused: watch::Sender<bool>,
 }
 
 #[derive(Default)]
@@ -105,6 +108,11 @@ impl Jobs {
         Ok(Job(Arc::new(Active(self.0.clone()))))
     }
 
+    /// `true` while admission is paused: the vault is about to close.
+    pub fn paused(&self) -> watch::Receiver<bool> {
+        self.0.paused.subscribe()
+    }
+
     /// Stop admission immediately. Dropping an uncommitted pause resumes it.
     /// Waiting happens separately and never on the native event-loop thread.
     pub fn pause(&self) -> AppResult<Pause> {
@@ -114,6 +122,7 @@ impl Jobs {
         }
         let id = Uuid::new_v4();
         book.pause = Some(id);
+        self.0.paused.send_replace(true);
         Ok(Pause {
             shared: self.0.clone(),
             id,
@@ -159,6 +168,7 @@ impl Drop for Pause {
             if let Ok(mut book) = self.shared.book.lock() {
                 if book.pause == Some(self.id) {
                     book.pause = None;
+                    self.shared.paused.send_replace(false);
                     self.shared.changed.notify_all();
                 }
             }

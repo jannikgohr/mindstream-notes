@@ -25,9 +25,11 @@
 //! the in-flight task — the second sync runs immediately after, and
 //! Etebase stoken-paged pulls are cheap when nothing changed.
 
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
+use etebase::Stop;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::{watch, Mutex, MutexGuard, Notify};
 use tokio::time::Instant;
@@ -35,10 +37,11 @@ use tokio::time::Instant;
 use crate::app_events::AppEvent;
 use crate::auth;
 use crate::db::{Db, UNSENT_CHANGE};
-use crate::error::{CommandError, CommandErrorCode, CommandResult};
+use crate::error::{AppResult, CommandError, CommandErrorCode, CommandResult};
+use crate::vault_jobs::{Job, Jobs};
 
 use super::feed::FeedLink;
-use super::{catch_blocking_panic, preflight_reachable, server, Running, SyncCompletedEvent};
+use super::{server, sync_once, Running};
 
 /// Default tick interval (seconds) before the JS side hydrates the
 /// schedule from settings. 30s matches the previous JS `'live'`
@@ -68,6 +71,8 @@ pub struct SyncScheduler {
     /// double-push the same rows or compete for the etebase
     /// stoken.
     in_flight: Mutex<()>,
+    /// What ended the last sync that a close stopped, see [`Self::run_alone`].
+    stopped: std::sync::Mutex<Stop>,
     /// Wakes the loop for a sync ahead of schedule. A request that arrives
     /// while a sync is running is kept, so what changed mid-sync is fetched
     /// by the one that follows. Any number of requests in that time make
@@ -96,6 +101,7 @@ impl SyncScheduler {
             interval_secs: AtomicU64::new(DEFAULT_INTERVAL_SECS),
             live: AtomicBool::new(false),
             in_flight: Mutex::new(()),
+            stopped: Default::default(),
             wake: Notify::new(),
             server_reached: AtomicBool::new(false),
             all_sent: AtomicBool::new(false),
@@ -155,11 +161,61 @@ impl SyncScheduler {
         }
     }
 
-    /// Acquire the sync-in-flight lock. The scheduler tick and the
-    /// `sync_now` Tauri command both call this so they serialise on
-    /// the same mutex — manual + scheduled can't race.
+    /// Acquire the sync-in-flight lock, for what no sync may run beside.
+    /// That includes the last request of a sync that a close stopped: a new
+    /// note it still uploads would go up a second time.
     pub async fn acquire_in_flight(&self) -> MutexGuard<'_, ()> {
-        self.in_flight.lock().await
+        let guard = self.in_flight.lock().await;
+        let stopped = self.last_stopped().clone();
+        let _ = tokio::task::spawn_blocking(move || stopped.wait_for_requests()).await;
+        guard
+    }
+
+    fn last_stopped(&self) -> std::sync::MutexGuard<'_, Stop> {
+        self.stopped.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Run `sync` while no other runs, as a job of the vault. The scheduler
+    /// tick and the `sync_now` command both go through here.
+    ///
+    /// A close of the vault does not wait for the server: it ends the
+    /// requests of `sync`, which then stops as if the connection were lost.
+    /// If the close is cancelled, `sync` runs again, and only the result of
+    /// a run that was not stopped is returned. In between nothing is held,
+    /// since a job that waits for the lock would keep the close waiting.
+    pub(super) async fn run_alone<T, F>(
+        &self,
+        jobs: &Jobs,
+        mut sync: impl FnMut(Job, Stop) -> F,
+    ) -> AppResult<T>
+    where
+        F: Future<Output = T>,
+    {
+        let mut paused = jobs.paused();
+        loop {
+            // The sender lives in `jobs`, so neither wait can fail.
+            let _ = paused.wait_for(|paused| !paused).await;
+            let _alone = tokio::select! {
+                alone = self.acquire_in_flight() => alone,
+                _ = paused.changed() => continue,
+            };
+            let job = match jobs.enter() {
+                Ok(job) => job,
+                Err(_) if paused.has_changed().unwrap_or(false) => continue,
+                Err(err) => return Err(err),
+            };
+            let stop = Stop::default();
+            let mut running = std::pin::pin!(sync(job, stop.clone()));
+            tokio::select! {
+                biased;
+                result = &mut running => return Ok(result),
+                _ = paused.wait_for(|paused| *paused) => {}
+            }
+            stop.stop();
+            *self.last_stopped() = stop;
+            running.await;
+            log::info!("[sync] stopped, the vault is closing");
+        }
     }
 }
 
@@ -219,14 +275,9 @@ pub fn spawn(app: AppHandle) {
                 continue;
             }
 
-            // Hold the mutex for the whole sync so a parallel
-            // `sync_now` waits cleanly.
-            {
-                let _guard = scheduler.acquire_in_flight().await;
-                if let Err(err) = tick(&app).await {
-                    log::warn!("[sync-scheduler] tick failed: {err}");
-                    announce_failed(&app, &err);
-                }
+            if let Err(err) = tick(&app).await {
+                log::warn!("[sync-scheduler] tick failed: {err}");
+                announce_failed(&app, &err);
             }
             if for_changes {
                 changes.not_before = Instant::now() + CHANGES_GAP;
@@ -287,13 +338,17 @@ async fn changes_to_send(app: &AppHandle) -> bool {
     .is_ok_and(|found| found.unwrap_or(false))
 }
 
-/// One sync attempt. Identical body to `sync_now` minus the Tauri
-/// command wrapper — we call `run()` on a blocking thread (etebase
-/// uses blocking IO) and emit the `sync-completed` event with the
-/// same payload schema as the manual command, so JS subscribers see
-/// no difference between scheduler-triggered and user-triggered
-/// syncs.
+/// One sync on schedule. The UI hears the same events as from `sync_now`.
 async fn tick(app: &AppHandle) -> CommandResult<()> {
+    let running = Running::default();
+    app.state::<SyncScheduler>()
+        .run_alone(&app.state::<Jobs>(), |job, stop| {
+            scheduled(app, &running, job, stop)
+        })
+        .await?
+}
+
+async fn scheduled(app: &AppHandle, running: &Running, job: Job, stop: Stop) -> CommandResult<()> {
     // An import holds the database's write lock until it ends. The next tick
     // syncs what it brought in.
     if app
@@ -302,9 +357,6 @@ async fn tick(app: &AppHandle) -> CommandResult<()> {
     {
         return Ok(());
     }
-    let Ok(job) = app.state::<crate::vault_jobs::Jobs>().enter() else {
-        return Ok(());
-    };
     // Signed out is an ordinary resting state — a local-only vault never
     // has a session — not a failure worth logging every cycle. The JS side
     // gates the schedule on the session too, but this is the authoritative
@@ -316,61 +368,13 @@ async fn tick(app: &AppHandle) -> CommandResult<()> {
     //
     // The UI hears of it all the same: it may still show a session whose
     // secret is gone from the keyring, and wait for this sync.
-    let _running = Running::new(app);
+    running.start(app);
     if !auth::has_session(app) {
         return Ok(());
     }
-
-    // Reachability preflight, while it is not known that the server is
-    // there. When the server is unreachable the probe emits a one-shot
-    // `sync-unreachable` notification; skip the tick quietly rather than
-    // logging a hard failure (and firing doomed requests) every cycle
-    // while offline.
-    let scheduler = app.state::<SyncScheduler>();
-    if !scheduler.server_reached() && !preflight_reachable(app).await {
-        return Ok(());
-    }
-
-    let app_for_blocking = app.clone();
-    let blocking_job = job.clone();
-    let delta = tauri::async_runtime::spawn_blocking(move || {
-        let _job = blocking_job;
-        catch_blocking_panic("sync-scheduler", || {
-            let (account, sign_in) = auth::try_restore_signed_in(&app_for_blocking)
-                .map_err(|e| format!("restore session: {e}"))?
-                .ok_or_else(|| "not signed in".to_string())?;
-            let db = app_for_blocking.state::<Db>();
-            Ok(super::run_session(
-                &app_for_blocking,
-                &db,
-                &account,
-                &sign_in,
-            ))
-        })
-    })
-    .await
-    .map_err(|e| format!("sync task: {e}"))???;
-    scheduler.set_server_reached(delta.is_some());
-    // The server went away between two syncs. The UI has been told, and
-    // the next tick asks with the probe.
-    let Some(delta) = delta else {
-        return Ok(());
-    };
-
-    let event = SyncCompletedEvent {
-        report: delta.report,
-        notes_pulled_ids: delta.notes_pulled_ids,
-        assets_pulled_ids: delta.assets_pulled_ids,
-        tree_changed: delta.tree_changed,
-        limits: delta.limits,
-        formats: delta.formats,
-        notes_replaced: delta.notes_replaced,
-    };
-    let event_name = AppEvent::SyncCompleted.as_str();
-    if let Err(err) = app.emit(event_name, &event) {
-        log::warn!("[sync-scheduler] failed to emit {event_name}: {err}");
-    }
-    Ok(())
+    // A server that is away is no failure of the tick: the UI has been told,
+    // and the next tick asks with the quick probe.
+    sync_once(app, running, job, stop).await.map(drop)
 }
 
 // ---------- Tauri commands ----------

@@ -15,8 +15,12 @@ mod client_impl;
 mod fetch_client;
 #[cfg(not(target_arch = "wasm32"))]
 mod reqwest_client;
+#[cfg(not(target_arch = "wasm32"))]
+mod stop;
 
 pub use client_impl::Response;
+#[cfg(not(target_arch = "wasm32"))]
+pub use stop::Stop;
 
 #[cfg(target_arch = "wasm32")]
 use fetch_client::Client as ReqwestImpl;
@@ -107,6 +111,15 @@ impl Client {
             auth_token: None,
             imp: Arc::new(imp),
         })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn stopped_by(&self, stop: Stop) -> Self {
+        Self {
+            auth_token: self.auth_token.clone(),
+            api_base: self.api_base.clone(),
+            imp: Arc::new(self.imp.stopped_by(stop)),
+        }
     }
 
     /// Checks whether the [`Client`] is pointing to a valid Etebase server.

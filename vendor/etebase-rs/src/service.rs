@@ -512,6 +512,14 @@ impl Account {
         })
     }
 
+    /// This account, with every request it makes from now on ended by `stop`.
+    /// Other handles to the account go on.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn stopped_by(mut self, stop: &crate::Stop) -> Self {
+        self.client = Arc::new(self.client.stopped_by(stop.clone()));
+        self
+    }
+
     /// The routes a Mindstream server has beyond the Etebase protocol
     pub fn mindstream(&self) -> crate::mindstream::Mindstream {
         crate::mindstream::Mindstream::new(Arc::clone(&self.client))

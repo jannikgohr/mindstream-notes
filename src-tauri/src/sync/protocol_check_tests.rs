@@ -15,13 +15,13 @@ const INFO: &str = "/api/v1/mindstream/info/";
 
 /// What the fake server answers `/mindstream/info/` with.
 #[derive(Clone, Copy)]
-enum Info {
+pub(super) enum Info {
     Protocol(u32),
     Status(u16, &'static str),
     HangUp,
 }
 
-type Seen = Arc<Mutex<Vec<(usize, String)>>>;
+pub(super) type Seen = Arc<Mutex<Vec<(usize, String)>>>;
 
 /// What was asked, without the connections.
 fn asked(seen: &Seen) -> Vec<String> {
@@ -47,7 +47,7 @@ fn fake_server(info: Info) -> (String, Seen) {
 }
 
 /// Answer the requests of one connection until the client closes it.
-fn answer(mut stream: TcpStream, connection: usize, info: Info, log: &Seen) {
+pub(super) fn answer(mut stream: TcpStream, connection: usize, info: Info, log: &Seen) {
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     loop {
         let mut line = String::new();
@@ -144,7 +144,7 @@ fn signed_up(request: &[u8]) -> Vec<u8> {
     .unwrap()
 }
 
-fn signed_up_at(url: &str) -> Account {
+pub(super) fn signed_up_at(url: &str) -> Account {
     let client = etebase::Client::new_with_format("protocol-test", url, format::SPACE_FORMAT);
     Account::signup_key(
         client.unwrap(),
