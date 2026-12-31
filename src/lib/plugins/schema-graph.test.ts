@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { indexGraph, type GraphIndex } from './schema-graph';
+import { changedNodes, indexGraph, type GraphIndex } from './schema-graph';
 
 // a → b → c → d, e alone, and x is a note the plugin left out.
 const outgoing = new Map([
@@ -112,5 +112,37 @@ describe('indexGraph', () => {
     expect(links(graph).slice(1, 4).sort()).toEqual(['b-c', 'c-d', 'c-tag:x']);
     expect(links(graph).slice(4)).toEqual(['a-b']);
     expect([...graph.linksAmong]).toEqual([0, 0, 0, 0, 1, 4, 5]);
+  });
+});
+
+describe('changedNodes', () => {
+  const graph = (given: string, pairs: string[]) =>
+    indexGraph(
+      {
+        nodes: [...given].map((id) => ({ id })),
+        links: pairs.map(([a, b]) => [a, b] as [string, string]),
+        depth: 1,
+        orphans: true
+      },
+      new Map()
+    );
+  const before = graph('abcd', ['ab', 'bc', 'cd']);
+  const at = new Map(ids(before).map((id, i) => [id, i]));
+
+  it.each([
+    ['the same graph in another order', 'dbca', ['cd', 'cb', 'ab'], ''],
+    ['a new link', 'abcd', ['ab', 'bc', 'cd', 'ad'], 'ad'],
+    ['a link that moved', 'abcd', ['ab', 'bc', 'bd'], 'bcd'],
+    ['a new node', 'abcde', ['ab', 'bc', 'cd', 'be'], 'e'],
+    ['a node that went', 'acd', ['cd'], '']
+  ])('%s', (_, given, pairs, changed) => {
+    const after = graph(given, pairs);
+    const marks = changedNodes({ ...before, at }, after);
+    expect(
+      ids(after)
+        .filter((_, i) => marks[i])
+        .sort()
+        .join('')
+    ).toBe(changed);
   });
 });

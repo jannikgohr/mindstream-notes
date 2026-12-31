@@ -143,7 +143,10 @@ itself in the app through its manifest's `descriptionKey` and `documentation`.
   colour groups and the note-to-tag links; the host adds the links between
   notes (`list_note_links`), lays the graph out in a worker and draws it. The
   vault's graph reads every body once; a graph around a note reads only the
-  notes within its depth, found through the search index.
+  notes within its depth, found through the search index. A layout stops once
+  it has cooled, short of a true balance, so warming it again shifts every
+  node. An update therefore moves only the nodes it changes, up to a tenth of
+  the graph, and a drag in a large graph only the nodes linked to that one.
 - **Journal** (`com.mindstream.journal`) is a compiled Rust component. It
   turns days into daily-note titles and buckets notes by local day; the host
   finds or creates the note (`openOrCreateNote`) and renders its template

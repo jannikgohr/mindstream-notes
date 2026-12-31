@@ -67,6 +67,8 @@ export interface ForceLayout {
   settled(): boolean;
   /** Hold a node at a point, or let it go with `undefined`. */
   pin(index: number, at: { x: number; y: number } | undefined): void;
+  /** Hold every node where it is but those with a 1 in `free`. */
+  hold(free: Uint8Array): void;
 }
 
 export function createForceLayout(options: ForceOptions): ForceLayout {
@@ -162,12 +164,15 @@ export function createForceLayout(options: ForceOptions): ForceLayout {
     return cells++;
   }
 
+  // The links that can move something, in order, while some nodes are held.
+  let pulling: Uint32Array | undefined;
+
   // Each node's push from the others, before `alpha`.
   const pushX = new Float64Array(n);
   const pushY = new Float64Array(n);
   let ticks = 0;
 
-  function charge(alpha: number, n: number) {
+  function repulse(n: number, first: number, step: number) {
     let [minX, minY, maxX, maxY] = [Infinity, Infinity, -Infinity, -Infinity];
     for (let i = 0; i < n; i++) {
       if (s[4 * i] < minX) minX = s[4 * i];
@@ -248,9 +253,8 @@ export function createForceLayout(options: ForceOptions): ForceLayout {
     const theta2 = options.theta * options.theta;
     const reach2 = options.chargeReach * options.chargeReach;
     const push = -options.repel;
-    // The first tick has no earlier push to keep.
-    const every = ticks === 0 ? 1 : Math.max(1, Math.floor(layout.chargeEvery));
-    for (let i = ticks % every; i < n; i += every) {
+    for (let i = first; i < n; i += step) {
+      if (!Number.isNaN(pinX[i])) continue;
       const xi = s[4 * i];
       const yi = s[4 * i + 1];
       let ax = 0;
@@ -308,6 +312,15 @@ export function createForceLayout(options: ForceOptions): ForceLayout {
       pushX[i] = ax;
       pushY[i] = ay;
     }
+  }
+
+  function charge(alpha: number, n: number) {
+    // The first tick has no earlier push to keep.
+    const every = ticks === 0 ? 1 : Math.max(1, Math.floor(layout.chargeEvery));
+    // With nodes held the work is in the tree, not in the few that move: they
+    // take their turn together, and the ticks between need no tree.
+    if (!pulling) repulse(n, ticks % every, every);
+    else if (ticks % every === 0) repulse(n, 0, 1);
     for (let i = 0; i < n; i++) {
       s[4 * i + 2] += pushX[i] * alpha;
       s[4 * i + 3] += pushY[i] * alpha;
@@ -316,7 +329,10 @@ export function createForceLayout(options: ForceOptions): ForceLayout {
   }
 
   function pull(alpha: number, m: number) {
-    for (let l = 0; l < m; l++) {
+    const count = pulling ? pulling.length : m;
+    for (let p = 0; p < count; p++) {
+      const l = pulling ? pulling[p] : p;
+      if (l >= m) break;
       const a = links[2 * l];
       const b = links[2 * l + 1];
       let dx = s[4 * b] + s[4 * b + 2] - s[4 * a] - s[4 * a + 2];
@@ -442,6 +458,19 @@ export function createForceLayout(options: ForceOptions): ForceLayout {
     pin(index, at) {
       pinX[index] = at?.x ?? NaN;
       pinY[index] = at?.y ?? NaN;
+    },
+    hold(free) {
+      for (let i = 0; i < n; i++) {
+        pinX[i] = free[i] ? NaN : s[4 * i];
+        pinY[i] = free[i] ? NaN : s[4 * i + 1];
+        if (!free[i]) pushX[i] = pushY[i] = 0;
+      }
+      pulling = undefined;
+      if (!free.includes(0)) return;
+      const some: number[] = [];
+      for (let l = 0; l < m; l++)
+        if (free[links[2 * l]] || free[links[2 * l + 1]]) some.push(l);
+      pulling = Uint32Array.from(some);
     }
   };
   return layout;
