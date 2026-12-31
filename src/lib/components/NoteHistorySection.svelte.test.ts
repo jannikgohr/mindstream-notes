@@ -21,9 +21,10 @@ vi.mock('$lib/components/NoteHistoryModal.svelte', () => ({
   default: () => {}
 }));
 
+const confirm = vi.hoisted(() => vi.fn(async () => true));
 vi.mock('$lib/components/confirm-dialog.svelte', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  confirm: async () => true
+  confirm
 }));
 
 import NoteHistorySection from './NoteHistorySection.svelte';
@@ -387,6 +388,42 @@ describe('NoteHistorySection on mobile', () => {
       'n7'
     ]);
     expect(noteRestoreUndo('n8')).toBeNull();
+  });
+
+  it('restores nothing into a note opened while it asks', async () => {
+    const restored: string[] = [];
+    for (const id of ['n9', 'n10'])
+      onTestFinished(
+        registerNoteHistory(id, {
+          restoreSnapshot: () => void restored.push(id),
+          currentSnapshot: () => 'now',
+          snapshotNow: async () => {}
+        })
+      );
+    const drawn = { ...version, note_kind: 'ink' as const };
+    api.listNoteVersions.mockReset().mockResolvedValue([drawn]);
+    api.loadNoteVersion.mockReset().mockResolvedValue({ body: 'old' });
+    api.captureNoteVersion.mockReset().mockResolvedValue(null);
+    const { rerender } = render(NoteHistorySection, {
+      noteId: 'n9',
+      noteKind: 'ink'
+    });
+    await fireEvent.click(
+      await screen.findByRole('button', { name: /Edited/ })
+    );
+    let answer = (_: boolean) => {};
+    const asked = new Promise<boolean>((resolve) => (answer = resolve));
+    confirm.mockReturnValueOnce(asked);
+    await fireEvent.click(
+      await screen.findByRole('button', { name: 'Restore this version' })
+    );
+    await rerender({ noteId: 'n10', noteKind: 'ink' });
+    answer(true);
+    await asked;
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(restored).toEqual([]);
+    expect(api.captureNoteVersion).not.toHaveBeenCalled();
   });
 
   it("opens no version of the note before while this one's list loads", async () => {

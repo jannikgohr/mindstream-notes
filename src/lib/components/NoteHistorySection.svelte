@@ -417,7 +417,8 @@
       confirmLabel: tUi('history.restoreConfirmAction'),
       cancelLabel: tUi('history.restoreConfirmCancel')
     });
-    if (!ok) return;
+    // Another note may be open by now, and the version is not one of its own.
+    if (!ok || detail !== target) return;
     if (await applyRestore(target)) detail = null;
   }
 
