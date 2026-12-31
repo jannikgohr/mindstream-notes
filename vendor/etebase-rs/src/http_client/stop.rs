@@ -103,6 +103,7 @@ mod tests {
     fn a_request_answers_until_it_is_stopped() {
         let stop = Stop::default();
         assert_eq!(stop.or_answer(|| Ok(7)), Ok(7));
+        stop.wait_for_requests();
 
         // One that hangs until the test ends.
         let (release, held) = mpsc::channel::<()>();

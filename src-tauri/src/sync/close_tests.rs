@@ -93,8 +93,13 @@ async fn a_close_ends_a_sync_the_server_holds_and_cancelled_it_runs_again() {
     assert!(ended.lock().unwrap()[0].contains("the request was stopped"));
     // What waits for the sync to be out of the way waits for its request, and
     // not for the close as well.
+    let mut out_of_the_way = std::pin::pin!(scheduler.acquire_in_flight());
+    for _ in 0..20 {
+        assert!(futures_util::poll!(&mut out_of_the_way).is_pending());
+        tokio::task::spawn_blocking(|| {}).await.unwrap();
+    }
     drop(held);
-    drop(scheduler.acquire_in_flight().await);
+    drop(out_of_the_way.await);
 
     drop(pause);
     drop(next_request(&listener).await);
