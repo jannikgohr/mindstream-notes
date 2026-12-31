@@ -6,7 +6,8 @@ import {
   InkDocument,
   strokesHitAt
 } from './document';
-import { pointToSegmentDistanceSq } from './page';
+import { DEFAULT_PAGE, pointToSegmentDistanceSq } from './page';
+import { INK_DELETED_PAGES } from './page-document';
 import { smoothStroke, strokeSmoothing } from './stroke-smoothing';
 import { encodePayloadV2 } from './stroke-codec';
 
@@ -888,6 +889,25 @@ describe('page strokes read by the Rust host', () => {
     return ink;
   }
 
+  /** Two devices deleted a different page each. */
+  function deletedNote(): InkDocument {
+    const doc = new Y.Doc();
+    doc.clientID = 3;
+    const ink = new InkDocument(doc);
+    ink.restorePages(['a', 'b'].map((id) => ({ id, ...DEFAULT_PAGE })));
+    ink.addStrokes([
+      {
+        id: 'd1',
+        color: 0xff000000,
+        width: 4,
+        points: [point(50, 50), point(300, 80)]
+      }
+    ]);
+    const deleted = doc.getMap(INK_DELETED_PAGES);
+    for (const id of ['b', 'a']) deleted.set(id, true);
+    return ink;
+  }
+
   function described(written: InkDocument) {
     const state = written.encode();
     const ink = InkDocument.fromBytes(state);
@@ -908,7 +928,8 @@ describe('page strokes read by the Rust host', () => {
     const { readFileSync, writeFileSync } = await import('node:fs');
     const actual = {
       paged: described(pagedNote()),
-      legacy: described(legacyNote())
+      legacy: described(legacyNote()),
+      deleted: described(deletedNote())
     };
     if (process.env.UPDATE_INK_FIXTURE)
       writeFileSync(fixturePath, `${JSON.stringify(actual, null, 2)}\n`);

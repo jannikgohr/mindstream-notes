@@ -374,6 +374,30 @@ describe('explicit ink pages', () => {
     expect(a.pages()).toEqual(b.pages());
     expect(new Set(a.pages().map((p) => p.id)).size).toBe(4);
   });
+  it.each([
+    ['blank', pages.map(({ id }) => ({ id, ...DEFAULT_PAGE }))],
+    ['imported', pages]
+  ])('keeps the first of the %s pages two devices deleted', (_, list) => {
+    const a = new InkDocument();
+    a.restorePages(list);
+    const b = InkDocument.fromBytes(a.encode());
+    a.deletePage('a');
+    b.deletePage('b');
+    const both = a.encode();
+    a.applyRemoteUpdate(b.encode());
+    b.applyRemoteUpdate(both);
+    expect(a.pages().map((page) => page.id)).toEqual(['a']);
+    expect(b.pages()).toEqual(a.pages());
+
+    // Each draws on it, and one gets another page.
+    a.addStrokes([stroke]);
+    b.addStrokes([stroke]);
+    b.insertPages([{ id: 'new', ...DEFAULT_PAGE }]);
+    a.applyRemoteUpdate(b.encode());
+    b.applyRemoteUpdate(a.encode());
+    expect(a.pageStrokes('a')).toHaveLength(2);
+    expect(a.pages()).toEqual(b.pages());
+  });
   it('keeps page metadata in independently mergeable roots', () => {
     const ink = new InkDocument();
     ink.restorePages(pages);
@@ -517,4 +541,8 @@ it('signs recognized text after backgrounds, as yrs_doc.rs does', () => {
   expect(backgroundSignature(pages, readRecognizedText(doc))).toBe(
     '[["b","asset_pdf",4],["a","handwriting","kpl1s0"]]'
   );
+  // The one page left when all are marked as deleted keeps its text.
+  doc.getMap('ink:pages').set('a', pages[0]);
+  doc.getMap('ink:deletedPages').set('a', true);
+  expect(readRecognizedText(doc)).toEqual([{ pageId: 'a', text: 'héllo' }]);
 });

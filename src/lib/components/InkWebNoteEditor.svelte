@@ -1415,7 +1415,7 @@
     };
   }
 
-  function beginTouchGesture() {
+  function dropPointerWork() {
     if (pointerMode === 'draw') {
       cancelActiveStroke();
       inFlight = [];
@@ -1428,6 +1428,10 @@
     } else if (pointerMode === 'moveSelection') {
       cancelSelectionMove();
     }
+  }
+
+  function beginTouchGesture() {
+    dropPointerWork();
     pointerMode = 'touchGesture';
     activePointerId = null;
     lastPointer = null;
@@ -1497,9 +1501,16 @@
     }
   }
 
+  /** A pen or mouse is down on the canvas. */
+  function penHasCanvas() {
+    return activePointerId !== null && !touchPointers.has(activePointerId);
+  }
+
   function handleTouchPointerDown(event: PointerEvent) {
     if (!doc || !canvasEl) return;
     event.preventDefault();
+    // A touch now is the palm, and stays ignored until it lifts.
+    if (penHasCanvas()) return;
     focusCanvasFromPointer(canvasEl);
     canvasEl.setPointerCapture(event.pointerId);
     touchPointers.set(event.pointerId, touchPointer(event));
@@ -1558,6 +1569,13 @@
       return;
     }
     event.preventDefault();
+    if (touchPointers.size > 0) {
+      // The palm came down before the pen. Drop what it began.
+      dropPointerWork();
+      touchPointers.clear();
+      resetPointer();
+      updateLiveInkOverlayStyle();
+    }
     focusCanvasFromPointer(canvasEl);
     canvasEl.setPointerCapture(event.pointerId);
     activePointerId = event.pointerId;
@@ -1972,15 +1990,18 @@
   }
 
   function handleAndroidStylusEraser(event: Event) {
-    if (!doc || !canvasEl || isTrashed) return;
+    if (!doc || !canvasEl) return;
     const detail = (event as CustomEvent<AndroidStylusEraserPayload>).detail;
     if (!detail || !Array.isArray(detail.points)) return;
 
-    if (pointerMode === 'draw') {
-      finishActiveStroke();
+    if (pointerMode === 'draw' || penHasCanvas()) {
+      // The page hears nothing more of the pen now, its lifting included.
+      if (pointerMode === 'draw') finishActiveStroke();
+      else dropPointerWork();
       releaseActivePointerCapture();
       resetPointer();
     }
+    if (isTrashed) return;
     if (detail.action === 'down' || !androidStylusEraserActive) {
       beginEraseSession(androidStylusEraserHits);
       androidStylusEraserActive = true;

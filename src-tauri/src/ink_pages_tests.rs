@@ -142,6 +142,35 @@ fn image_backgrounds_retain_and_remap_both_image_and_thumbnail_assets() {
 }
 
 #[test]
+fn the_page_kept_when_all_are_marked_deleted_is_signed() {
+    let doc = Doc::new();
+    let update = <yrs::Update as yrs::updates::decoder::Decode>::decode_v1(&pages_state("asset"));
+    doc.transact_mut().apply_update(update.unwrap()).unwrap();
+    let deleted = doc.get_or_insert_map("ink:deletedPages");
+    let recognized = doc.get_or_insert_map("ink:handwriting");
+    for page in ["page_a", "page_gone"] {
+        let mut txn = doc.transact_mut();
+        deleted.insert(&mut txn, page, true);
+        let entry = HashMap::from([
+            ("text".into(), Any::String("héllo".into())),
+            ("signature".into(), Any::String("1:x".into())),
+            (
+                "plugin".into(),
+                Any::String("com.example.recognizer".into()),
+            ),
+        ]);
+        recognized.insert(&mut txn, page, Any::Map(Arc::new(entry)));
+    }
+    let state = doc
+        .transact()
+        .encode_state_as_update_v1(&StateVector::default());
+    assert_eq!(
+        yrs_doc::ink_background_signature(&state),
+        r#"[["page_a","asset",4],["page_a","handwriting","kpl1s0"]]"#
+    );
+}
+
+#[test]
 fn ink_pages_sign_visible_sources() {
     let state = pages_state("asset_old");
     assert_eq!(yrs_doc::ink_asset_ids(&state), ["asset_old"]);

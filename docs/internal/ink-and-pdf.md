@@ -20,6 +20,10 @@ deleted pages in `ink:deletedPages` and the schema version in `ink:meta`.
   handwriting is anchored to.
 - Deleted pages stay in the document so undo and history can bring them back,
   with their background assets.
+- A note always shows a page. Two devices can each delete the page the other one
+  kept, which marks them all as deleted. The first in order then counts as
+  present, on every device, and writing on it removes the mark. That can be a
+  page deleted long before, since the marks do not say when they were set.
 - Older handwritten notes have no page records. They are read as legacy pages
   and get an explicit page list on their first page operation. A note with only
   blank pages still grows a page when the last one is written on; a note with

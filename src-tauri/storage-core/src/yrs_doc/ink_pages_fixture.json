@@ -96,5 +96,23 @@
         "strokes": []
       }
     ]
+  },
+  "deleted": {
+    "state": "AQ4DACgBCWluazpwYWdlcwFhAXYDAmlkdwFhBXdpZHRofaYSBmhlaWdodH2UGiEBEGluazpkZWxldGVkUGFnZXMBYQEoAQ1pbms6cGFnZU9yZGVyAWEBfQAoAQlpbms6cGFnZXMBYgF2AwJpZHcBYgV3aWR0aH2mEgZoZWlnaHR9lBohARBpbms6ZGVsZXRlZFBhZ2VzAWIBKAENaW5rOnBhZ2VPcmRlcgFiAX0BKAEIaW5rOm1ldGEGc2NoZW1hAX0CBwEHc3Ryb2tlcwEoAAMHAmlkAXcCZDEoAAMHCnRvbWJzdG9uZWQBeSgAAwcGcGFnZUlkAXcBYSMAAwcHcGF5bG9hZCUCAAAA/wAAgEACAAAAAABIQgAASEIAAJZDAACgQgAAgD8AAIA/qAMEAXioAwEBeAEDAgEBBAE=",
+    "pages": [
+      {
+        "id": "a",
+        "strokes": [
+          {
+            "color": 4278190080,
+            "width": 4,
+            "points": [
+              [50, 50, 1],
+              [300, 80, 1]
+            ]
+          }
+        ]
+      }
+    ]
   }
 }

@@ -15,11 +15,17 @@ export const INK_META = 'ink:meta';
 export const INK_HANDWRITING = 'ink:handwriting';
 export const INK_SCHEMA = 2;
 
+/**
+ * A note always has a page. Two devices can each delete the page the other one
+ * kept. The first in order of all deleted pages then counts as present, so
+ * every device shows the same one without writing anything. `present_pages` in
+ * `yrs_doc.rs` follows the same rule.
+ */
 export function readPages(doc: Y.Doc): InkPage[] {
   const pages = doc.getMap<InkPage>(INK_PAGES);
   const order = doc.getMap<number>(INK_PAGE_ORDER);
   const deleted = doc.getMap<boolean>(INK_DELETED_PAGES);
-  return [...pages.values()]
+  const all = [...pages.values()]
     .filter(
       (p) =>
         p &&
@@ -27,14 +33,15 @@ export function readPages(doc: Y.Doc): InkPage[] {
         Number.isFinite(p.width) &&
         p.width > 0 &&
         Number.isFinite(p.height) &&
-        p.height > 0 &&
-        deleted.get(p.id) !== true
+        p.height > 0
     )
     .sort(
       (a, b) =>
         (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0) ||
-        a.id.localeCompare(b.id)
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
     );
+  const present = all.filter((p) => deleted.get(p.id) !== true);
+  return present.length ? present : all.slice(0, 1);
 }
 
 /**
@@ -45,10 +52,14 @@ export function readRecognizedText(
   doc: Y.Doc
 ): { pageId: string; text: string }[] {
   const deleted = doc.getMap<boolean>(INK_DELETED_PAGES);
+  const present = new Set(readPages(doc).map((page) => page.id));
   const out: { pageId: string; text: string }[] = [];
   for (const [pageId, entry] of doc.getMap<unknown>(INK_HANDWRITING)) {
     const text = (entry as { text?: unknown } | null)?.text;
-    if (typeof text === 'string' && deleted.get(pageId) !== true)
+    if (
+      typeof text === 'string' &&
+      (deleted.get(pageId) !== true || present.has(pageId))
+    )
       out.push({ pageId, text });
   }
   return out.sort((a, b) =>

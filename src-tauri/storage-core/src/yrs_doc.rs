@@ -21,8 +21,8 @@ use similar::{ChangeTag, TextDiff};
 use yrs::types::AsPrelim;
 use yrs::updates::decoder::Decode;
 use yrs::{
-    Any, Array, Doc, GetString, In, Map, Out, ReadTxn, StateVector, Text, Transact, Update, Xml,
-    XmlFragment, XmlOut,
+    Any, Array, Doc, GetString, In, Map, MapRef, Out, ReadTxn, StateVector, Text, Transact, Update,
+    Xml, XmlFragment, XmlOut,
 };
 
 pub mod folio;
@@ -79,9 +79,13 @@ pub fn ink_background_signature(state: &[u8]) -> String {
     let order = doc.get_or_insert_map("ink:pageOrder");
     let deleted = doc.get_or_insert_map("ink:deletedPages");
     let txn = doc.transact();
+    let present = present_pages(&txn, &pages, &order, &deleted);
+    let is_deleted = |txn: &yrs::Transaction, id: &str| {
+        marked_deleted(txn, &deleted, id) && !present.iter().any(|(page, ..)| page == id)
+    };
     let mut rows = Vec::new();
     for (id, value) in pages.iter(&txn) {
-        if matches!(deleted.get(&txn, id), Some(Out::Any(Any::Bool(true)))) {
+        if is_deleted(&txn, id) {
             continue;
         }
         if let Out::Any(Any::Map(page)) = value {
@@ -111,7 +115,7 @@ pub fn ink_background_signature(state: &[u8]) -> String {
     let recognized = read_recognized(&doc);
     let txn = doc.transact();
     for (page, entry) in recognized {
-        if !matches!(deleted.get(&txn, &page), Some(Out::Any(Any::Bool(true)))) {
+        if !is_deleted(&txn, &page) {
             out.push(serde_json::json!([
                 page,
                 "handwriting",
@@ -298,6 +302,52 @@ const INK_LEGACY_MAX_PAGES: f64 = 1000.0;
 /// `INK_SCHEMA` in `page-document.ts`. The editor refuses newer notes.
 const INK_SCHEMA: f64 = 2.0;
 
+/// Id, width and height of the pages a note shows, in order: `readPages` in
+/// `page-document.ts`. If every page is marked as deleted, the first one still
+/// counts as present.
+fn present_pages<T: ReadTxn>(
+    txn: &T,
+    records: &MapRef,
+    order: &MapRef,
+    deleted: &MapRef,
+) -> Vec<(String, f64, f64)> {
+    let mut all: Vec<(f64, String, f64, f64)> = Vec::new();
+    for (_, value) in records.iter(txn) {
+        let Out::Any(Any::Map(page)) = value else {
+            continue;
+        };
+        let (Some(Any::String(id)), Some(Any::Number(width)), Some(Any::Number(height))) =
+            (page.get("id"), page.get("width"), page.get("height"))
+        else {
+            continue;
+        };
+        let valid = |n: &f64| n.is_finite() && *n > 0.0;
+        if !valid(width) || !valid(height) {
+            continue;
+        }
+        let rank = match order.get(txn, id) {
+            Some(Out::Any(Any::Number(n))) => n,
+            _ => 0.0,
+        };
+        all.push((rank, id.to_string(), *width, *height));
+    }
+    all.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut pages: Vec<_> = all.into_iter().map(|(_, id, w, h)| (id, w, h)).collect();
+    if pages
+        .iter()
+        .all(|(id, ..)| marked_deleted(txn, deleted, id))
+    {
+        pages.truncate(1);
+    } else {
+        pages.retain(|(id, ..)| !marked_deleted(txn, deleted, id));
+    }
+    pages
+}
+
+fn marked_deleted<T: ReadTxn>(txn: &T, deleted: &MapRef, id: &str) -> bool {
+    matches!(deleted.get(txn, id), Some(Out::Any(Any::Bool(true))))
+}
+
 /// The visible pages of an ink note and the strokes on each, as the editor's
 /// `InkDocument.pages()` and `pageStrokes()` read them. Notes from before
 /// pages were stored get A4 pages, at least two and one past the last stroke,
@@ -318,7 +368,7 @@ pub fn ink_pages(state: &[u8]) -> Vec<InkPage> {
 
     // The editor keys strokes by id: a repeated id keeps its first position
     // and its last value.
-    let mut latest: Vec<yrs::MapRef> = Vec::new();
+    let mut latest: Vec<MapRef> = Vec::new();
     let mut positions = std::collections::HashMap::new();
     for value in strokes.iter(&txn) {
         let Out::YMap(map) = value else { continue };
@@ -350,32 +400,7 @@ pub fn ink_pages(state: &[u8]) -> Vec<InkPage> {
         })
         .collect();
 
-    let mut pages: Vec<(f64, String, f64, f64)> = Vec::new();
-    for (_, value) in records.iter(&txn) {
-        let Out::Any(Any::Map(page)) = value else {
-            continue;
-        };
-        let (Some(Any::String(id)), Some(Any::Number(width)), Some(Any::Number(height))) =
-            (page.get("id"), page.get("width"), page.get("height"))
-        else {
-            continue;
-        };
-        let valid = |n: &f64| n.is_finite() && *n > 0.0;
-        if !valid(width)
-            || !valid(height)
-            || matches!(deleted.get(&txn, id), Some(Out::Any(Any::Bool(true))))
-        {
-            continue;
-        }
-        let rank = match order.get(&txn, id) {
-            Some(Out::Any(Any::Number(n))) => n,
-            _ => 0.0,
-        };
-        pages.push((rank, id.to_string(), *width, *height));
-    }
-    pages.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-    let mut pages: Vec<(String, f64, f64)> =
-        pages.into_iter().map(|(_, id, w, h)| (id, w, h)).collect();
+    let mut pages = present_pages(&txn, &records, &order, &deleted);
 
     // Strokes owned by a page are stored in its coordinates, the rest in
     // document coordinates. A stroke owned by a missing page is hidden.

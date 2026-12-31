@@ -47,7 +47,7 @@ fn as_floats(value: &Value) -> Value {
 #[test]
 fn reads_the_pages_and_strokes_the_editor_wrote() {
     let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
-    for name in ["paged", "legacy"] {
+    for name in ["paged", "legacy", "deleted"] {
         let pages = described(&fixture[name]);
         assert_eq!(
             as_floats(&pages),
