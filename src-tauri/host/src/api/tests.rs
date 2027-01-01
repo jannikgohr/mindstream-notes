@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use mindstream_storage_core::tree_batch;
 use tokio::task::JoinHandle;
 
 use super::*;
@@ -269,5 +270,77 @@ async fn an_agent_gets_its_tools_over_http() {
     let page = post(list).header("origin", "https://example.com");
     assert_eq!(send(page).await.0, StatusCode::FORBIDDEN);
     serving.abort();
+    std::fs::remove_dir_all(&device.environment.root).ok();
+}
+
+/// What the command line does for the owner, who has no token, and how the
+/// owner names the folders that a token is for.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_owner_picks_the_folders_of_a_token() {
+    let device = Device::new().await;
+    let vault = device.open("A");
+    let ask = async |method: &str, path: &str, body: Value| {
+        let request = Request::Notes {
+            method: method.into(),
+            path: path.into(),
+            body,
+        };
+        admin::run(&vault, request).await
+    };
+    let folder = async |name: &str, parent: &Value| {
+        let body = json!({ "name": name, "parent_id": parent });
+        ask("POST", "/v1/folders", body).await.unwrap()["id"].clone()
+    };
+    let projects = folder("Projects", &Value::Null).await;
+    let agent = folder("Agent", &projects).await;
+    let twins = [
+        folder("Twin", &projects).await,
+        folder("Twin", &projects).await,
+    ];
+    let gone = folder("Gone", &Value::Null).await;
+    let below_gone = folder("Below", &gone).await;
+    vault
+        .db()
+        .with_conn(|conn| tree_batch::trash_row(conn, "collections", gone.as_str().unwrap(), 1))
+        .unwrap();
+
+    let token_for = async |folders: &[&str]| {
+        let request = Request::CreateToken {
+            name: "Agent".into(),
+            folders: Some(folders.iter().map(ToString::to_string).collect()),
+            permissions: vec![Permission::Read],
+            expires: None,
+        };
+        admin::run(&vault, request).await
+    };
+    for name in ["/Projects/Agent/", agent.as_str().unwrap()] {
+        let made = token_for(&[name]).await.unwrap();
+        assert_eq!(made["token"]["folders"][0]["id"], agent);
+    }
+    assert!(token_for(&[twins[0].as_str().unwrap()]).await.is_ok());
+    for refused in [
+        &[][..],
+        &["Agent"],
+        &["Projects/Twin"],
+        &["Gone"],
+        &[below_gone.as_str().unwrap()],
+        &["Projects/Agent", "No such"],
+    ] {
+        assert!(token_for(refused).await.is_err(), "{refused:?}");
+    }
+
+    let note = json!({ "title": "Plan", "content": "text", "folder_id": agent });
+    let made = ask("POST", "/v1/notes", note).await.unwrap();
+    let path = format!("/v1/notes/{}", made["id"].as_str().unwrap());
+    let read = ask("GET", &path, Value::Null).await.unwrap();
+    assert_eq!(read["folder_id"], agent);
+    let status = admin::run(&vault, Request::Status).await.unwrap();
+    assert_eq!(
+        (&status["notes"], &status["signed_in"]),
+        (&json!(1), &json!(false))
+    );
+    ask("DELETE", &path, Value::Null).await.unwrap();
+    assert!(ask("GET", &path, Value::Null).await.is_err());
+    assert!(ask("GET", "no path", Value::Null).await.is_err());
     std::fs::remove_dir_all(&device.environment.root).ok();
 }
