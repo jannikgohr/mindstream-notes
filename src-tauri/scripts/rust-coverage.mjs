@@ -69,6 +69,7 @@ if (outputPathIndex !== -1 && reportArgs[outputPathIndex + 1]) {
 // are tested by another step of test.yml.
 const TESTED_ONLY = ['plugin-runtime', 'storage-core', 'sync-core', 'ink'];
 const TESTED_ELSEWHERE = [
+  'cli',
   'plugin-fixtures',
   'browser-wasm',
   'browser-import-wasm',
