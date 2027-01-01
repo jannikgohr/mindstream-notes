@@ -2,9 +2,9 @@
 // Each test file uses its own part of this.
 #![allow(dead_code)]
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Lines, Write};
 use std::path::Path;
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, ChildStdout, Command, Output, Stdio};
 use std::thread::JoinHandle;
 
 use mindstream_host::environment::{Environment, Kind};
@@ -15,7 +15,7 @@ use mindstream_storage_core::collections::CreateCollection;
 use mindstream_storage_core::vault_api::{self, VaultRequest};
 use mindstream_sync_core::session::Session;
 use mindstream_sync_core::sharing::{invite_collection, InviteCollectionInput, ShareAccessLevel};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 pub struct Device(tempfile::TempDir);
 
@@ -137,6 +137,67 @@ impl Drop for Serving {
     }
 }
 
+/// `mindstream mcp`, spoken to as an agent's program does.
+pub struct Mcp {
+    child: Child,
+    answers: Lines<BufReader<ChildStdout>>,
+}
+
+impl Device {
+    pub fn mcp(&self, serving: &Serving, token: &str) -> Mcp {
+        let (_, port) = serving.url.rsplit_once(':').unwrap();
+        let mut child = self
+            .command(&["mcp", "--port", port])
+            .env("MINDSTREAM_TOKEN", token)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let answers = BufReader::new(child.stdout.take().unwrap()).lines();
+        Mcp { child, answers }
+    }
+}
+
+impl Mcp {
+    pub fn send(&mut self, line: &str) {
+        let stdin = self.child.stdin.as_mut().unwrap();
+        stdin.write_all(format!("{line}\n").as_bytes()).unwrap();
+    }
+
+    pub fn answer(&mut self) -> Value {
+        let line = self.answers.next().unwrap().unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+
+    pub fn ask(&mut self, method: &str, params: Value) -> Value {
+        let request = json!({ "jsonrpc": "2.0", "id": 7, "method": method, "params": params });
+        self.send(&request.to_string());
+        let answer = self.answer();
+        assert_eq!(answer["id"], json!(7));
+        answer
+    }
+
+    /// The texts a tool answers with, or the one that says what went wrong.
+    pub fn tool(&mut self, name: &str, arguments: Value) -> Result<Vec<String>, String> {
+        let params = json!({ "name": name, "arguments": arguments });
+        let result = self.ask("tools/call", params)["result"].take();
+        let texts = result["content"].as_array().unwrap().iter();
+        let mut texts: Vec<_> = texts
+            .map(|content| content["text"].as_str().unwrap().to_string())
+            .collect();
+        if result["isError"] == json!(true) {
+            return Err(texts.remove(0));
+        }
+        Ok(texts)
+    }
+
+    /// It ends when its input does.
+    pub fn close(mut self) {
+        drop(self.child.stdin.take());
+        assert!(self.child.wait().unwrap().success());
+    }
+}
+
 const PASSWORD: &str = "a long enough password";
 
 impl Device {
@@ -196,7 +257,7 @@ impl Owner {
     }
 
     pub fn note(&self, folder: Option<&str>, title: &str, body: &str) -> String {
-        let input = serde_json::from_value(serde_json::json!({
+        let input = serde_json::from_value(json!({
             "title": title, "body": body, "parent_collection_id": folder, "folio": true,
         }))
         .unwrap();

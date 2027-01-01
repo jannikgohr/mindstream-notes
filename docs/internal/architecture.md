@@ -225,6 +225,7 @@ strings, converted in the row mappers (`storage-core/src/time.rs`).
   there, which finds a token's vault and passes the request on. When that
   process ends, another one takes the port. A new route belongs in the table in
   `answer()` and has to go through `Reach`, which knows the folders of a token.
+  `mindstream mcp` (`cli/src/mcp.rs`) is a client of this API like any other.
 - **Search.** Free-text matcher in `storage-core/src/search.rs`: AND token
   semantics, score `+10` per title hit / `+1` per body hit, with snippet +
   highlight ranges. [`api/search-matcher.ts`](../../src/lib/api/search-matcher.ts)

@@ -4,7 +4,7 @@
 mod common;
 
 use common::{Device, Owner};
-use serde_json::json;
+use serde_json::{json, Value};
 
 #[test]
 #[ignore = "needs a development sync server with open signup"]
@@ -34,6 +34,44 @@ fn an_agent_joins_the_folder_its_owner_shares() {
     assert_eq!(status["notes"], json!(1));
     assert_eq!(status["folders"], json!(1));
     assert_eq!(agent.json(&["share", "list"])["invitations"], json!([]));
+
+    // Its program gets a token for that folder, and the owner its work.
+    let made = agent.json(&["token", "create", "Helper", "--folder", "For the agent"]);
+    let serving = agent.serve();
+    let mut helper = agent.mcp(&serving, made["secret"].as_str().unwrap());
+    let parse = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+    let plan = helper.tool("search_notes", json!({ "query": "plants" }));
+    let plan = parse(&plan.unwrap()[0])["notes"][0]["id"].clone();
+    helper
+        .tool(
+            "edit_note",
+            json!({ "id": plan, "append": "Done on Friday." }),
+        )
+        .unwrap();
+    helper
+        .tool(
+            "create_note",
+            json!({ "title": "Log", "body": "Two litres." }),
+        )
+        .unwrap();
+    helper.close();
+    agent.json(&["sync"]);
+    drop(serving);
+
+    owner.device.json(&["sync"]);
+    let made = owner
+        .device
+        .json(&["token", "create", "Look", "--whole-vault"]);
+    let look = made["secret"].as_str().unwrap();
+    let serving = owner.device.serve();
+    let found = |words: &str| {
+        let path = format!("/v1/search?q={words}");
+        let (_, answer) = serving.call("GET", &path, look, Value::Null);
+        answer["notes"][0].clone()
+    };
+    assert_eq!(found("friday")["title"], json!("Plan"));
+    assert_eq!(found("litres")["folder"], json!("For the agent"));
+    drop(serving);
 
     agent.json(&["logout"]);
     let status = agent.json(&["status"]);

@@ -4,6 +4,7 @@
 
 mod args;
 mod logger;
+mod mcp;
 mod print;
 mod prompt;
 mod serve;
@@ -105,6 +106,10 @@ impl Vault {
 }
 
 async fn run(cli: Cli) -> AppResult<()> {
+    let cli = match cli.command {
+        Command::Mcp(options) => return mcp::run(options).await,
+        command => Cli { command, ..cli },
+    };
     let data = dirs::data_dir()
         .ok_or_else(|| AppError::NotFound("this system names no place for app data".into()))?;
     let environment = Environment::resolve(data.join(IDENTIFIER))?;
@@ -129,7 +134,7 @@ async fn run(cli: Cli) -> AppResult<()> {
     let profile = choose(&index, cli.vault.as_deref())?;
     let open = || Vault::reach(&environment, &profile.id);
     match cli.command {
-        Command::Vault { .. } => unreachable!("handled above"),
+        Command::Vault { .. } | Command::Mcp(_) => unreachable!("handled above"),
         Command::Serve { no_api, port } => {
             let vault = OpenVault::open(&environment, &profile.id)?;
             let api = (!no_api).then_some(Options { always: true, port });

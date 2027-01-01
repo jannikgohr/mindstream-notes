@@ -36,6 +36,9 @@ A token limits programs that have nothing but the token. A program that runs as
 your user can also open the vault's files. If you don't trust it, run it as
 another user or in a container.
 
+An AI agent needs no code to use the API: see
+[Giving an AI agent access to your notes](ai-agents.md).
+
 ## Requests
 
 Send the token with each request, and JSON in the body:

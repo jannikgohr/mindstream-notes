@@ -22,9 +22,10 @@ clap = { version = "4", features = ["derive", "env"] }
 dirs = "6"
 # Reads a password without showing it.
 rpassword = "7"
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
 serde_json = "1"
 log = { version = "0.4", features = ["std"] }
-tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "signal"] }
+tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "signal", "io-std", "io-util"] }
 
 [dev-dependencies]
 tempfile = "3"

@@ -117,6 +117,9 @@ This prints the token once. Without `--allow` it may read and write; `trash` is
 the third permission. Without `--expires` it is valid for a year, and
 `--expires never` keeps it until you revoke it.
 
+`mindstream mcp` offers the same access to an
+[AI agent](ai-agents.md).
+
 `mindstream token list` shows the tokens of all vaults with when each was made,
 last used and when it expires. `mindstream token revoke <id>` ends one at once.
 
