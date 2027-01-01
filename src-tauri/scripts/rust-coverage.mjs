@@ -38,6 +38,7 @@ const IGNORE_REGEX = [
   'sharing[/\\\\]',
   'backup[/\\\\]',
   'auth[/\\\\]mod\\.rs$',
+  'host[/\\\\]src[/\\\\](session|keyring)\\.rs$',
   'drawing[/\\\\]mod\\.rs$',
   '(tray|native_menu|hotkeys|desktop_settings|save_dialog|system|error|i18n|paths)\\.rs$',
   '(vault_supervisor|vault_window_state)\\.rs$',
