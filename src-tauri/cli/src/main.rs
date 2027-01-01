@@ -8,10 +8,15 @@ mod print;
 mod prompt;
 mod serve;
 
+use std::path::Path;
 use std::process::ExitCode;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Parser;
 use mindstream_host::admin::{self, Request, SignIn};
+use mindstream_host::api::endpoint::{self, Endpoint};
+use mindstream_host::api::Options;
+use mindstream_host::api_tokens::{self, Permission, Token};
 use mindstream_host::environment::Environment;
 use mindstream_host::error::{AppError, AppResult};
 use mindstream_host::profiles::{self, Index, Profile};
@@ -21,7 +26,9 @@ use mindstream_host::storage_locks::VaultLock;
 use mindstream_host::vault::OpenVault;
 use serde_json::{json, Value};
 
-use args::{Account, Cli, Command, SettingsCommand, ShareCommand, VaultCommand};
+use args::{
+    Account, Allow, Cli, Command, SettingsCommand, ShareCommand, TokenCommand, VaultCommand,
+};
 
 /// The app's, see `tauri.conf.json`: both use the same data.
 const IDENTIFIER: &str = "com.jannikgohr.mindstream-notes";
@@ -29,7 +36,7 @@ const IDENTIFIER: &str = "com.jannikgohr.mindstream-notes";
 #[tokio::main]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
-    logger::init(cli.verbose || matches!(cli.command, Command::Serve));
+    logger::init(cli.verbose || matches!(cli.command, Command::Serve { .. }));
     let json = cli.json;
     match run(cli).await {
         Ok(()) => ExitCode::SUCCESS,
@@ -47,19 +54,54 @@ async fn main() -> ExitCode {
 /// The error, and what to do about it where this program knows.
 fn explain(err: &AppError) -> String {
     let hint = match err {
-        AppError::Refused { reason, .. } if *reason == REASON_NO_KEYSTORE => {
-            "\nOn a machine without one, keep the key in a file with --key-file <path>. \
-             Whoever can read that file and the vault can use the account."
-        }
-        AppError::ServerRefused { reason, .. } if reason == etebase::refusal::CODE_REQUIRED => {
-            "\nThe account asks for a second factor: pass its code with --code."
-        }
+        AppError::Refused { reason, .. } => hint(reason),
+        AppError::ServerRefused { reason, .. } => hint(reason),
         _ if VaultLock::is_busy_error(err) => {
-            "\nClose it in the app, or stop the `mindstream serve` that has it open."
+            "\nTurn on the local API in the app's settings to use the vault from here while it \
+             is open, or close it there."
         }
         _ => "",
     };
     format!("{err}{hint}")
+}
+
+fn hint(reason: &str) -> &'static str {
+    match reason {
+        REASON_NO_KEYSTORE => {
+            "\nOn a machine without one, keep the key in a file with --key-file <path>. \
+             Whoever can read that file and the vault can use the account."
+        }
+        etebase::refusal::CODE_REQUIRED => {
+            "\nThe account asks for a second factor: pass its code with --code."
+        }
+        _ => "",
+    }
+}
+
+/// The vault, opened here or by another process that answers for it.
+enum Vault {
+    Here(Box<OpenVault>),
+    Elsewhere(Endpoint),
+}
+
+impl Vault {
+    fn reach(environment: &Environment, id: &str) -> AppResult<Self> {
+        match OpenVault::open(environment, id) {
+            Ok(vault) => Ok(Self::Here(Box::new(vault))),
+            Err(err) if VaultLock::is_busy_error(&err) => {
+                let directory = profiles::profile_dir(&environment.root, id);
+                endpoint::of(&directory)?.map(Self::Elsewhere).ok_or(err)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    async fn run(&self, request: Request) -> AppResult<Value> {
+        match self {
+            Self::Here(vault) => admin::run(vault.as_ref(), request).await,
+            Self::Elsewhere(endpoint) => endpoint::ask(endpoint, &request).await,
+        }
+    }
 }
 
 async fn run(cli: Cli) -> AppResult<()> {
@@ -85,12 +127,16 @@ async fn run(cli: Cli) -> AppResult<()> {
 
     let index = profiles::prepare_coordinator_index(&environment.root)?;
     let profile = choose(&index, cli.vault.as_deref())?;
-    let open = || OpenVault::open(&environment, &profile.id);
+    let open = || Vault::reach(&environment, &profile.id);
     match cli.command {
         Command::Vault { .. } => unreachable!("handled above"),
-        Command::Serve => serve::run(open()?, &profile.name).await?,
+        Command::Serve { no_api, port } => {
+            let vault = OpenVault::open(&environment, &profile.id)?;
+            let api = (!no_api).then_some(Options { always: true, port });
+            serve::run(vault, &profile.name, api).await?
+        }
         Command::Status => {
-            let mut status = admin::run(&open()?, Request::Status).await?;
+            let mut status = open()?.run(Request::Status).await?;
             status["vault"] = json!({ "id": profile.id, "name": profile.name });
             show(status, print::status);
         }
@@ -98,13 +144,13 @@ async fn run(cli: Cli) -> AppResult<()> {
             let vault = open()?;
             let mut form = sign_in(account)?;
             form.password = prompt::password("Password: ")?;
-            let signed_in = admin::run(&vault, Request::SignIn(copy(&form))).await;
+            let signed_in = vault.run(Request::SignIn(copy(&form))).await;
             let signed_in = match signed_in {
                 Err(AppError::ServerRefused { reason, .. })
                     if reason == etebase::refusal::CODE_REQUIRED && prompt::possible() =>
                 {
                     form.code = Some(prompt::line("Code from your authenticator: ")?);
-                    admin::run(&vault, Request::SignIn(form)).await
+                    vault.run(Request::SignIn(form)).await
                 }
                 other => other,
             };
@@ -123,18 +169,16 @@ async fn run(cli: Cli) -> AppResult<()> {
                 email,
                 signup_code,
             };
-            show(admin::run(&vault, request).await?, print::signed_in);
+            show(vault.run(request).await?, print::signed_in);
         }
         Command::Logout => {
-            admin::run(&open()?, Request::SignOut).await?;
+            open()?.run(Request::SignOut).await?;
         }
-        Command::Sync => show(admin::run(&open()?, Request::Sync).await?, print::synced),
+        Command::Sync => show(open()?.run(Request::Sync).await?, print::synced),
         Command::Share { command } => {
             let vault = open()?;
             match command {
-                ShareCommand::List => {
-                    show(admin::run(&vault, Request::Shares).await?, print::shares)
-                }
+                ShareCommand::List => show(vault.run(Request::Shares).await?, print::shares),
                 ShareCommand::Accept {
                     id,
                     trust_changed_key,
@@ -143,14 +187,46 @@ async fn run(cli: Cli) -> AppResult<()> {
                         id,
                         trust_changed_key,
                     };
-                    admin::run(&vault, request).await?;
-                    show(admin::run(&vault, Request::Sync).await?, print::synced);
+                    vault.run(request).await?;
+                    show(vault.run(Request::Sync).await?, print::synced);
                 }
                 ShareCommand::Decline { id } => {
-                    admin::run(&vault, Request::DeclineShare { id }).await?;
+                    vault.run(Request::DeclineShare { id }).await?;
                 }
             }
         }
+        Command::Token { command } => match command {
+            TokenCommand::List => show(tokens(&environment.root)?, print::tokens),
+            TokenCommand::Create {
+                name,
+                folders,
+                whole_vault,
+                allow,
+                expires,
+            } => {
+                let permission = |allow: &Allow| match allow {
+                    Allow::Read => Permission::Read,
+                    Allow::Write => Permission::Write,
+                    Allow::Trash => Permission::Trash,
+                };
+                let until = |time| SystemTime::now() + time;
+                let since_epoch = |time: SystemTime| time.duration_since(UNIX_EPOCH).ok();
+                let request = Request::CreateToken {
+                    name,
+                    folders: (!whole_vault).then_some(folders),
+                    permissions: allow.iter().map(permission).collect(),
+                    expires: expires
+                        .0
+                        .map(until)
+                        .and_then(since_epoch)
+                        .map(|time| time.as_millis() as i64),
+                };
+                let mut made = open()?.run(request).await?;
+                made["token"]["vault"] = json!(profile.name);
+                show(made, print::new_token);
+            }
+            TokenCommand::Revoke { id } => api_tokens::revoke(&environment.root, &id)?,
+        },
         Command::Settings { command } => {
             let vault = open()?;
             let request = match &command {
@@ -164,7 +240,7 @@ async fn run(cli: Cli) -> AppResult<()> {
                     value: None,
                 },
             };
-            let mut settings = admin::run(&vault, request).await?;
+            let mut settings = vault.run(request).await?;
             match command {
                 SettingsCommand::List => show(settings, print::settings),
                 SettingsCommand::Get { id }
@@ -177,6 +253,19 @@ async fn run(cli: Cli) -> AppResult<()> {
         }
     }
     Ok(())
+}
+
+/// The tokens of every vault, each with its vault's name.
+fn tokens(root: &Path) -> AppResult<Value> {
+    let index = profiles::load_or_init(root)?;
+    let named = |token: Token| {
+        let vault = index.profiles.iter().find(|p| p.id == token.vault_id);
+        let mut shown = json!(token);
+        shown["vault"] = json!(vault.map(|vault| &vault.name));
+        shown
+    };
+    let tokens: Vec<_> = api_tokens::list(root)?.into_iter().map(named).collect();
+    Ok(json!({ "tokens": tokens }))
 }
 
 /// The vault meant by an ID or a name, or the one the app opens next.

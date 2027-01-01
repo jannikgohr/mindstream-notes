@@ -1843,7 +1843,48 @@
     "data.browserStorage.keep": "Behalten anfragen",
     "data.browserStorage.demo": "Die Demo bittet nicht darum, ihre Notizen zu behalten. Um zu behalten, was du hier schreibst, nutze „Jetzt sichern“: Die Desktop- und Mobil-App können diese Sicherung wiederherstellen.",
     "data.browserStorage.usage": "Diese Seite belegt {used} MB der {quota} MB, die der Browser ihr erlaubt.",
-    "fileTree.exporting": "{label} wird exportiert…"
+    "fileTree.exporting": "{label} wird exportiert…",
+    "api.address.checking": "Es wird geprüft, ob die API antwortet…",
+    "api.address.answers": "Die API antwortet hier, nur für Programme auf diesem Computer.",
+    "api.address.silent": "Hier antwortet nichts. Bleibt das so, nutzt vielleicht ein anderes Programm den Port {port}. Wähle dann einen anderen.",
+    "api.permission.read": "Notizen lesen und durchsuchen",
+    "api.permission.read.short": "lesen",
+    "api.permission.write": "Notizen und Ordner anlegen. Mit Leserecht auch Notizen bearbeiten",
+    "api.permission.write.short": "schreiben",
+    "api.permission.trash": "Notizen in den Papierkorb legen",
+    "api.permission.trash.short": "Papierkorb",
+    "api.tokens.empty": "Noch kann kein Programm diesen Tresor nutzen.",
+    "api.tokens.new": "Neues Token",
+    "api.tokens.name": "Name",
+    "api.tokens.namePlaceholder": "Wofür es ist",
+    "api.tokens.permissions": "Es darf",
+    "api.tokens.folders": "Wo",
+    "api.tokens.addFolder": "Ordner hinzufügen…",
+    "api.tokens.searchFolders": "Ordner suchen…",
+    "api.tokens.noFolders": "Dieser Tresor hat noch keine Ordner.",
+    "api.tokens.removeFolder": "{folder} von der Liste nehmen",
+    "api.tokens.foldersExplanation": "Das Token erreicht diese Ordner und alles darin. Dass es sonst noch etwas gibt, sieht es nicht.",
+    "api.tokens.wholeVault": "Der ganze Tresor",
+    "api.tokens.wholeVaultExplanation": "Das Token erreicht jede Notiz, auch in den Ordnern, die andere mit dir teilen.",
+    "api.tokens.lifetime": "Gültig für",
+    "api.tokens.lifetime.30": "30 Tage",
+    "api.tokens.lifetime.90": "90 Tage",
+    "api.tokens.lifetime.365": "1 Jahr",
+    "api.tokens.lifetime.never": "Bis du es widerrufst",
+    "api.tokens.create": "Token erstellen",
+    "api.tokens.cancel": "Abbrechen",
+    "api.tokens.created": "Erstellt {time}",
+    "api.tokens.lastUsed": "zuletzt genutzt {time}",
+    "api.tokens.neverUsed": "nie genutzt",
+    "api.tokens.expires": "läuft ab {time}",
+    "api.tokens.neverExpires": "läuft nicht ab",
+    "api.tokens.expired": "Abgelaufen",
+    "api.tokens.revoke": "Widerrufen",
+    "api.tokens.revokeNamed": "{name} widerrufen",
+    "api.tokens.revokeTitle": "Token „{name}“ widerrufen?",
+    "api.tokens.revokeMessage": "Was es nutzt, verliert sofort den Zugriff. Das lässt sich nicht rückgängig machen.",
+    "api.tokens.revealTitle": "Dein neues Token",
+    "api.tokens.revealExplanation": "Gib es dem Programm, das die API nutzen soll. Wer es hat, kann alles tun, was es erlaubt. Es wird nicht noch einmal angezeigt."
   },
   "categories": {
     "account": {
@@ -1868,6 +1909,10 @@
     "data": {
       "label": "Daten & Backup",
       "description": "Papierkorb, Sicherung, Import/Export."
+    },
+    "api": {
+      "label": "Lokale API",
+      "description": "Andere Programme auf diesem Computer mit deinen Notizen arbeiten lassen."
     },
     "language": {
       "label": "Sprache"
@@ -1957,6 +2002,12 @@
     },
     "language.spellcheck": {
       "label": "Rechtschreibung"
+    },
+    "api.server": {
+      "label": "Zugriff"
+    },
+    "api.tokens": {
+      "label": "Tokens"
     }
   },
   "settings": {
@@ -2241,6 +2292,20 @@
     },
     "hotkeys.preset": {
       "label": "Vorlage für Tastenkürzel"
+    },
+    "api.enabled": {
+      "label": "Lokale API einschalten",
+      "description": "Programme auf diesem Computer können dann geöffnete Tresore nutzen, jedes mit einem Token, das du dafür erstellst. Von außerhalb dieses Computers kann sich nichts verbinden."
+    },
+    "api.port": {
+      "label": "Port"
+    },
+    "api.address": {
+      "label": "Adresse"
+    },
+    "api.tokenList": {
+      "label": "Tokens für diesen Tresor",
+      "description": "Jedes Token gilt nur für diesen Tresor und die Ordner, die du wählst."
     }
   },
   "values": {

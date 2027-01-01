@@ -78,6 +78,8 @@ pub struct SearchFilters {
     /// Milliseconds since the Unix epoch.
     pub edited_after: Option<i64>,
     pub favourites_only: bool,
+    /// Directly in one of these folders. Everywhere without them.
+    pub folders: Option<Vec<String>>,
 }
 
 const SNIPPET_PRE_CHARS: usize = 40;
@@ -342,6 +344,8 @@ macro_rules! filtered {
     () => {
         " AND (:kinds IS NULL OR n.note_kind IN (SELECT value FROM json_each(:kinds)))
           AND (:edited_after IS NULL OR n.modified >= :edited_after)
+          AND (:folders IS NULL
+               OR n.parent_collection_id IN (SELECT value FROM json_each(:folders)))
           AND (NOT :favourites_only OR EXISTS (SELECT 1 FROM favourites f WHERE f.id = n.id))
           AND (:tags IS NULL OR NOT EXISTS (
               SELECT 1 FROM json_each(:tags) wanted WHERE NOT EXISTS (
@@ -364,6 +368,7 @@ fn ranked_rowids(
 ) -> AppResult<Vec<i64>> {
     let kinds = (!filters.kinds.is_empty()).then(|| json_list(&filters.kinds));
     let tags = (!filters.tags.is_empty()).then(|| json_list(&filters.tags));
+    let folders = filters.folders.as_deref().map(json_list);
     let wanted = terms.join(" ");
     let indexed_terms: Vec<String> = query
         .split_whitespace()
@@ -378,6 +383,7 @@ fn ranked_rowids(
                 ":tags": tags,
                 ":edited_after": filters.edited_after,
                 ":favourites_only": filters.favourites_only,
+                ":folders": folders,
                 ":terms": indexed_terms.join(" AND "),
             },
             |row| Ok((title_rank(row.get_ref(1)?.as_str()?, &wanted), row.get(0)?)),
@@ -399,6 +405,7 @@ fn ranked_rowids(
                 ":tags": tags,
                 ":edited_after": filters.edited_after,
                 ":favourites_only": filters.favourites_only,
+                ":folders": folders,
             },
             |row| {
                 let title = row.get_ref(1)?.as_str()?;
@@ -1053,6 +1060,16 @@ mod tests {
             [],
         )
         .unwrap();
+        let folder = crate::collections::CreateCollection {
+            name: "Folder".into(),
+            parent_collection_id: None,
+        };
+        let folder = crate::collections::create(&conn, folder).unwrap().id;
+        conn.execute(
+            "UPDATE notes SET parent_collection_id = ?1 WHERE id = 'text'",
+            [&folder],
+        )
+        .unwrap();
         // `zq` is too short for the index.
         for query in ["needle", "zq"] {
             let found = |filters: SearchFilters| ids(search(&conn, query, &filters).unwrap());
@@ -1081,6 +1098,12 @@ mod tests {
                 }),
                 ["board"]
             );
+            let in_folders = |folders| SearchFilters {
+                folders: Some(folders),
+                ..none()
+            };
+            assert_eq!(found(in_folders(vec![folder.clone()])), ["text"]);
+            assert!(found(in_folders(vec![])).is_empty());
             let edited_after = |time| SearchFilters {
                 edited_after: crate::time::from_rfc3339(time),
                 tags: list(&["workshop"]),

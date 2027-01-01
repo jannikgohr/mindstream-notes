@@ -1,6 +1,7 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 
 /// Mindstream Notes without its windows: open a vault, sync it, change its
 /// settings.
@@ -27,8 +28,15 @@ pub enum Command {
         #[command(subcommand)]
         command: VaultCommand,
     },
-    /// Keep the vault open and in sync until stopped
-    Serve,
+    /// Keep the vault open and in sync until stopped, and serve the local API
+    Serve {
+        /// Do not serve the local API
+        #[arg(long)]
+        no_api: bool,
+        /// Instead of the port in the settings. 0 is any that is free
+        #[arg(long, conflicts_with = "no_api")]
+        port: Option<u16>,
+    },
     /// Show the vault's account and what waits to be sent
     Status,
     /// Sign the vault in to a sync server
@@ -54,6 +62,11 @@ pub enum Command {
     Share {
         #[command(subcommand)]
         command: ShareCommand,
+    },
+    /// Let other programs use a vault over the local API
+    Token {
+        #[command(subcommand)]
+        command: TokenCommand,
     },
     /// Read and change settings, by the names in the app's settings schema
     Settings {
@@ -118,6 +131,69 @@ pub enum ShareCommand {
 }
 
 #[derive(Subcommand)]
+pub enum TokenCommand {
+    /// List the tokens of all vaults
+    List,
+    /// Make a token for the vault and print it, once
+    Create {
+        /// What will use it
+        name: String,
+        /// A folder it reaches with all in it, by path (`Projects/Agent`) or
+        /// ID. Can be given more than once
+        #[arg(
+            long = "folder",
+            value_name = "FOLDER",
+            required_unless_present = "whole_vault"
+        )]
+        folders: Vec<String>,
+        /// It reaches every note
+        #[arg(long, conflicts_with = "folders")]
+        whole_vault: bool,
+        /// What it may do
+        #[arg(long, value_delimiter = ',', default_value = "read,write")]
+        allow: Vec<Allow>,
+        /// How long it is good for, as in 90d or 12h, or never
+        #[arg(long, default_value = "365d", value_parser = lifetime)]
+        expires: Lifetime,
+    },
+    /// Make a token useless at once
+    Revoke { id: String },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum Allow {
+    /// Read and search notes
+    Read,
+    /// Create notes and folders, and with read also edit notes
+    Write,
+    /// Move notes to the trash
+    Trash,
+}
+
+/// `None` is forever.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lifetime(pub Option<Duration>);
+
+fn lifetime(text: &str) -> Result<Lifetime, String> {
+    const HOUR: u64 = 60 * 60;
+    if text == "never" {
+        return Ok(Lifetime(None));
+    }
+    let number = text.get(..text.len().saturating_sub(1)).unwrap_or_default();
+    let unit = match text.as_bytes().last() {
+        Some(b'h') => HOUR,
+        Some(b'd') => 24 * HOUR,
+        _ => return Err("use a number with d or h, as in 90d, or never".into()),
+    };
+    match number.parse::<u64>() {
+        Ok(count) if (1..=100_000).contains(&count) => {
+            Ok(Lifetime(Some(Duration::from_secs(count * unit))))
+        }
+        _ => Err("use a number with d or h, as in 90d, or never".into()),
+    }
+}
+
+#[derive(Subcommand)]
 pub enum SettingsCommand {
     List,
     Get {
@@ -140,5 +216,26 @@ mod tests {
     #[test]
     fn the_command_line_is_consistent() {
         super::Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn a_lifetime_is_a_number_of_days_or_hours() {
+        use super::{lifetime, Lifetime};
+        let hours = |text| lifetime(text).map(|Lifetime(time)| time.map(|t| t.as_secs() / 3600));
+        assert_eq!(hours("90d"), Ok(Some(90 * 24)));
+        assert_eq!(hours("12h"), Ok(Some(12)));
+        assert_eq!(hours("never"), Ok(None));
+        for wrong in [
+            "",
+            "d",
+            "0d",
+            "-1d",
+            "90",
+            "1y",
+            "9ä",
+            "99999999999999999999d",
+        ] {
+            assert!(hours(wrong).is_err(), "{wrong}");
+        }
     }
 }

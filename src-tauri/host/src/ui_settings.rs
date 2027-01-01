@@ -39,6 +39,9 @@ static SCOPES: LazyLock<BTreeMap<String, bool>> = LazyLock::new(|| {
     scopes
 });
 
+/// Told when the settings of the local API may have changed.
+pub static API_SETTINGS: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
 pub fn device_scope(id: &str) -> bool {
     if matches!(
         id,
@@ -858,6 +861,7 @@ pub fn access(
         device.revision = device.revision.checked_add(1).ok_or_else(invalid)?;
         save(&device_path, &device, true)?;
     }
+    let for_api = patch.as_ref().is_some_and(|(id, _)| id.starts_with("api."));
     if let Some((id, value)) = patch {
         if id.is_empty() || id.len() > 512 || RETIRED.contains(&id.as_str()) {
             return Err(invalid());
@@ -876,6 +880,9 @@ pub fn access(
             document,
             is_device,
         )?;
+    }
+    if for_api {
+        API_SETTINGS.notify_one();
     }
     Ok(snapshot(device, content))
 }

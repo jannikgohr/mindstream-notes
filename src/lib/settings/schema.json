@@ -676,6 +676,52 @@
       ]
     },
     {
+      "id": "api",
+      "icon": "plug",
+      "nativeOnly": true,
+      "platforms": ["desktop"],
+      "sections": [
+        {
+          "id": "api.server",
+          "settings": [
+            {
+              "id": "api.enabled",
+              "scope": "D",
+              "type": "toggle",
+              "default": false
+            },
+            {
+              "id": "api.port",
+              "scope": "D",
+              "type": "number",
+              "default": 3736,
+              "min": 1024,
+              "max": 65535,
+              "showIf": { "id": "api.enabled", "equals": true }
+            },
+            {
+              "id": "api.address",
+              "scope": "D",
+              "type": "custom",
+              "customId": "api-address",
+              "showIf": { "id": "api.enabled", "equals": true }
+            }
+          ]
+        },
+        {
+          "id": "api.tokens",
+          "settings": [
+            {
+              "id": "api.tokenList",
+              "scope": "D",
+              "type": "custom",
+              "customId": "api-tokens"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "language",
       "icon": "languages",
       "sections": [

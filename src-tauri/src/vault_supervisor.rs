@@ -4295,6 +4295,7 @@ pub fn register_worker(
                 if launch_id != registration.launch_id || !worker_ready.load(Ordering::Acquire) {
                     return Err("worker settings refresh unavailable".into());
                 }
+                mindstream_host::ui_settings::API_SETTINGS.notify_one();
                 handle
                     .emit(crate::app_events::AppEvent::UiSettingsChanged.as_str(), ())
                     .map_err(|_| "worker settings notification unavailable".to_string())?;

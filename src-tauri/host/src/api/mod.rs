@@ -1,0 +1,363 @@
+//! The local API: how other programs on this machine work with the notes.
+//! The process that has a vault open serves it, and [`gateway`] gives all
+//! vaults one address. Nothing outside this machine reaches either.
+
+pub mod endpoint;
+pub mod gateway;
+pub mod notes;
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::body::Bytes;
+use axum::extract::rejection::BytesRejection;
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::{header, HeaderMap, Method, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::{Json, Router};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use tokio::net::TcpListener;
+
+use crate::admin;
+use crate::api_tokens;
+use crate::error::{AppError, AppResult};
+use crate::sync::{News, Vault};
+use crate::ui_settings::{self, API_SETTINGS};
+
+use gateway::Gateway;
+
+pub const DEFAULT_PORT: u16 = 3736;
+const MAX_BODY: usize = 5 * 1024 * 1024;
+const RETRY: Duration = Duration::from_secs(30);
+
+const REASON_NO_TOKEN: &str = "token_missing";
+const REASON_FOREIGN: &str = "foreign_request";
+const REASON_UNAVAILABLE: &str = "vault_busy";
+const REASON_TOO_LARGE: &str = "too_large";
+
+/// What a program may ask for over the settings.
+#[derive(Clone, Copy, Default)]
+pub struct Options {
+    /// Serve whatever the setting says.
+    pub always: bool,
+    /// Instead of the port in the settings.
+    pub port: Option<u16>,
+}
+
+/// Serve the vault for as long as its device's settings say so.
+pub async fn keep_serving(vault: impl Vault, options: Options) {
+    loop {
+        let port = port(&vault, options).await;
+        let serving = async {
+            match port {
+                Some(port) => {
+                    if let Err(err) = serve(&vault, port).await {
+                        log::error!("[api] the local API stopped: {err}");
+                    }
+                    tokio::time::sleep(RETRY).await;
+                }
+                None => {
+                    if let Ok(at) = vault.directories() {
+                        endpoint::clear(&at.vault);
+                    }
+                    std::future::pending().await
+                }
+            }
+        };
+        let changed = async {
+            loop {
+                API_SETTINGS.notified().await;
+                if self::port(&vault, options).await != port {
+                    return;
+                }
+            }
+        };
+        tokio::select! {
+            () = serving => {}
+            () = changed => {}
+        }
+    }
+}
+
+/// The port the API belongs on, `None` while it is off.
+async fn port(vault: &impl Vault, options: Options) -> Option<u16> {
+    if let (true, Some(port)) = (options.always, options.port) {
+        return Some(port);
+    }
+    let vault = vault.clone();
+    let settings = tokio::task::spawn_blocking(move || {
+        let at = vault.directories()?;
+        ui_settings::access(&at.root, &at.vault, None)
+    })
+    .await
+    .ok()?
+    .map_err(|err| log::warn!("[api] could not read the settings: {err}"))
+    .ok()?;
+    let on = settings.value("api.enabled") == Some(&json!(true));
+    (on || options.always).then(|| options.port.unwrap_or_else(|| settings_port(&settings)))
+}
+
+pub fn settings_port(settings: &ui_settings::Snapshot) -> u16 {
+    settings
+        .value("api.port")
+        .and_then(Value::as_u64)
+        .and_then(|port| u16::try_from(port).ok())
+        .filter(|port| *port > 0)
+        .unwrap_or(DEFAULT_PORT)
+}
+
+/// False once serving has stopped. A connection that stays open outlives the
+/// server it came to.
+#[derive(Clone)]
+struct Running(Arc<AtomicBool>);
+
+struct StopOnDrop(Running);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0 .0.store(false, Ordering::Release);
+    }
+}
+
+impl Running {
+    fn check(&self) -> AppResult<()> {
+        if self.0.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        Err(unavailable("the local API was turned off"))
+    }
+}
+
+fn unavailable(message: &str) -> AppError {
+    AppError::Refused {
+        reason: REASON_UNAVAILABLE,
+        message: message.into(),
+    }
+}
+
+struct Served<V> {
+    vault: V,
+    vault_id: String,
+    root: PathBuf,
+    /// Of the secret in the endpoint's record.
+    secret_hash: [u8; 32],
+    own_edits: Arc<notes::OwnEdits>,
+    running: Running,
+}
+
+/// The vault's own server, on whatever port is free.
+struct Server<V> {
+    listener: TcpListener,
+    served: Arc<Served<V>>,
+    _published: endpoint::Published,
+    _stop: StopOnDrop,
+}
+
+impl<V: Vault> Server<V> {
+    async fn open(vault: &V) -> AppResult<Self> {
+        let at = vault.directories()?;
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        let published = endpoint::Published::new(&at.vault, listener.local_addr()?.port())?;
+        let running = Running(Arc::new(AtomicBool::new(true)));
+        Ok(Self {
+            listener,
+            served: Arc::new(Served {
+                vault: vault.clone(),
+                vault_id: at.vault_id,
+                root: at.root,
+                secret_hash: Sha256::digest(&published.endpoint.secret).into(),
+                own_edits: Arc::default(),
+                running: running.clone(),
+            }),
+            _published: published,
+            _stop: StopOnDrop(running),
+        })
+    }
+
+    async fn run(self) -> AppResult<()> {
+        let app = Router::new()
+            .fallback(receive)
+            .layer(DefaultBodyLimit::max(MAX_BODY))
+            .with_state(self.served);
+        Ok(axum::serve(self.listener, app).await?)
+    }
+}
+
+async fn serve(vault: &impl Vault, port: u16) -> AppResult<()> {
+    let server = Server::open(vault).await?;
+    let gateway = Gateway::new(&server.served.root, server.served.running.clone())?;
+    tokio::select! {
+        ended = server.run() => ended,
+        ended = gateway.keep_open(port) => ended,
+    }
+}
+
+async fn receive<V: Vault>(
+    State(served): State<Arc<Served<V>>>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Result<Bytes, BytesRejection>,
+) -> Response {
+    match served.receive(method, uri, headers, body).await {
+        Ok((status, body)) => (status, Json(body)).into_response(),
+        Err(err) => failure(&err),
+    }
+}
+
+impl<V: Vault> Served<V> {
+    async fn receive(
+        &self,
+        method: Method,
+        uri: Uri,
+        headers: HeaderMap,
+        body: Result<Bytes, BytesRejection>,
+    ) -> AppResult<(StatusCode, Value)> {
+        self.running.check()?;
+        from_this_machine(&headers)?;
+        let secret = bearer(&headers)?;
+        let body = read_body(body)?;
+        if uri.path() == "/admin" {
+            if <[u8; 32]>::from(Sha256::digest(secret)) != self.secret_hash {
+                return Err(no_token());
+            }
+            let request = serde_json::from_slice(&body)
+                .map_err(|_| AppError::InvalidArg("this program is of another version".into()))?;
+            let answer = admin::run(&self.vault, request).await?;
+            return Ok((StatusCode::OK, answer));
+        }
+
+        let token = api_tokens::find(&self.root, secret)?;
+        if token.vault_id != self.vault_id {
+            return Err(no_token());
+        }
+        if self.vault.is_importing() {
+            return Err(unavailable("the vault is importing notes; try again later"));
+        }
+        let job = self
+            .vault
+            .jobs()
+            .enter()
+            .map_err(|_| unavailable("the vault is closing"))?;
+        // Reads do not wait for the changes the windows make.
+        let turn = match method {
+            Method::GET => None,
+            _ => Some(crate::db::turn().await),
+        };
+        let vault = self.vault.clone();
+        let (root, own) = (self.root.clone(), self.own_edits.clone());
+        let answer = tokio::task::spawn_blocking(move || {
+            let _held = (job, turn);
+            if let Err(err) = api_tokens::used(&root, &token) {
+                log::warn!("[api] could not keep when a token was used: {err}");
+            }
+            let call = notes::Call {
+                method: &method,
+                uri: &uri,
+                body: &body,
+            };
+            vault
+                .db()
+                .with_conn_mut(|conn| notes::answer(conn, &token, &own, &call))
+        })
+        .await
+        .map_err(|err| AppError::InvalidArg(format!("API task: {err}")))??;
+        if let Some(edited) = &answer.edited {
+            self.vault.tell(News::Edited(edited));
+        }
+        Ok((answer.status, answer.body))
+    }
+}
+
+fn no_token() -> AppError {
+    AppError::Refused {
+        reason: api_tokens::REASON_UNKNOWN,
+        message: "this API token is not known here; it may have been revoked".into(),
+    }
+}
+
+fn bearer(headers: &HeaderMap) -> AppResult<&str> {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .map(str::trim)
+        .ok_or_else(|| AppError::Refused {
+            reason: REASON_NO_TOKEN,
+            message: "send an API token as `Authorization: Bearer <token>`".into(),
+        })
+}
+
+/// A web page can make a browser call this machine. It names its origin, or,
+/// with a name that points here, a host that is not ours. Browser extensions
+/// may call, with a token like everyone.
+fn from_this_machine(headers: &HeaderMap) -> AppResult<()> {
+    let text = |name| headers.get(name).map(|value| value.to_str().unwrap_or("?"));
+    let host = text(header::HOST).unwrap_or_default();
+    let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
+    let from_page =
+        text(header::ORIGIN).is_some_and(|origin| origin == "null" || origin.starts_with("http"));
+    if from_page || !matches!(name, "127.0.0.1" | "localhost") {
+        return Err(AppError::Refused {
+            reason: REASON_FOREIGN,
+            message: "the local API answers programs on this machine, not web pages".into(),
+        });
+    }
+    Ok(())
+}
+
+fn read_body(body: Result<Bytes, BytesRejection>) -> AppResult<Bytes> {
+    body.map_err(|err| {
+        if err.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            AppError::Refused {
+                reason: REASON_TOO_LARGE,
+                message: "a request can hold at most 5 MB".into(),
+            }
+        } else {
+            AppError::InvalidArg(err.body_text())
+        }
+    })
+}
+
+fn failure(err: &AppError) -> Response {
+    let (status, reason, message) = match err {
+        AppError::Refused { reason, message } => {
+            let status = match *reason {
+                REASON_NO_TOKEN | api_tokens::REASON_UNKNOWN | api_tokens::REASON_EXPIRED => {
+                    StatusCode::UNAUTHORIZED
+                }
+                notes::REASON_PERMISSION | notes::REASON_READ_ONLY | REASON_FOREIGN => {
+                    StatusCode::FORBIDDEN
+                }
+                REASON_UNAVAILABLE | gateway::REASON_VAULT_CLOSED => {
+                    StatusCode::SERVICE_UNAVAILABLE
+                }
+                REASON_TOO_LARGE => StatusCode::PAYLOAD_TOO_LARGE,
+                _ => StatusCode::CONFLICT,
+            };
+            (status, *reason, message.clone())
+        }
+        AppError::ServerRefused { reason, message } | AppError::OverLimit { reason, message } => {
+            (StatusCode::CONFLICT, reason.as_str(), message.clone())
+        }
+        AppError::NotFound(message) => (StatusCode::NOT_FOUND, "not_found", message.clone()),
+        AppError::InvalidArg(message) => (StatusCode::BAD_REQUEST, "invalid", message.clone()),
+        AppError::Io(_) | AppError::Db(_) => {
+            log::error!("[api] {err}");
+            let message = "the vault could not be read or written; the log says why";
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+                message.to_string(),
+            )
+        }
+    };
+    let body = json!({ "error": { "reason": reason, "message": message } });
+    (status, Json(body)).into_response()
+}
+
+#[cfg(test)]
+mod tests;

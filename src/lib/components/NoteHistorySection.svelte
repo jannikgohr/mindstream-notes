@@ -152,19 +152,20 @@
     void refresh();
   });
 
-  // A pull records what it changed as a version of its own.
+  // A pull records what it changed as a version of its own, and the local
+  // API what it writes over.
   $effect(() => {
-    let stopped = false;
-    let unlisten: (() => void) | undefined;
-    void listen(TauriEventName.SyncCompleted, (payload) => {
-      if (payload.notes_pulled_ids.includes(noteId)) void refresh();
-    }).then((stop) => {
-      if (stopped) stop();
-      else unlisten = stop;
-    });
+    const changed = (ids: string[]) => {
+      if (ids.includes(noteId)) void refresh();
+    };
+    const listening = [
+      listen(TauriEventName.SyncCompleted, (sync) =>
+        changed(sync.notes_pulled_ids)
+      ),
+      listen(TauriEventName.ApiChanged, changed)
+    ];
     return () => {
-      stopped = true;
-      unlisten?.();
+      for (const one of listening) void one.then((stop) => stop());
     };
   });
 

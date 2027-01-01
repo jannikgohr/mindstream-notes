@@ -154,3 +154,47 @@ pub fn settings(value: &Value) -> String {
         .collect();
     lines.join("\n")
 }
+
+/// Milliseconds since the epoch, as `2027-01-31 09:30 UTC`.
+fn time(ms: &Value) -> Option<String> {
+    let text = mindstream_storage_core::time::to_rfc3339(ms.as_i64()?);
+    Some(format!("{} UTC", text.get(..16)?.replace('T', " ")))
+}
+
+fn token(token: &Value) -> String {
+    let names = |value: &Value, name: fn(&Value) -> &str| {
+        let list = value.as_array().into_iter().flatten().map(name);
+        list.collect::<Vec<_>>().join(", ")
+    };
+    let folders = match &token["folders"] {
+        Value::Null => "the whole vault".into(),
+        folders => names(folders, |folder| text(folder, "name")),
+    };
+    format!(
+        "{}  {}\n  Vault:     {}\n  Folders:   {folders}\n  May:       {}\n  Created:   {}\n  Last used: {}\n  Expires:   {}",
+        text(token, "id"),
+        text(token, "name"),
+        token["vault"].as_str().unwrap_or_else(|| text(token, "vault_id")),
+        names(&token["permissions"], |name| name.as_str().unwrap_or_default()),
+        time(&token["created"]).unwrap_or_default(),
+        time(&token["last_used"]).unwrap_or_else(|| "never".into()),
+        time(&token["expires"]).unwrap_or_else(|| "never".into()),
+    )
+}
+
+pub fn tokens(value: &Value) -> String {
+    let all: Vec<_> = list(value, "tokens").iter().map(token).collect();
+    if all.is_empty() {
+        return "No tokens.".into();
+    }
+    all.join("\n\n")
+}
+
+/// The token alone on standard output's last line, ready to copy.
+pub fn new_token(value: &Value) -> String {
+    format!(
+        "{}\n\nThe token, shown only now:\n\n{}",
+        token(&value["token"]),
+        text(value, "secret")
+    )
+}

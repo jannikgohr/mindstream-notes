@@ -1,0 +1,685 @@
+//! What the local API can do, for a token and no further. A folder or note
+//! the token does not reach is answered like one that does not exist.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use axum::extract::Query;
+use axum::http::{Method, StatusCode, Uri};
+use mindstream_storage_core::collections::{self, Collection, CreateCollection};
+use mindstream_storage_core::history;
+use mindstream_storage_core::notes::{self, CreateNote, NoteSummary, UpdateNote};
+use mindstream_storage_core::search::{self, SearchFilters, MAX_HITS};
+use mindstream_storage_core::serde_helpers::double_option;
+use mindstream_storage_core::spaces;
+use mindstream_storage_core::yrs_doc::folio;
+use rusqlite::{named_params, Connection};
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::api_tokens::{Permission, Token};
+use crate::error::{AppError, AppResult};
+
+pub const REASON_PERMISSION: &str = "permission_missing";
+pub const REASON_READ_ONLY: &str = "read_only";
+pub const REASON_NOT_EDITABLE: &str = "not_editable";
+pub const REASON_STALE: &str = "stale_note";
+pub const REASON_TEXT_NOT_FOUND: &str = "text_not_found";
+pub const REASON_TEXT_REPEATED: &str = "text_repeated";
+
+/// A program that edits a note many times in a row keeps one version in this
+/// time, or it would push the user's own versions out of the note's history.
+const VERSION_GAP: Duration = Duration::from_secs(600);
+
+pub struct Call<'a> {
+    pub method: &'a Method,
+    pub uri: &'a Uri,
+    pub body: &'a [u8],
+}
+
+pub struct Answer {
+    pub status: StatusCode,
+    pub body: Value,
+    /// The call changed something. These notes have other content than before.
+    pub edited: Option<Vec<String>>,
+}
+
+impl Answer {
+    fn read(body: Value) -> Self {
+        Self {
+            status: StatusCode::OK,
+            body,
+            edited: None,
+        }
+    }
+
+    fn changed(status: StatusCode, body: Value, notes: Vec<String>) -> Self {
+        Self {
+            status,
+            body,
+            edited: Some(notes),
+        }
+    }
+}
+
+/// The notes that were last changed through the API: the revision that made,
+/// and when a version was last kept.
+#[derive(Default)]
+pub struct OwnEdits(Mutex<HashMap<String, (i64, Instant)>>);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListQuery {
+    folder_id: Option<String>,
+    tag: Option<String>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SearchQuery {
+    q: String,
+    folder_id: Option<String>,
+    tag: Option<String>,
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewFolder {
+    name: String,
+    parent_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewNote {
+    title: Option<String>,
+    body: Option<String>,
+    folder_id: Option<String>,
+    #[serde(default)]
+    tags: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TextEdit {
+    old: String,
+    new: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Change {
+    title: Option<String>,
+    body: Option<String>,
+    revision: Option<i64>,
+    #[serde(default)]
+    edits: Vec<TextEdit>,
+    append: Option<String>,
+    tags: Option<Vec<String>>,
+    /// `null` is the top of the vault.
+    #[serde(default, deserialize_with = "double_option")]
+    folder_id: Option<Option<String>>,
+}
+
+/// Every route of the API.
+pub fn answer(
+    conn: &mut Connection,
+    token: &Token,
+    own: &OwnEdits,
+    call: &Call,
+) -> AppResult<Answer> {
+    use Permission::{Read, Trash, Write};
+    let path: Vec<&str> = call.uri.path().trim_matches('/').split('/').collect();
+    let needs = |permissions: &[Permission]| {
+        for permission in permissions {
+            if !token.may(*permission) {
+                return refused(
+                    REASON_PERMISSION,
+                    format!("this token lacks the permission {}", json!(permission)),
+                );
+            }
+        }
+        Ok(())
+    };
+    match (call.method, &path[..]) {
+        (&Method::GET, ["v1"]) => {
+            let reach = Reach::of(conn, token)?;
+            let tops = reach.folders.iter().filter(|f| reach.parent(f).is_none());
+            Ok(Answer::read(json!({
+                "token": {
+                    "name": token.name,
+                    "permissions": token.permissions,
+                    "expires": token.expires.map(mindstream_storage_core::time::to_rfc3339),
+                },
+                "whole_vault": reach.whole_vault,
+                "folders": tops.map(|f| reach.folder(f)).collect::<Vec<_>>(),
+            })))
+        }
+        (&Method::GET, ["v1", "folders"]) => {
+            needs(&[Read])?;
+            let reach = Reach::of(conn, token)?;
+            let folders: Vec<_> = reach.folders.iter().map(|f| reach.folder(f)).collect();
+            Ok(Answer::read(json!({ "folders": folders })))
+        }
+        (&Method::POST, ["v1", "folders"]) => {
+            needs(&[Write])?;
+            create_folder(conn, &Reach::of(conn, token)?, parse(call.body)?)
+        }
+        (&Method::GET, ["v1", "notes"]) => {
+            needs(&[Read])?;
+            list(conn, &Reach::of(conn, token)?, query(call.uri)?)
+        }
+        (&Method::POST, ["v1", "notes"]) => {
+            needs(&[Write])?;
+            create(conn, &Reach::of(conn, token)?, parse(call.body)?)
+        }
+        (&Method::GET, ["v1", "notes", id]) => {
+            needs(&[Read])?;
+            let reach = Reach::of(conn, token)?;
+            reach.note(conn, id)?;
+            let note = notes::load(conn, id)?;
+            let mut body = reach.summary(&note.summary);
+            body["body"] = json!(note.body);
+            body["revision"] = json!(note.revision);
+            Ok(Answer::read(body))
+        }
+        (&Method::PATCH, ["v1", "notes", id]) => {
+            needs(&[Read, Write])?;
+            let reach = Reach::of(conn, token)?;
+            change(conn, &reach, own, id, parse(call.body)?)
+        }
+        (&Method::DELETE, ["v1", "notes", id]) => {
+            needs(&[Trash])?;
+            let reach = Reach::of(conn, token)?;
+            reach.writable(&reach.note(conn, id)?.space_id)?;
+            notes::trash(conn, id)?;
+            Ok(Answer::changed(
+                StatusCode::OK,
+                json!({ "id": id, "trashed": true }),
+                vec![],
+            ))
+        }
+        (&Method::GET, ["v1", "search"]) => {
+            needs(&[Read])?;
+            find(conn, &Reach::of(conn, token)?, query(call.uri)?)
+        }
+        _ => Err(AppError::NotFound(format!(
+            "the API has no {} {}",
+            call.method,
+            call.uri.path()
+        ))),
+    }
+}
+
+fn refused<T>(reason: &'static str, message: impl Into<String>) -> AppResult<T> {
+    Err(AppError::Refused {
+        reason,
+        message: message.into(),
+    })
+}
+
+fn invalid<T>(message: impl Into<String>) -> AppResult<T> {
+    Err(AppError::InvalidArg(message.into()))
+}
+
+fn parse<T: DeserializeOwned>(body: &[u8]) -> AppResult<T> {
+    serde_json::from_slice(body).or_else(|err| invalid(format!("the request body: {err}")))
+}
+
+fn query<T: DeserializeOwned>(uri: &Uri) -> AppResult<T> {
+    match Query::try_from_uri(uri) {
+        Ok(Query(query)) => Ok(query),
+        Err(err) => invalid(err.body_text()),
+    }
+}
+
+/// The part of the vault a token reaches. What is in the trash is not in it.
+struct Reach {
+    whole_vault: bool,
+    /// A folder comes after the one it is in.
+    folders: Vec<Collection>,
+    /// From the topmost folder in reach on, by folder ID.
+    paths: HashMap<String, String>,
+    read_only_spaces: HashSet<String>,
+}
+
+impl Reach {
+    fn of(conn: &Connection, token: &Token) -> AppResult<Self> {
+        let mut inside: HashMap<Option<String>, Vec<Collection>> = HashMap::new();
+        for folder in collections::list(conn)? {
+            let parent = folder.parent_collection_id.clone();
+            inside.entry(parent).or_default().push(folder);
+        }
+        let named: Option<HashSet<&str>> = token
+            .folders
+            .as_ref()
+            .map(|folders| folders.iter().map(|folder| folder.id.as_str()).collect());
+        let sql = format!(
+            "SELECT id FROM spaces WHERE {}",
+            spaces::read_only_sql("spaces.id")
+        );
+        let mut reach = Self {
+            whole_vault: named.is_none(),
+            folders: Vec::new(),
+            paths: HashMap::new(),
+            read_only_spaces: conn
+                .prepare(&sql)?
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?,
+        };
+        let mut next: Vec<(Collection, Option<String>)> = Vec::new();
+        let mut enter = |parent: Option<String>, path: Option<String>, next: &mut Vec<_>| {
+            let folders = inside.remove(&parent).unwrap_or_default();
+            next.extend(folders.into_iter().rev().map(|f| (f, path.clone())));
+        };
+        enter(None, None, &mut next);
+        while let Some((folder, above)) = next.pop() {
+            if folder.trashed {
+                continue;
+            }
+            let path = match (above, &named) {
+                (Some(above), _) => Some(format!("{above}/{}", folder.name)),
+                (None, None) => Some(folder.name.clone()),
+                (None, Some(named)) => named
+                    .contains(folder.id.as_str())
+                    .then(|| folder.name.clone()),
+            };
+            enter(Some(folder.id.clone()), path.clone(), &mut next);
+            if let Some(path) = path {
+                reach.paths.insert(folder.id.clone(), path);
+                reach.folders.push(folder);
+            }
+        }
+        Ok(reach)
+    }
+
+    fn holds(&self, folder: Option<&str>) -> bool {
+        folder.map_or(self.whole_vault, |id| self.paths.contains_key(id))
+    }
+
+    fn parent<'a>(&self, folder: &'a Collection) -> Option<&'a str> {
+        let parent = folder.parent_collection_id.as_deref();
+        parent.filter(|id| self.paths.contains_key(*id))
+    }
+
+    fn folder(&self, folder: &Collection) -> Value {
+        json!({
+            "id": folder.id,
+            "name": folder.name,
+            "path": self.paths[&folder.id],
+            "parent_id": self.parent(folder),
+            "can_write": !self.read_only_spaces.contains(&folder.space_id),
+        })
+    }
+
+    fn folder_by_id(&self, id: &str) -> AppResult<&Collection> {
+        let found = self.folders.iter().find(|folder| folder.id == id);
+        found.ok_or_else(|| AppError::NotFound(format!("there is no folder {id}")))
+    }
+
+    fn note(&self, conn: &Connection, id: &str) -> AppResult<NoteSummary> {
+        match notes::summary(conn, id) {
+            Ok(note) if !note.trashed && self.holds(note.parent_collection_id.as_deref()) => {
+                Ok(note)
+            }
+            Ok(_) | Err(AppError::NotFound(_)) => {
+                Err(AppError::NotFound(format!("there is no note {id}")))
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    fn summary(&self, note: &NoteSummary) -> Value {
+        let folder = note.parent_collection_id.as_ref();
+        json!({
+            "id": note.id,
+            "title": note.title,
+            "kind": note.note_kind,
+            "folder_id": folder,
+            "folder": folder.and_then(|id| self.paths.get(id)),
+            "tags": note.tags,
+            "created": note.created,
+            "modified": note.modified,
+            "editable": note.folio && !self.read_only_spaces.contains(&note.space_id),
+        })
+    }
+
+    fn writable(&self, space: &str) -> AppResult<()> {
+        if self.read_only_spaces.contains(space) {
+            return refused(
+                REASON_READ_ONLY,
+                "the folder is shared with this account to view only",
+            );
+        }
+        Ok(())
+    }
+
+    /// The folder something new goes to: the one named, or the only one a
+    /// token is for. `None` is the top of the vault.
+    fn target(&self, wanted: Option<&str>) -> AppResult<Option<String>> {
+        let folder = match wanted {
+            Some(id) => self.folder_by_id(id)?,
+            None if self.whole_vault => return Ok(None),
+            None => {
+                let mut tops = self.folders.iter().filter(|f| self.parent(f).is_none());
+                match (tops.next(), tops.next()) {
+                    (Some(only), None) => only,
+                    (None, _) => {
+                        return Err(AppError::NotFound(
+                            "the folders of this token are not in the vault, or in its trash"
+                                .into(),
+                        ))
+                    }
+                    _ => return invalid("name a folder, as this token is for more than one"),
+                }
+            }
+        };
+        self.writable(&folder.space_id)?;
+        Ok(Some(folder.id.clone()))
+    }
+
+    /// What a list or a search looks through: the folder named and all in
+    /// it, or everything in reach. `None` is the whole vault.
+    fn within(&self, folder: Option<&str>) -> AppResult<Option<Vec<String>>> {
+        let Some(top) = folder else {
+            let all = || self.folders.iter().map(|f| f.id.clone()).collect();
+            return Ok((!self.whole_vault).then(all));
+        };
+        let mut found = HashSet::from([self.folder_by_id(top)?.id.as_str()]);
+        for folder in &self.folders {
+            let parent = folder.parent_collection_id.as_deref();
+            if parent.is_some_and(|id| found.contains(id)) {
+                found.insert(&folder.id);
+            }
+        }
+        Ok(Some(found.into_iter().map(String::from).collect()))
+    }
+}
+
+fn create_folder(conn: &Connection, reach: &Reach, new: NewFolder) -> AppResult<Answer> {
+    let name = title(&new.name)?;
+    let parent_collection_id = reach.target(new.parent_id.as_deref())?;
+    let above = parent_collection_id
+        .as_ref()
+        .and_then(|id| reach.paths.get(id));
+    let path = above.map_or_else(|| name.clone(), |above| format!("{above}/{name}"));
+    let input = CreateCollection {
+        name,
+        parent_collection_id: parent_collection_id.clone(),
+    };
+    let folder = collections::create(conn, input)?;
+    let body = json!({
+        "id": folder.id,
+        "name": folder.name,
+        "path": path,
+        "parent_id": parent_collection_id,
+        "can_write": true,
+    });
+    Ok(Answer::changed(StatusCode::CREATED, body, vec![]))
+}
+
+fn list(conn: &Connection, reach: &Reach, query: ListQuery) -> AppResult<Answer> {
+    let within = reach.within(query.folder_id.as_deref())?;
+    let limit = query.limit.unwrap_or(50).clamp(1, MAX_HITS);
+    let offset = query.offset.unwrap_or(0);
+    // A note at the top of the vault, or in a folder that is not in the trash.
+    let folders = within.unwrap_or_else(|| reach.paths.keys().cloned().collect());
+    let at_top = reach.whole_vault && query.folder_id.is_none();
+    let mut ids: Vec<String> = conn
+        .prepare(
+            "SELECT n.id FROM notes n
+              WHERE n.trashed_at IS NULL
+                AND (n.parent_collection_id IN (SELECT value FROM json_each(:folders))
+                     OR (:at_top AND n.parent_collection_id IS NULL))
+                AND (:tag IS NULL OR EXISTS (
+                    SELECT 1 FROM note_tags t WHERE t.note_id = n.id
+                       AND (t.tag = :tag OR substr(t.tag, 1, length(:tag) + 1) = :tag || '/')))
+              ORDER BY n.modified DESC, n.id LIMIT :limit OFFSET :offset",
+        )?
+        .query_map(
+            named_params! {
+                ":folders": json!(folders).to_string(),
+                ":at_top": at_top,
+                ":tag": query.tag,
+                ":limit": (limit + 1) as i64,
+                ":offset": i64::try_from(offset).unwrap_or(i64::MAX),
+            },
+            |row| row.get(0),
+        )?
+        .collect::<rusqlite::Result<_>>()?;
+    let more = ids.len() > limit;
+    ids.truncate(limit);
+    let mut found = Vec::new();
+    for id in &ids {
+        found.push(reach.summary(&notes::summary(conn, id)?));
+    }
+    Ok(Answer::read(json!({
+        "notes": found,
+        "next_offset": more.then(|| offset + limit),
+    })))
+}
+
+fn find(conn: &Connection, reach: &Reach, query: SearchQuery) -> AppResult<Answer> {
+    let filters = SearchFilters {
+        tags: query.tag.into_iter().collect(),
+        folders: reach.within(query.folder_id.as_deref())?,
+        ..Default::default()
+    };
+    let limit = query.limit.unwrap_or(20).clamp(1, MAX_HITS);
+    let hits = search::search(conn, &query.q, &filters)?;
+    let found: Vec<_> = hits
+        .iter()
+        .take(limit)
+        .map(|hit| {
+            let mut note = reach.summary(&hit.note);
+            note["snippet"] = json!(hit.snippet);
+            note
+        })
+        .collect();
+    Ok(Answer::read(json!({
+        "notes": found,
+        "more": hits.len() > limit,
+    })))
+}
+
+fn title(text: &str) -> AppResult<String> {
+    // A line break would show in no place that draws a title.
+    let title = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if title.is_empty() {
+        return invalid("the title or name is empty");
+    }
+    Ok(title)
+}
+
+fn tags(wanted: &[String]) -> Vec<String> {
+    let mut tags: Vec<String> = Vec::new();
+    for tag in wanted {
+        let tag = tag.trim().trim_start_matches('#').to_string();
+        if !tag.is_empty() && !tags.contains(&tag) {
+            tags.push(tag);
+        }
+    }
+    tags
+}
+
+fn changed_note(
+    conn: &Connection,
+    reach: &Reach,
+    status: StatusCode,
+    id: &str,
+    content: bool,
+) -> AppResult<Answer> {
+    let note = notes::load(conn, id)?;
+    let mut body = reach.summary(&note.summary);
+    body["revision"] = json!(note.revision);
+    let edited = content.then(|| id.to_string()).into_iter().collect();
+    Ok(Answer::changed(status, body, edited))
+}
+
+fn create(conn: &Connection, reach: &Reach, new: NewNote) -> AppResult<Answer> {
+    let parent_collection_id = reach.target(new.folder_id.as_deref())?;
+    // As the editor writes it, so that the first text edit finds what a read
+    // shows.
+    let body = new.body.unwrap_or_default();
+    let body = folio::body(&folio::seed(&body)).unwrap_or(body);
+    let note = notes::create(
+        conn,
+        CreateNote {
+            title: new.title.as_deref().map(title).transpose()?,
+            body: Some(body),
+            parent_collection_id,
+            note_kind: None,
+            tags: tags(&new.tags),
+            plugin_data: None,
+            folio: true,
+        },
+    )?;
+    changed_note(conn, reach, StatusCode::CREATED, &note.summary.id, false)
+}
+
+fn change(
+    conn: &mut Connection,
+    reach: &Reach,
+    own: &OwnEdits,
+    id: &str,
+    change: Change,
+) -> AppResult<Answer> {
+    reach.writable(&reach.note(conn, id)?.space_id)?;
+    let folder = match &change.folder_id {
+        None => None,
+        Some(None) if !reach.whole_vault => {
+            return invalid("this token does not reach the top of the vault")
+        }
+        Some(None) => Some(None),
+        Some(Some(id)) => Some(reach.target(Some(id))?),
+    };
+    let edits_text = !change.edits.is_empty() || change.append.is_some();
+    if change.body.is_some() && edits_text {
+        return invalid("send either the whole body or edits to it");
+    }
+    let note = notes::load(conn, id)?;
+    let (mut body, mut state) = (None, None);
+    if change.body.is_some() || edits_text {
+        if !note.summary.folio {
+            return refused(
+                REASON_NOT_EDITABLE,
+                if note.summary.note_kind.is_markdown() {
+                    "the note is kept for the classic editor; \
+                     convert it to a Folio note in the app to edit it here"
+                } else {
+                    "only the text of Markdown notes can be edited"
+                },
+            );
+        }
+        let text = match change.body {
+            Some(text) => {
+                ensure_latest(change.revision, note.revision)?;
+                text
+            }
+            None => edited(&note.body, &change.edits, change.append.as_deref())?,
+        };
+        let edited = folio::edit(&note.yrs_state, &text).ok_or_else(|| {
+            AppError::InvalidArg("the note's content cannot be read or takes no such text".into())
+        })?;
+        body = folio::body(&edited);
+        state = Some(edited);
+    }
+    let writes_text = state.is_some();
+    if writes_text {
+        keep_version(conn, own, id, note.revision)?;
+    }
+    let saved = notes::update(
+        conn,
+        UpdateNote {
+            id: id.into(),
+            title: change.title.as_deref().map(title).transpose()?,
+            body,
+            parent_collection_id: folder,
+            position: None,
+            tags: change.tags.as_deref().map(tags),
+            yrs_state: state,
+            base_revision: Some(note.revision),
+            payload_schema: None,
+        },
+    )?;
+    if let (true, Ok(mut own)) = (writes_text, own.0.lock()) {
+        if let Some((revision, _)) = own.get_mut(id) {
+            *revision = saved.revision;
+        }
+    }
+    changed_note(conn, reach, StatusCode::OK, id, writes_text)
+}
+
+/// A whole body replaces what its writer has read, and nothing newer.
+fn ensure_latest(read: Option<i64>, now: i64) -> AppResult<()> {
+    match read {
+        None => invalid("a whole body needs the revision of the note it was made from"),
+        Some(read) if read != now => refused(
+            REASON_STALE,
+            "the note has changed since that revision; read it again",
+        ),
+        Some(_) => Ok(()),
+    }
+}
+
+fn edited(body: &str, edits: &[TextEdit], append: Option<&str>) -> AppResult<String> {
+    let mut text = body.to_string();
+    for edit in edits {
+        if edit.old.is_empty() {
+            return invalid("an edit names no text to replace; use append to add text");
+        }
+        match text.matches(&edit.old).count() {
+            1 => text = text.replacen(&edit.old, &edit.new, 1),
+            0 => {
+                return refused(
+                    REASON_TEXT_NOT_FOUND,
+                    format!("the note does not contain {:?}", edit.old),
+                )
+            }
+            count => {
+                return refused(
+                    REASON_TEXT_REPEATED,
+                    format!(
+                        "the note contains {:?} {count} times; include more of the text around it",
+                        edit.old
+                    ),
+                )
+            }
+        }
+    }
+    if let Some(append) = append {
+        let above = text.trim_end_matches('\n');
+        text = match above {
+            "" => append.to_string(),
+            above => format!("{above}\n\n{append}"),
+        };
+    }
+    Ok(text)
+}
+
+/// Keep the note as it is in its history, before the API writes over what
+/// somebody else wrote.
+fn keep_version(conn: &Connection, own: &OwnEdits, id: &str, revision: i64) -> AppResult<()> {
+    let Ok(mut own) = own.0.lock() else {
+        return invalid("the API's list of edits is broken; restart the program");
+    };
+    own.retain(|_, (_, kept)| kept.elapsed() < VERSION_GAP);
+    if own.get(id).is_some_and(|(last, _)| *last == revision) {
+        return Ok(());
+    }
+    let (kind, snapshot) = history::current_note_snapshot(conn, id)?;
+    if !snapshot.trim().is_empty() {
+        history::capture(conn, id, kind, "edited", None, &snapshot)?;
+    }
+    own.insert(id.into(), (revision, Instant::now()));
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "notes_tests.rs"]
+mod tests;

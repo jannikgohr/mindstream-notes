@@ -583,6 +583,7 @@
   let editorListener: EditorListener | null = $state(null);
   let unregisterHistory: (() => void) | null = null;
   let unsubSync: (() => void) | null = null;
+  let unsubApi: (() => void) | null = null;
   let unsubSession: (() => void) | null = null;
   let unsubChecks: (() => void) | null = null;
 
@@ -737,6 +738,12 @@
         if (closed) stop();
         else unsubSync = stop;
       });
+      void listen(TauriEventName.ApiChanged, (ids) => {
+        void syncCompleted(ids, []);
+      }).then((stop) => {
+        if (closed) stop();
+        else unsubApi = stop;
+      });
 
       lastSeenPushed = tree.notesById[noteId]?.pushed ?? false;
       await collabSession.setup();
@@ -851,6 +858,7 @@
     unregisterHistory?.();
     if (editorListener) unregisterEditor(editorListener);
     unsubSync?.();
+    unsubApi?.();
     unsubSession?.();
     unsubChecks?.();
     clearNoteStatus(noteId);

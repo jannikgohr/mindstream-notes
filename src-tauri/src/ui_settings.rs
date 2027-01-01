@@ -53,6 +53,7 @@ pub async fn initialize_ui_settings(
     })
     .await
     .map_err(|_| invalid())??;
+    mindstream_host::ui_settings::API_SETTINGS.notify_one();
     let _ = notify.emit(crate::app_events::AppEvent::UiSettingsChanged.as_str(), ());
     #[cfg(desktop)]
     crate::vault_supervisor::device_settings_changed(&notify);

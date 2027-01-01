@@ -55,6 +55,8 @@ pub enum News<'a> {
     Invitations,
     /// A sync wrote to the vault's settings.
     Settings,
+    /// The local API changed the tree, and the content of these notes.
+    Edited(&'a [String]),
 }
 
 /// Where an open vault keeps its files.
@@ -62,6 +64,7 @@ pub struct Directories {
     /// What all vaults of the device share.
     pub root: PathBuf,
     pub vault: PathBuf,
+    pub vault_id: String,
 }
 
 /// The open vault a sync is for, and who hears of it.
@@ -74,6 +77,10 @@ pub trait Vault: Clone + Send + Sync + 'static {
     fn directories(&self) -> AppResult<Directories>;
     /// An import holds the database's write lock until it ends.
     fn is_importing(&self) -> bool {
+        false
+    }
+    /// The app shows the vault, and its windows do the signing in and out.
+    fn has_windows(&self) -> bool {
         false
     }
 

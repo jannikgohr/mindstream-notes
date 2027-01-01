@@ -1,0 +1,193 @@
+use std::sync::Arc;
+
+use tokio::task::JoinHandle;
+
+use super::*;
+use crate::admin::Request;
+use crate::api_tokens::Permission;
+use crate::environment::{Environment, Kind};
+use crate::profiles;
+use crate::vault::OpenVault;
+
+/// A device on which the gateway runs by itself.
+struct Device {
+    environment: Environment,
+    port: u16,
+}
+
+impl Device {
+    async fn new() -> Self {
+        let root = std::env::temp_dir().join(format!("ms-api-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let root = std::fs::canonicalize(root).unwrap();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let running = Running(Arc::new(AtomicBool::new(true)));
+        tokio::spawn(Gateway::new(&root, running).unwrap().serve(listener));
+        Self {
+            environment: Environment {
+                kind: Kind::Test,
+                root,
+                credential_service: "disposable-service".into(),
+            },
+            port,
+        }
+    }
+
+    fn open(&self, name: &str) -> OpenVault {
+        let profile = profiles::add_profile(&self.environment.root, name).unwrap();
+        OpenVault::open(&self.environment, &profile.id).unwrap()
+    }
+
+    async fn get(&self, path: &str, token: &str) -> (StatusCode, Value) {
+        let url = format!("http://127.0.0.1:{}{path}", self.port);
+        send(reqwest::Client::new().get(url).bearer_auth(token)).await
+    }
+}
+
+async fn send(call: reqwest::RequestBuilder) -> (StatusCode, Value) {
+    let answer = call.send().await.unwrap();
+    (answer.status(), answer.json().await.unwrap())
+}
+
+async fn serve(vault: &OpenVault) -> JoinHandle<AppResult<()>> {
+    tokio::spawn(Server::open(vault).await.unwrap().run())
+}
+
+async fn token(vault: &OpenVault) -> String {
+    let request = Request::CreateToken {
+        name: "Test".into(),
+        folders: None,
+        permissions: vec![Permission::Read, Permission::Write],
+        expires: None,
+    };
+    let made = admin::run(vault, request).await.unwrap();
+    made["secret"].as_str().unwrap().into()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_address_leads_to_the_vault_of_each_token() {
+    let device = Device::new().await;
+    let (a, b) = (device.open("A"), device.open("B"));
+    let (for_a, for_b) = (token(&a).await, token(&b).await);
+    let serving_a = serve(&a).await;
+    let serving_b = serve(&b).await;
+
+    let url = format!("http://127.0.0.1:{}/v1/notes", device.port);
+    let note = json!({ "title": "For B", "body": "text" });
+    let client = reqwest::Client::new();
+    let (status, made) = send(client.post(&url).bearer_auth(&for_b).json(&note)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let titles = |found: &Value| found["notes"].as_array().unwrap().len();
+    assert_eq!(titles(&device.get("/v1/notes", &for_a).await.1), 0);
+    assert_eq!(titles(&device.get("/v1/notes", &for_b).await.1), 1);
+    let path = format!("/v1/notes/{}", made["id"].as_str().unwrap());
+    let (status, answer) = device.get(&path, &for_a).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(answer["error"]["reason"], json!("not_found"));
+
+    // B's own server refuses A's token too.
+    let directory = b.directories().unwrap().vault;
+    let endpoint = endpoint::of(&directory).unwrap().unwrap();
+    let direct = format!("http://127.0.0.1:{}/v1/notes", endpoint.port);
+    let (status, _) = send(client.get(direct).bearer_auth(&for_a)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let used = api_tokens::list(&device.environment.root).unwrap();
+    assert!(used.iter().all(|token| token.last_used.is_some()));
+
+    // B closes. Its token stays good, and A answers that B is not open.
+    serving_b.abort();
+    let _ = serving_b.await;
+    assert!(endpoint::of(&directory).unwrap().is_none());
+    let (status, answer) = device.get("/v1/notes", &for_b).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(answer["error"]["reason"], json!("vault_not_open"));
+    serving_a.abort();
+    std::fs::remove_dir_all(&device.environment.root).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn web_pages_and_strangers_are_turned_away() {
+    let device = Device::new().await;
+    let vault = device.open("A");
+    let secret = token(&vault).await;
+    let serving = serve(&vault).await;
+    assert!(gateway::answers(device.port).await);
+    let client = reqwest::Client::new();
+    let url = format!("http://127.0.0.1:{}/v1/notes", device.port);
+    let call = || client.get(&url).bearer_auth(&secret);
+
+    assert_eq!(send(call()).await.0, StatusCode::OK);
+    let extension = call().header("origin", "chrome-extension://abc");
+    assert_eq!(send(extension).await.0, StatusCode::OK);
+    for (name, value) in [
+        ("origin", "https://example.com"),
+        ("origin", "null"),
+        ("host", "example.com"),
+        ("host", "127.0.0.1.example.com:3736"),
+    ] {
+        assert_eq!(
+            send(call().header(name, value)).await.0,
+            StatusCode::FORBIDDEN
+        );
+    }
+    assert_eq!(send(client.get(&url)).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        device.get("/v1", "msn_guess").await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let large = client
+        .post(&url)
+        .bearer_auth(&secret)
+        .body(vec![b' '; MAX_BODY + 1]);
+    assert_eq!(send(large).await.0, StatusCode::PAYLOAD_TOO_LARGE);
+
+    // No token runs the owner's commands, by either address.
+    let endpoint = endpoint::of(&vault.directories().unwrap().vault)
+        .unwrap()
+        .unwrap();
+    for (port, refused) in [
+        (device.port, StatusCode::NOT_FOUND),
+        (endpoint.port, StatusCode::UNAUTHORIZED),
+    ] {
+        let admin = format!("http://127.0.0.1:{port}/admin");
+        let status = json!({ "command": "status" });
+        let (status, _) = send(client.post(admin).bearer_auth(&secret).json(&status)).await;
+        assert_eq!(status, refused);
+    }
+    let status = endpoint::ask(&endpoint, &Request::Status).await.unwrap();
+    assert_eq!(status["signed_in"], json!(false));
+    let refused = endpoint::ask(&endpoint, &Request::Shares)
+        .await
+        .unwrap_err();
+    assert!(matches!(refused, AppError::ServerRefused { reason, .. } if reason == "not_signed_in"));
+    serving.abort();
+    std::fs::remove_dir_all(&device.environment.root).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connection_that_stays_open_ends_with_the_server() {
+    let device = Device::new().await;
+    let vault = device.open("A");
+    let server = Server::open(&vault).await.unwrap();
+    let served = server.served.clone();
+    drop(server);
+    let refused = served
+        .receive(
+            Method::GET,
+            Uri::from_static("/v1"),
+            HeaderMap::new(),
+            Ok(Bytes::new()),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        refused,
+        AppError::Refused {
+            reason: REASON_UNAVAILABLE,
+            ..
+        }
+    ));
+    std::fs::remove_dir_all(&device.environment.root).unwrap();
+}

@@ -62,7 +62,12 @@ impl Vault for AppVault {
                 self.emit(AppEvent::SessionEnded, info);
             }
             News::Invitations => self.emit(AppEvent::InvitationsChanged, ()),
-            News::Settings => self.emit(AppEvent::UiSettingsChanged, ()),
+            News::Settings => {
+                self.emit(AppEvent::UiSettingsChanged, ());
+                #[cfg(desktop)]
+                crate::vault_supervisor::device_settings_changed(&self.0);
+            }
+            News::Edited(notes) => self.emit(AppEvent::ApiChanged, notes),
         }
     }
 
@@ -71,6 +76,7 @@ impl Vault for AppVault {
             Ok(Directories {
                 root,
                 vault: crate::paths::app_data_dir(&self.0)?,
+                vault_id: self.0.state::<crate::paths::ActiveProfile>().id.clone(),
             })
         });
         both.map_err(AppError::into_host)
@@ -80,6 +86,10 @@ impl Vault for AppVault {
         self.0
             .try_state::<crate::import::ImportState>()
             .is_some_and(|import| import.is_running())
+    }
+
+    fn has_windows(&self) -> bool {
+        true
     }
 }
 

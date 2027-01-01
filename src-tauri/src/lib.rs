@@ -57,6 +57,8 @@ pub mod import;
 #[cfg(test)]
 mod ink_pages_tests;
 #[cfg(desktop)]
+mod local_api;
+#[cfg(desktop)]
 pub mod native_menu;
 pub mod notes;
 pub mod notes_export;
@@ -594,6 +596,12 @@ pub fn run() {
                 app.handle().clone(),
             )));
 
+            #[cfg(desktop)]
+            tauri::async_runtime::spawn(mindstream_host::api::keep_serving(
+                sync::AppVault(app.handle().clone()),
+                mindstream_host::api::Options::default(),
+            ));
+
             // Trash retention sweep — same setup pattern. Starts
             // disabled until the JS settings effect hands over the
             // restored `data.trashRetentionDays` value.
@@ -801,6 +809,14 @@ pub fn run() {
                 vault_worker_ready,
                 #[cfg(not(desktop))]
                 vault_worker_failed,
+                #[cfg(desktop)]
+                local_api::list_api_tokens,
+                #[cfg(desktop)]
+                local_api::create_api_token,
+                #[cfg(desktop)]
+                local_api::revoke_api_token,
+                #[cfg(desktop)]
+                local_api::local_api_answers,
                 ui_settings::load_ui_settings,
                 theme_presets::list_theme_presets,
                 theme_presets::get_theme_appearance,

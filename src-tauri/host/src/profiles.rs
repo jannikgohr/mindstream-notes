@@ -597,6 +597,10 @@ pub fn delete(root: &Path, id: &str, active_id: &str) -> AppResult<()> {
     }
     index.profiles.retain(|p| p.id != id);
     save_locked(root, &index)?;
+    // A vault that is made later has another ID, so one left here opens nothing.
+    if let Err(err) = crate::api_tokens::forget_vault(root, id) {
+        log::warn!("[profiles] could not revoke the API tokens of vault {id}: {err}");
+    }
     // Windows cannot delete the directory while its lock handle is held.
     drop(owner);
     if dir.try_exists()? {

@@ -1843,7 +1843,48 @@
     "data.browserStorage.keep": "Ask to keep them",
     "data.browserStorage.demo": "The demo doesn't ask to keep its notes. To keep what you write here, use Back up now: the desktop and mobile apps can restore that backup.",
     "data.browserStorage.usage": "This site uses {used} MB of the {quota} MB the browser allows it.",
-    "fileTree.exporting": "Exporting {label}…"
+    "fileTree.exporting": "Exporting {label}…",
+    "api.address.checking": "Checking whether the API answers…",
+    "api.address.answers": "The API answers here, for programs on this computer only.",
+    "api.address.silent": "Nothing answers here. If this stays, another program may be using port {port}. Choose a different one.",
+    "api.permission.read": "Read and search notes",
+    "api.permission.read.short": "read",
+    "api.permission.write": "Create notes and folders. With reading, also edit notes",
+    "api.permission.write.short": "write",
+    "api.permission.trash": "Move notes to the trash",
+    "api.permission.trash.short": "trash",
+    "api.tokens.empty": "No program can use this vault yet.",
+    "api.tokens.new": "New token",
+    "api.tokens.name": "Name",
+    "api.tokens.namePlaceholder": "What will use it",
+    "api.tokens.permissions": "It may",
+    "api.tokens.folders": "Where",
+    "api.tokens.addFolder": "Add a folder…",
+    "api.tokens.searchFolders": "Search folders…",
+    "api.tokens.noFolders": "This vault has no folders yet.",
+    "api.tokens.removeFolder": "Take {folder} off the list",
+    "api.tokens.foldersExplanation": "The token reaches these folders and everything in them. It cannot see that there is anything else.",
+    "api.tokens.wholeVault": "The whole vault",
+    "api.tokens.wholeVaultExplanation": "The token reaches every note, including the folders shared with you.",
+    "api.tokens.lifetime": "Valid for",
+    "api.tokens.lifetime.30": "30 days",
+    "api.tokens.lifetime.90": "90 days",
+    "api.tokens.lifetime.365": "1 year",
+    "api.tokens.lifetime.never": "Until you revoke it",
+    "api.tokens.create": "Create token",
+    "api.tokens.cancel": "Cancel",
+    "api.tokens.created": "Created {time}",
+    "api.tokens.lastUsed": "last used {time}",
+    "api.tokens.neverUsed": "never used",
+    "api.tokens.expires": "expires {time}",
+    "api.tokens.neverExpires": "does not expire",
+    "api.tokens.expired": "Expired",
+    "api.tokens.revoke": "Revoke",
+    "api.tokens.revokeNamed": "Revoke {name}",
+    "api.tokens.revokeTitle": "Revoke the token “{name}”?",
+    "api.tokens.revokeMessage": "What uses it loses access at once. This cannot be undone.",
+    "api.tokens.revealTitle": "Your new token",
+    "api.tokens.revealExplanation": "Give it to the program that should use the API. Whoever has it can do what it allows. It won't be shown again."
   },
   "categories": {
     "account": {
@@ -1868,6 +1909,10 @@
     "data": {
       "label": "Data & Backup",
       "description": "Trash, backup, import/export."
+    },
+    "api": {
+      "label": "Local API",
+      "description": "Let other programs on this computer work with your notes."
     },
     "language": {
       "label": "Language"
@@ -1957,6 +2002,12 @@
     },
     "language.spellcheck": {
       "label": "Spelling"
+    },
+    "api.server": {
+      "label": "Access"
+    },
+    "api.tokens": {
+      "label": "Tokens"
     }
   },
   "settings": {
@@ -2241,6 +2292,20 @@
     },
     "hotkeys.preset": {
       "label": "Shortcut preset"
+    },
+    "api.enabled": {
+      "label": "Turn on the local API",
+      "description": "Programs on this computer can then use open vaults, each with a token you make for it. Nothing outside this computer can connect."
+    },
+    "api.port": {
+      "label": "Port"
+    },
+    "api.address": {
+      "label": "Address"
+    },
+    "api.tokenList": {
+      "label": "Tokens for this vault",
+      "description": "Each token is for this vault only, and for the folders you choose."
     }
   },
   "values": {

@@ -1,10 +1,12 @@
 //! A vault kept open and in sync, for as long as the program runs.
 
+use mindstream_host::api::{self, Options};
 use mindstream_host::error::{AppError, AppResult};
 use mindstream_host::sync::{feed, scheduler, Vault};
 use mindstream_host::vault::OpenVault;
 
-pub async fn run(vault: OpenVault, name: &str) -> AppResult<()> {
+/// `api` is how to serve the local API, if at all.
+pub async fn run(vault: OpenVault, name: &str, api: Option<Options>) -> AppResult<()> {
     vault.follow_sync_settings()?;
     match vault.session()?.info()? {
         Some(info) => log::info!(
@@ -14,14 +16,21 @@ pub async fn run(vault: OpenVault, name: &str) -> AppResult<()> {
         ),
         None => log::warn!("serving the vault {name:?}, which is not signed in to a sync server"),
     }
-    let tasks = [
+    let mut tasks = vec![
         tokio::spawn(scheduler::keep_syncing(vault.clone())),
         tokio::spawn(feed::keep_hearing(vault.clone())),
     ];
+    if let Some(options) = api {
+        tasks.push(tokio::spawn(api::keep_serving(vault.clone(), options)));
+    }
     told_to_stop().await?;
     log::info!("stopping");
     let closed = tokio::task::spawn_blocking(move || vault.close()).await;
-    tasks.iter().for_each(|task| task.abort());
+    for task in tasks {
+        task.abort();
+        // Its end removes the record of where the vault was served.
+        let _ = task.await;
+    }
     closed.map_err(|e| AppError::InvalidArg(format!("close: {e}")))?
 }
 
