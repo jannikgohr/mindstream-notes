@@ -76,7 +76,7 @@ async fn one_address_leads_to_the_vault_of_each_token() {
     let serving_b = serve(&b).await;
 
     let url = format!("http://127.0.0.1:{}/v1/notes", device.port);
-    let note = json!({ "title": "For B", "body": "text" });
+    let note = json!({ "title": "For B", "content": "text" });
     let client = reqwest::Client::new();
     let (status, made) = send(client.post(&url).bearer_auth(&for_b).json(&note)).await;
     assert_eq!(status, StatusCode::CREATED);
@@ -191,5 +191,83 @@ async fn a_connection_that_stays_open_ends_with_the_server() {
             ..
         }
     ));
+    std::fs::remove_dir_all(&device.environment.root).ok();
+}
+
+/// An agent's program that is given the address and a token, and nothing to
+/// start.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_gets_its_tools_over_http() {
+    let device = Device::new().await;
+    let vault = device.open("A");
+    let secret = token(&vault).await;
+    let serving = serve(&vault).await;
+    let client = reqwest::Client::new();
+    let url = format!("http://127.0.0.1:{}/mcp", device.port);
+    let post = |body: Value| client.post(&url).bearer_auth(&secret).json(&body);
+    let message = |method: &str, params: Value| json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+
+    let opening = json!({ "protocolVersion": "2025-11-25", "capabilities": {} });
+    let (status, opened) = send(post(message("initialize", opening))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(opened["result"]["protocolVersion"], json!("2025-11-25"));
+    let told = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+    let told = post(told).send().await.unwrap();
+    assert_eq!(told.status(), StatusCode::ACCEPTED);
+    assert!(told.bytes().await.unwrap().is_empty());
+    let note = json!({ "name": "create_note", "arguments": { "title": "Made", "content": "x" } });
+    let (_, made) = send(post(message("tools/call", note))).await;
+    assert_eq!(made["result"]["isError"], json!(false), "{made}");
+    assert_eq!(
+        send(post(message("no/such", json!({})))).await.0,
+        StatusCode::OK
+    );
+
+    let modern = |version: &str| {
+        json!({
+            "name": "list_notes",
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": version,
+                "io.modelcontextprotocol/clientCapabilities": {},
+            },
+        })
+    };
+    let call = |method: &str, version: &str, name: &str| {
+        post(message(method, modern(version)))
+            .header("MCP-Protocol-Version", version)
+            .header("Mcp-Method", method)
+            .header("Mcp-Name", name)
+    };
+    let now = "2026-07-28";
+    let (status, listed) = send(call("tools/call", now, "list_notes")).await;
+    assert_eq!(status, StatusCode::OK);
+    let text = listed["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("Made"), "{text}");
+    for (call, status, code) in [
+        (call("tools/call", now, "read_note"), 400, -32020),
+        (post(message("tools/list", modern(now))), 400, -32020),
+        (call("tools/list", "2099-01-01", ""), 400, -32022),
+        (call("no/such", now, ""), 404, -32601),
+        (
+            client.post(&url).bearer_auth(&secret).body("{"),
+            400,
+            -32700,
+        ),
+    ] {
+        let (found, answer) = send(call).await;
+        assert_eq!(
+            (found.as_u16(), &answer["error"]["code"]),
+            (status, &json!(code))
+        );
+    }
+
+    let stream = client.get(&url).bearer_auth(&secret).send().await.unwrap();
+    assert_eq!(stream.status(), StatusCode::METHOD_NOT_ALLOWED);
+    let list = message("tools/list", json!({}));
+    let stranger = client.post(&url).bearer_auth("msn_guess").json(&list);
+    assert_eq!(send(stranger).await.0, StatusCode::UNAUTHORIZED);
+    let page = post(list).header("origin", "https://example.com");
+    assert_eq!(send(page).await.0, StatusCode::FORBIDDEN);
+    serving.abort();
     std::fs::remove_dir_all(&device.environment.root).ok();
 }

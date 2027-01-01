@@ -31,10 +31,11 @@ export function listApiTokens(): Promise<ApiToken[]> {
   return invokeTauri(TauriCommandName.ListApiTokens);
 }
 
-/** `secret` is the token itself. Nothing keeps it. */
+/** `secret` is the token itself. Nothing keeps it. `mcp_url` is where an AI
+ *  agent uses it. */
 export function createApiToken(
   input: NewApiToken
-): Promise<{ token: ApiToken; secret: string }> {
+): Promise<{ token: ApiToken; secret: string; mcp_url: string }> {
   return invokeTauri(TauriCommandName.CreateApiToken, { ...input });
 }
 

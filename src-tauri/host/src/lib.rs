@@ -2,6 +2,7 @@
 //! vault, its settings, the signed-in session and the sync schedule. The app
 //! adds its windows on top, the `mindstream` program runs without any.
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod admin;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod api;

@@ -1,6 +1,6 @@
 //! What only the person at the terminal knows.
 
-use std::io::{self, BufRead, IsTerminal, Write};
+use std::io::{self, BufRead, IsTerminal, Read, Write};
 
 use mindstream_host::error::{AppError, AppResult};
 
@@ -15,6 +15,13 @@ pub fn line(question: &str) -> AppResult<String> {
     let mut answer = String::new();
     io::stdin().lock().read_line(&mut answer)?;
     Ok(answer.trim_end_matches(['\r', '\n']).to_string())
+}
+
+/// All of standard input.
+pub fn everything() -> AppResult<String> {
+    let mut text = String::new();
+    io::stdin().lock().read_to_string(&mut text)?;
+    Ok(text)
 }
 
 /// From the terminal without showing it, or the first line of standard input.

@@ -7,6 +7,7 @@
    * whole point of the component: the server cannot show either a second
    * time, so a click-through here would lose it for good.
    */
+  import type { Snippet } from 'svelte';
   import { Check, Copy, Download } from '@lucide/svelte';
   import { accountSaveSecretFile } from '$lib/api/account';
   import type { SecretFile } from '$lib/api/account';
@@ -25,9 +26,11 @@
      *  such button. */
     file?: SecretFile;
     onDone: () => void;
+    /** Other ways to put the secret to use. */
+    children?: Snippet;
   }
 
-  let { title, explanation, lines, file, onDone }: Props = $props();
+  let { title, explanation, lines, file, onDone, children }: Props = $props();
 
   let stored = $state(false);
   let copied = $state(false);
@@ -119,6 +122,7 @@
       {tUi('account.reveal.saveFailed')}
     </FieldError>
   {/if}
+  {@render children?.()}
   <div>
     <Button
       type="button"

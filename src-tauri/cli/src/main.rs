@@ -5,6 +5,7 @@
 mod args;
 mod logger;
 mod mcp;
+mod notes;
 mod print;
 mod prompt;
 mod serve;
@@ -27,6 +28,8 @@ use mindstream_host::storage_locks::VaultLock;
 use mindstream_host::vault::OpenVault;
 use serde_json::{json, Value};
 
+use notes::Api;
+
 use args::{
     Account, Allow, Cli, Command, SettingsCommand, ShareCommand, TokenCommand, VaultCommand,
 };
@@ -38,7 +41,7 @@ const IDENTIFIER: &str = "com.jannikgohr.mindstream-notes";
 async fn main() -> ExitCode {
     let cli = Cli::parse();
     logger::init(cli.verbose || matches!(cli.command, Command::Serve { .. }));
-    let json = cli.json;
+    let json = cli.json();
     match run(cli).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
@@ -110,10 +113,7 @@ async fn run(cli: Cli) -> AppResult<()> {
         Command::Mcp(options) => return mcp::run(options).await,
         command => Cli { command, ..cli },
     };
-    let data = dirs::data_dir()
-        .ok_or_else(|| AppError::NotFound("this system names no place for app data".into()))?;
-    let environment = Environment::resolve(data.join(IDENTIFIER))?;
-    let json = cli.json;
+    let json = cli.json();
     let show = |value: Value, text: fn(&Value) -> String| {
         let text = if json {
             serde_json::to_string_pretty(&value).unwrap_or_default()
@@ -124,7 +124,19 @@ async fn run(cli: Cli) -> AppResult<()> {
             println!("{text}");
         }
     };
-
+    if matches!(
+        cli.command,
+        Command::Notes(_) | Command::Note { .. } | Command::Folder { .. }
+    ) {
+        if let Some(api) = Api::by_token()? {
+            let (answer, text) = notes(&api, cli.command).await?;
+            show(answer, text);
+            return Ok(());
+        }
+    }
+    let data = dirs::data_dir()
+        .ok_or_else(|| AppError::NotFound("this system names no place for app data".into()))?;
+    let environment = Environment::resolve(data.join(IDENTIFIER))?;
     if let Command::Vault { command } = cli.command {
         show(vaults(&environment, command)?, print::vaults);
         return Ok(());
@@ -135,6 +147,10 @@ async fn run(cli: Cli) -> AppResult<()> {
     let open = || Vault::reach(&environment, &profile.id);
     match cli.command {
         Command::Vault { .. } | Command::Mcp(_) => unreachable!("handled above"),
+        command @ (Command::Notes(_) | Command::Note { .. } | Command::Folder { .. }) => {
+            let (answer, text) = notes(&Api::Owner(open()?), command).await?;
+            show(answer, text);
+        }
         Command::Serve { no_api, port } => {
             let vault = OpenVault::open(&environment, &profile.id)?;
             let api = (!no_api).then_some(Options { always: true, port });
@@ -258,6 +274,14 @@ async fn run(cli: Cli) -> AppResult<()> {
         }
     }
     Ok(())
+}
+
+async fn notes(api: &Api, command: Command) -> AppResult<(Value, fn(&Value) -> String)> {
+    match command {
+        Command::Notes(command) | Command::Note { command } => api.notes(command).await,
+        Command::Folder { command } => api.folders(command).await,
+        _ => unreachable!("not about notes"),
+    }
 }
 
 /// The tokens of every vault, each with its vault's name.

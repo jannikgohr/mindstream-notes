@@ -44,14 +44,14 @@ fn an_agent_joins_the_folder_its_owner_shares() {
     let plan = parse(&plan.unwrap()[0])["notes"][0]["id"].clone();
     helper
         .tool(
-            "edit_note",
-            json!({ "id": plan, "append": "Done on Friday." }),
+            "append_to_note",
+            json!({ "id": plan, "content": "Done on Friday." }),
         )
         .unwrap();
     helper
         .tool(
             "create_note",
-            json!({ "title": "Log", "body": "Two litres." }),
+            json!({ "title": "Log", "content": "Two litres." }),
         )
         .unwrap();
     helper.close();

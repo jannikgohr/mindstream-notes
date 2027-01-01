@@ -15,6 +15,7 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::api;
 use crate::api_tokens::{self, NewToken, Permission, TokenFolder};
 use crate::error::{AppError, AppResult};
 use crate::session::{check_server, client_for, compatible_server};
@@ -63,6 +64,13 @@ pub enum Request {
         permissions: Vec<Permission>,
         /// Milliseconds since the Unix epoch.
         expires: Option<i64>,
+    },
+    /// A call to the local API, for the whole vault.
+    Notes {
+        method: String,
+        /// With the query.
+        path: String,
+        body: Value,
     },
 }
 
@@ -183,7 +191,12 @@ pub async fn run<V: Vault>(vault: &V, request: Request) -> AppResult<Value> {
                 expires,
             };
             let (token, secret) = api_tokens::create(&at.root, new)?;
-            Ok(json!({ "token": token, "secret": secret }))
+            let port = api::settings_port(&ui_settings::access(&at.root, &at.vault, None)?);
+            let mcp_url = format!("http://127.0.0.1:{port}{}", api::mcp::PATH);
+            Ok(json!({ "token": token, "secret": secret, "mcp_url": mcp_url }))
+        }
+        Request::Notes { method, path, body } => {
+            api::answer_owner(vault, &method, &path, &body).await
         }
     }
 }

@@ -1884,7 +1884,10 @@
     "api.tokens.revokeTitle": "Revoke the token “{name}”?",
     "api.tokens.revokeMessage": "What uses it loses access at once. This cannot be undone.",
     "api.tokens.revealTitle": "Your new token",
-    "api.tokens.revealExplanation": "Give it to the program that should use the API. Whoever has it can do what it allows. It won't be shown again."
+    "api.tokens.revealExplanation": "Give it to the program that should use the API. Whoever has it can do what it allows. It won't be shown again.",
+    "api.tokens.agent": "For an AI agent",
+    "api.tokens.agentExplanation": "In the agent's program, add an MCP server of the type HTTP with this address, and the token as its bearer token. If it takes a pasted entry, copy that instead. It has both in it.",
+    "api.tokens.copyEntry": "Copy the entry"
   },
   "categories": {
     "account": {

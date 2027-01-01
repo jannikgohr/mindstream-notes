@@ -91,7 +91,11 @@ describe('ApiTokens', () => {
   it('makes a token for the chosen folders and shows it once', async () => {
     create.mockImplementation(async () => {
       api.tokens = [token({})];
-      return { token: api.tokens[0], secret: 'msn_secret' };
+      return {
+        token: api.tokens[0],
+        secret: 'msn_secret',
+        mcp_url: 'http://127.0.0.1:3736/mcp'
+      };
     });
     render(ApiTokens);
     await fireEvent.click(screen.getByRole('button', { name: 'New token' }));
@@ -111,6 +115,18 @@ describe('ApiTokens', () => {
     await fireEvent.click(submit);
 
     await screen.findByText('msn_secret');
+    const write = vi.spyOn(navigator.clipboard, 'writeText');
+    await fireEvent.click(
+      screen.getByRole('button', { name: 'Copy the entry' })
+    );
+    expect(JSON.parse(write.mock.calls[0][0])).toEqual({
+      mcpServers: {
+        mindstream: {
+          url: 'http://127.0.0.1:3736/mcp',
+          headers: { Authorization: 'Bearer msn_secret' }
+        }
+      }
+    });
     expect(create).toHaveBeenCalledOnce();
     const input = create.mock.calls[0][0] as NewApiToken;
     expect(input).toMatchObject({

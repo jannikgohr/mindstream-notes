@@ -14,7 +14,8 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
-use super::{bearer, endpoint, failure, from_this_machine, read_body, Running, MAX_BODY};
+use super::client::Client;
+use super::{bearer, endpoint, failure, from_this_machine, mcp, read_body, Running, MAX_BODY};
 use crate::api_tokens;
 use crate::error::{AppError, AppResult};
 use crate::profiles;
@@ -30,6 +31,8 @@ pub(super) struct Gateway {
     /// The vault this process has open, and the port of its server.
     own: (String, u16),
     client: reqwest::Client,
+    /// Where it listens, for the calls that the agent's tools make.
+    port: u16,
     running: Running,
 }
 
@@ -39,6 +42,7 @@ impl Gateway {
             root: root.to_path_buf(),
             own,
             client: endpoint::client()?,
+            port: 0,
             running,
         })
     }
@@ -62,7 +66,8 @@ impl Gateway {
         }
     }
 
-    pub(super) async fn serve(self, listener: TcpListener) -> AppResult<()> {
+    pub(super) async fn serve(mut self, listener: TcpListener) -> AppResult<()> {
+        self.port = listener.local_addr()?.port();
         let app = Router::new()
             .fallback(hand_on)
             .layer(DefaultBodyLimit::max(MAX_BODY))
@@ -96,6 +101,12 @@ impl Gateway {
         from_this_machine(&headers)?;
         if uri.path() == "/" {
             return Ok(Json(greeting()).into_response());
+        }
+        if uri.path() == mcp::PATH {
+            let secret = bearer(&headers)?;
+            api_tokens::find(&self.root, secret)?;
+            let client = Client::new(self.port, secret.into())?;
+            return Ok(mcp::receive(client, &method, &headers, &read_body(body)?).await);
         }
         if uri.path() != "/v1" && !uri.path().starts_with("/v1/") {
             return Err(AppError::NotFound(format!("there is no {}", uri.path())));

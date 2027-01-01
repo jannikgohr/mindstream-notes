@@ -1,9 +1,9 @@
 # Giving an AI agent access to your notes
 
-An AI agent can read, search and write notes through `mindstream mcp`. It offers
-the [local API](local-api.md) as tools over the Model Context Protocol (MCP),
-which most agent programs speak. The agent reaches the folders its token is
-for and nothing else.
+An AI agent can read, search and write notes over the Model Context Protocol
+(MCP), which most agent programs speak. An open vault serves it as part of the
+[local API](local-api.md). The agent reaches the folders its token is for and
+nothing else.
 
 There are two ways to set it up. Either the agent uses a vault on your own
 computer, or it has an account of its own on another machine and you share a
@@ -12,31 +12,54 @@ folder with it.
 ## On your own computer
 
 1. In the app, turn on **Settings → Local API** and create a token for the
-   folders the agent may use.
-2. Save the token in a file that only you can read.
-3. Add `mindstream mcp` to your agent's MCP servers. Many programs take this
-   form:
+   folders the agent may use. Under the token you see the address for agents,
+   normally `http://127.0.0.1:3736/mcp`.
+2. In the agent's program, add an MCP server of the type HTTP with that address
+   and the token as its bearer token.
+
+The agent can use your notes while the vault is open.
+
+### Hermes
+
+In the dashboard, open **MCP** and choose **Add Server**:
+
+| Field          | Value                       |
+| -------------- | --------------------------- |
+| Name           | `mindstream`                |
+| Transport      | HTTP/SSE                    |
+| URL            | `http://127.0.0.1:3736/mcp` |
+| Authentication | Bearer token                |
+| Bearer token   | The token                   |
+
+Then press the button for testing the connection, which lists the tools. In
+Hermes Desktop you can paste the whole entry instead: **Copy the entry**, next
+to the address in the app, copies it.
+
+Hermes has to run on the same machine as the vault. In a container it needs the
+machine's own network, as `docker run --network host` gives it.
+
+### Programs that start their tools
+
+Some programs take a command instead of an address. For them there is
+`mindstream mcp`, from [the command line download](command-line.md):
 
 ```json
 {
   "mcpServers": {
-    "notes": {
+    "mindstream": {
       "command": "mindstream",
-      "args": [
-        "mcp",
-        "--token-file",
-        "/home/you/.config/mindstream/agent-token"
-      ]
+      "args": ["mcp", "--token-file", "/home/you/.config/mindstream/token"]
     }
   }
 }
 ```
 
-Instead of the file, the token can be in the environment variable
-`MINDSTREAM_TOKEN`. Use `--port` if the API is not on port 3736. The program
-`mindstream` comes with [the command line download](command-line.md).
+Save the token in a file that only you can read, or pass it in the environment
+variable `MINDSTREAM_TOKEN`. Use `--port` if the API is not on port 3736.
 
-The agent can use your notes while the vault is open.
+An agent that works in a terminal can also use
+[the commands for notes](command-line.md#notes-and-folders) with the same
+variable.
 
 ## With an account of its own
 
@@ -100,7 +123,7 @@ are such notes. Convert the ones of yours that it should edit.
 ## What to watch for
 
 An agent reads notes as it reads any text, and a note can contain text that tries to
-give it orders. `mindstream mcp` tells the agent to treat notes as content, but
+give it orders. Mindstream tells the agent to treat notes as content, but
 that is no guarantee. So give the agent a folder of its own instead of the
 whole vault, leave out the trash permission unless it needs it, and be careful
 with folders that other people write in.

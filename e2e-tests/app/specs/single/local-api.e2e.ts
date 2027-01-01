@@ -58,6 +58,7 @@ describe('T3 local API', function () {
     const reveal = $('[data-testid="secret-reveal-text"]');
     await reveal.waitForDisplayed();
     const token = (await reveal.getText()).trim();
+    const mcpUrl = await $('[data-testid="api-mcp-url"]').getText();
     await clickElement($('[data-testid="secret-reveal-stored"]'));
     await clickElement($('[data-testid="secret-reveal-done"]'));
     await closeSettings();
@@ -72,7 +73,7 @@ describe('T3 local API', function () {
     }
     const made = await call('POST', '/notes', {
       title: 'From outside',
-      body: 'The first line.'
+      content: 'The first line.'
     });
     expect(made.status).toBe(201);
     await clickElement(treeItem('Work'));
@@ -84,5 +85,22 @@ describe('T3 local API', function () {
     });
     expect(edited.status).toBe(200);
     await expect(byName('A line added later.')).toBeDisplayed();
+
+    // An AI agent's program, with the address the settings show.
+    const answer = await fetch(mcpUrl, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: {
+          name: 'append_to_note',
+          arguments: { id: made.body.id, content: 'From an agent.' }
+        }
+      })
+    });
+    expect((await answer.json()).result.isError).toBe(false);
+    await expect(byName('From an agent.')).toBeDisplayed();
   });
 });

@@ -225,46 +225,48 @@ fn a_note_is_made_read_and_edited() {
     let vault = Vault::new();
     let folder = vault.folder("Folder", None);
     let agent = token(Some(&[&folder]), ALL);
-    let new = json!({ "title": " A\nplan ", "body": "one\n\ntwo", "tags": ["#todo", "todo", " "] });
+    let new =
+        json!({ "title": " A\nplan ", "content": "one\n\ntwo", "tags": ["#todo", "todo", " "] });
     let made = vault.call(&agent, Method::POST, "/v1/notes", new).unwrap();
     assert_eq!(made.status, StatusCode::CREATED);
     let id = made.body["id"].as_str().unwrap();
     let path = format!("/v1/notes/{id}");
     let note = vault.get(&agent, &path);
     assert_eq!(note["title"], json!("A plan"));
-    assert_eq!(note["body"], json!("one\n\ntwo\n"));
+    assert_eq!(note["content"], json!("one\n\ntwo\n"));
     assert_eq!(note["folder"], json!("Folder"));
     assert_eq!(note["tags"], json!(["todo"]));
     assert_eq!(note["editable"], json!(true));
     assert_eq!(note["revision"], made.body["revision"]);
 
-    let edits = json!({ "edits": [{ "old": "two", "new": "2" }], "append": "three", "tags": [] });
+    let edits =
+        json!({ "edits": [{ "old_str": "two", "new_str": "2" }], "append": "three", "tags": [] });
     let edited = vault.patch(&agent, id, edits).unwrap();
     assert_eq!(edited.edited.as_deref(), Some(&[id.to_string()][..]));
     let now = vault.get(&agent, &path);
-    assert_eq!(now["body"], json!("one\n\n2\n\nthree\n"));
+    assert_eq!(now["content"], json!("one\n\n2\n\nthree\n"));
     assert_eq!(now["tags"], json!([]));
 
     let refuse = |change: Value| reason(vault.patch(&agent, id, change));
-    let edit = |old: &str| json!({ "edits": [{ "old": old, "new": "" }] });
+    let edit = |old: &str| json!({ "edits": [{ "old_str": old, "new_str": "" }] });
     assert_eq!(refuse(edit("two")), REASON_TEXT_NOT_FOUND);
     assert_eq!(refuse(edit("e")), REASON_TEXT_REPEATED);
     assert_eq!(refuse(edit("")), "invalid");
-    assert_eq!(refuse(json!({ "body": "new" })), "invalid");
+    assert_eq!(refuse(json!({ "content": "new" })), "invalid");
     assert_eq!(
-        refuse(json!({ "body": "new", "revision": note["revision"] })),
+        refuse(json!({ "content": "new", "revision": note["revision"] })),
         REASON_STALE
     );
     assert_eq!(refuse(json!({ "text": "a typo" })), "invalid");
-    assert_eq!(vault.get(&agent, &path)["body"], now["body"]);
+    assert_eq!(vault.get(&agent, &path)["content"], now["content"]);
     vault
         .patch(
             &agent,
             id,
-            json!({ "body": "new", "revision": now["revision"] }),
+            json!({ "content": "new", "revision": now["revision"] }),
         )
         .unwrap();
-    assert_eq!(vault.get(&agent, &path)["body"], json!("new\n"));
+    assert_eq!(vault.get(&agent, &path)["content"], json!("new\n"));
 
     vault
         .call(&agent, Method::DELETE, &path, Value::Null)
@@ -278,7 +280,7 @@ fn what_others_wrote_is_in_the_history_before_it_is_written_over() {
     let id = vault.note("Note", None, "mine\n", true);
     let agent = token(None, ALL);
     let edit = |old: &str, new: &str| {
-        let edits = json!({ "edits": [{ "old": old, "new": new }] });
+        let edits = json!({ "edits": [{ "old_str": old, "new_str": new }] });
         vault.patch(&agent, &id, edits).unwrap();
     };
     edit("mine", "first");

@@ -46,20 +46,20 @@ Send the token with each request, and JSON in the body:
 ```sh
 curl http://127.0.0.1:3736/v1/notes \
   -H "Authorization: Bearer $MINDSTREAM_TOKEN" \
-  -d '{ "title": "Shopping", "body": "- milk", "tags": ["home"] }'
+  -d '{ "title": "Shopping", "content": "- milk", "tags": ["home"] }'
 ```
 
-| Request                 | Needs       | What it does                                                                        |
-| ----------------------- | ----------- | ----------------------------------------------------------------------------------- |
-| `GET /v1`               | any token   | The token's name, permissions and topmost folders                                   |
-| `GET /v1/folders`       | read        | Every folder in reach, with its path                                                |
-| `POST /v1/folders`      | write       | Creates a folder from `name` and `parent_id`                                        |
-| `GET /v1/notes`         | read        | Lists notes, the last changed first. Takes `folder_id`, `tag`, `limit` and `offset` |
-| `POST /v1/notes`        | write       | Creates a note from `title`, `body`, `folder_id` and `tags`                         |
-| `GET /v1/notes/{id}`    | read        | One note with its text                                                              |
-| `PATCH /v1/notes/{id}`  | read, write | Changes a note, see below                                                           |
-| `DELETE /v1/notes/{id}` | trash       | Moves a note to the trash                                                           |
-| `GET /v1/search`        | read        | Finds notes by the words in `q`. Takes `folder_id`, `tag` and `limit`               |
+| Request                 | Needs       | What it does                                                                                 |
+| ----------------------- | ----------- | -------------------------------------------------------------------------------------------- |
+| `GET /v1`               | any token   | The token's name, permissions and topmost folders                                            |
+| `GET /v1/folders`       | read        | Every folder in reach, with its path                                                         |
+| `POST /v1/folders`      | write       | Creates a folder from `name` and `parent_id`                                                 |
+| `GET /v1/notes`         | read        | Lists notes, the last changed first. Takes `folder_id`, `tag`, `title`, `limit` and `offset` |
+| `POST /v1/notes`        | write       | Creates a note from `title`, `content`, `folder_id` and `tags`                               |
+| `GET /v1/notes/{id}`    | read        | One note with its text                                                                       |
+| `PATCH /v1/notes/{id}`  | read, write | Changes a note, see below                                                                    |
+| `DELETE /v1/notes/{id}` | trash       | Moves a note to the trash                                                                    |
+| `GET /v1/search`        | read        | Finds notes by the words in `q`. Takes `folder_id`, `tag` and `limit`                        |
 
 `folder_id` includes the folders inside it, and `tag` the tags below it. When you
 create something, you can leave the folder out if the token is for one folder.
@@ -70,10 +70,10 @@ A list with more to come has a `next_offset` to pass as `offset`.
 Text is Markdown. There are three ways to change it:
 
 - `edits` replaces passages:
-  `{ "edits": [{ "old": "milk", "new": "oat milk" }] }`. Each `old` has to be in
+  `{ "edits": [{ "old_str": "milk", "new_str": "oat milk" }] }`. Each `old_str` has to be in
   the note exactly once.
 - `append` adds a paragraph at the end.
-- `body` replaces the whole text. Send the `revision` you read with it. If the
+- `content` replaces the whole text. Send the `revision` you read with it. If the
   note has changed since, the API refuses and you read it again.
 
 Prefer the first two. They fit in with what someone else types in the same note.

@@ -67,7 +67,7 @@ fn programs_use_a_served_vault_and_so_do_the_commands() {
     let inbox = new(new(Value::Null, "Web"), "Inbox");
     let made = device.json(&[&create[..], &["--folder", "Web/Inbox", "--allow", "write"]].concat());
     let token = made["secret"].as_str().unwrap();
-    let note = json!({ "title": "Clip", "body": "text" });
+    let note = json!({ "title": "Clip", "content": "text" });
     let (status, note) = serving.call("POST", "/v1/notes", token, note);
     assert_eq!((status, &note["folder_id"]), (201, &inbox));
     assert_eq!(serving.call("GET", "/v1/notes", token, Value::Null).0, 403);
@@ -89,6 +89,108 @@ fn programs_use_a_served_vault_and_so_do_the_commands() {
         // Nothing is left behind, and the vault opens here again.
         assert_eq!(device.json(&["status"])["notes"], json!(1));
     }
+}
+
+#[test]
+fn notes_are_written_found_and_changed() {
+    let device = Device::new();
+    let garden = device.json(&["folder", "create", "Garden"]);
+    device.json(&["folders", "create", "Garden/Beds"]);
+    let made = device.json(&[
+        "create",
+        "Plan",
+        "--content",
+        "- water\n- weed",
+        "--folder",
+        "Garden",
+        "--tags",
+        "home,todo",
+    ]);
+    assert_eq!(made["folder_id"], garden["id"]);
+    assert_eq!(made["tags"], json!(["home", "todo"]));
+    let id = made["id"].as_str().unwrap();
+
+    let text = |note: &str| device.json(&["read", note])["content"].clone();
+    for name in [id, "Plan", "Garden/Plan"] {
+        assert_eq!(text(name), json!("- water\n- weed\n"), "{name}");
+    }
+    let printed = device.run_with(&["read", "Plan"], "").stdout;
+    assert_eq!(
+        String::from_utf8(printed).unwrap().trim_end(),
+        "- water\n- weed"
+    );
+
+    device.json(&["edit", "Plan", "--find", "weed", "--replace", "rest"]);
+    device.json_with(&["append", "Plan", "--file", "-"], "On Friday.");
+    assert_eq!(text("Plan"), json!("- water\n- rest\n\nOn Friday.\n"));
+    let stale = ["edit", "Plan", "--content", "x", "--revision", "0"];
+    assert!(device.refusal(&stale).contains("has changed"));
+    device.json(&["edit", "Plan", "--content", "New.", "--tags", ""]);
+    assert_eq!(text("Plan"), json!("New.\n"));
+    assert!(device.refusal(&["edit", "Plan"]).contains("--find"));
+
+    device.json(&["create", "Plan"]);
+    assert!(device.refusal(&["read", "Plan"]).contains(id));
+    device.json(&["move", "Garden/Plan", "Garden/Beds"]);
+    device.json(&["rename", "Garden/Beds/Plan", "Beds 1/2"]);
+    assert_eq!(text("Beds 1/2"), json!("New.\n"));
+    let found = |args: &[&str]| device.json(args)["notes"].as_array().unwrap().len();
+    assert_eq!(found(&["search", "new", "--folder", "Garden"]), 1);
+    assert_eq!(found(&["list", "--folder", "Garden/Beds"]), 1);
+    device.json(&["move", "Beds 1/2", "/"]);
+    assert_eq!(found(&["list", "--folder", "Garden"]), 0);
+    device.json(&["delete", "Beds 1/2"]);
+    assert_eq!(found(&["list"]), 1);
+}
+
+/// What the commands of other programs would be here.
+#[test]
+fn commands_guessed_from_other_programs_work() {
+    let device = Device::new();
+    device.json(&["notes", "create", "--title", "A", "--body", "one"]);
+    device.json(&[
+        "note",
+        "edit",
+        "A",
+        "--old-str",
+        "one",
+        "--new-str",
+        "- two",
+    ]);
+    for read in ["show", "view", "get", "cat"] {
+        assert_eq!(device.json(&[read, "A"])["content"], json!("- two\n"));
+    }
+    device.json(&["folder", "new", "B"]);
+    device.json(&["mv", "A", "--to", "B"]);
+    let listed = device.run_with(&["ls", "-n", "5", "--format", "json"], "");
+    let listed: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(listed["notes"][0]["folder"], json!("B"));
+    device.json(&["trash", "B/A"]);
+    device.json(&["config", "get", "language.code"]);
+}
+
+#[test]
+fn a_token_in_the_environment_limits_the_note_commands() {
+    let device = Device::new();
+    device.json(&["folder", "create", "Ours"]);
+    device.json(&["create", "Secret"]);
+    let made = device.json(&["token", "create", "Agent", "--folder", "Ours"]);
+    let serving = device.serve();
+    let (_, port) = serving.url.rsplit_once(':').unwrap();
+    let run = |args: &[&str]| {
+        let mut command = device.command(&[&["--json"], args].concat());
+        let token = made["secret"].as_str().unwrap();
+        command.env("MINDSTREAM_TOKEN", token);
+        let output = command.env("MINDSTREAM_PORT", port).output().unwrap();
+        let text = [output.stdout, output.stderr].concat();
+        (output.status.success(), String::from_utf8(text).unwrap())
+    };
+    assert!(run(&["create", "Ours/draft"]).0);
+    let (_, listed) = run(&["list"]);
+    assert!(listed.contains("Ours/draft") && !listed.contains("Secret"));
+    assert!(run(&["read", "Secret"]).1.contains("there is no note"));
+    let (deleted, why) = run(&["delete", "Ours/draft"]);
+    assert!(!deleted && why.contains("permission_missing"), "{why}");
 }
 
 #[test]
@@ -114,24 +216,40 @@ fn an_agent_works_with_notes_through_its_tools() {
     };
     let listed = names(&agent.ask("tools/list", json!({})));
     assert!(listed.contains(&"edit_note".to_string()));
-    assert!(!listed.contains(&"trash_note".to_string()));
+    assert!(!listed.contains(&"delete_note".to_string()));
 
     let parse = |text: &str| serde_json::from_str::<Value>(text).unwrap();
     let made = agent.tool("create_folder", json!({ "name": "Ideas" }));
     let folder = parse(&made.unwrap()[0])["id"].clone();
-    let note = json!({ "title": "Garden", "body": "Say \"hi\".", "folder_id": folder });
+    let note = json!({ "title": "Garden", "content": "Say \"hi\".", "folder_id": folder });
     let id = parse(&agent.tool("create_note", note).unwrap()[0])["id"].clone();
-    let change = json!({ "id": id, "edits": [{ "old": "\"hi\"", "new": "hello" }] });
+    let change = json!({ "id": id, "edits": [{ "old_str": "\"hi\"", "new_str": "hello" }] });
     agent.tool("edit_note", change.clone()).unwrap();
     let read = agent.tool("read_note", json!({ "id": id })).unwrap();
     assert_eq!(parse(&read[0])["title"], json!("Garden"));
     assert_eq!(read[1].trim_end(), "Say hello.");
     let again = agent.tool("edit_note", change).unwrap_err();
     assert!(again.starts_with("text_not_found: "), "{again}");
+    let more = json!({ "id": id, "content": "And more." });
+    agent.tool("append_to_note", more).unwrap();
+    let read = agent.tool("read_note", json!({ "id": id })).unwrap();
+    assert_eq!(read[1].trim_end(), "Say hello.\n\nAnd more.");
+    let other = agent
+        .tool("create_folder", json!({ "name": "Old" }))
+        .unwrap();
+    let other = parse(&other[0])["id"].clone();
+    for to in [&other, &folder] {
+        let moved = json!({ "id": id, "folder_id": to });
+        let moved = agent.tool("move_note", moved).unwrap();
+        assert_eq!(parse(&moved[0])["folder_id"], *to);
+    }
+    let guessed = json!({ "id": id, "text": "x" });
+    let guessed = agent.tool("edit_note", guessed).unwrap_err();
+    assert!(guessed.contains("unknown field `text`"), "{guessed}");
     let search = json!({ "query": "hello", "folder_id": folder, "tag": null });
     let found = agent.tool("search_notes", search).unwrap();
     assert_eq!(parse(&found[0])["notes"][0]["id"], id);
-    let refused = agent.tool("trash_note", json!({ "id": id })).unwrap_err();
+    let refused = agent.tool("delete_note", json!({ "id": id })).unwrap_err();
     assert!(refused.starts_with("permission_missing: "), "{refused}");
 
     // A client that opens nothing and says with each request what it speaks.
