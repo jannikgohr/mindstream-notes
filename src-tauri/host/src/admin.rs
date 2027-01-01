@@ -295,7 +295,7 @@ mod tests {
         let after = run(&vault, set(id, None)).await.unwrap();
         assert_eq!(after[id], json!(true));
         assert!(run(&vault, set("no.such", None)).await.is_err());
-        std::fs::remove_dir_all(&environment.root).unwrap();
+        std::fs::remove_dir_all(&environment.root).ok();
     }
 
     #[tokio::test]
@@ -312,6 +312,6 @@ mod tests {
                 ..
             }
         ));
-        std::fs::remove_dir_all(&environment.root).unwrap();
+        std::fs::remove_dir_all(&environment.root).ok();
     }
 }
