@@ -312,6 +312,8 @@ pub enum ShareCommand {
     /// List the invitations, with the digits to compare with their senders
     List,
     Accept {
+        // The server makes these, and some start with a dash.
+        #[arg(allow_hyphen_values = true)]
         id: String,
         /// The sender's key is not the one this device knows, and the new
         /// one was checked with them
@@ -319,6 +321,7 @@ pub enum ShareCommand {
         trust_changed_key: bool,
     },
     Decline {
+        #[arg(allow_hyphen_values = true)]
         id: String,
     },
 }
@@ -404,11 +407,36 @@ pub enum SettingsCommand {
 
 #[cfg(test)]
 mod tests {
-    use clap::CommandFactory;
+    use clap::{CommandFactory, Parser};
+
+    use super::{Cli, Command, ShareCommand};
 
     #[test]
     fn the_command_line_is_consistent() {
-        super::Cli::command().debug_assert();
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn an_invitation_whose_id_starts_with_a_dash_can_be_answered() {
+        for id in ["-qs0n-5RLLaM", "-v0n5", "--x_7"] {
+            for line in [
+                &["accept", id][..],
+                &["accept", id, "--trust-changed-key"],
+                &["accept", "--trust-changed-key", id],
+                &["decline", id],
+            ] {
+                let args = ["mindstream", "share"].iter().chain(line);
+                let Command::Share { command } = Cli::try_parse_from(args).unwrap().command else {
+                    panic!("{line:?}");
+                };
+                let (ShareCommand::Accept { id: given, .. } | ShareCommand::Decline { id: given }) =
+                    command
+                else {
+                    panic!("{line:?}");
+                };
+                assert_eq!(given, id);
+            }
+        }
     }
 
     #[test]
