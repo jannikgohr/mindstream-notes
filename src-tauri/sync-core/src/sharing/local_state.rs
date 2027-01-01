@@ -143,6 +143,41 @@ pub fn collection_scope(conn: &Connection, id: &str) -> AppResult<Option<String>
     mindstream_storage_core::sharing::collection_scope(conn, id)
 }
 
+/// The folder is inside a shared one.
+const REASON_INSIDE_SHARE: &str = "inside_shared_folder";
+
+/// The space a command that changes a share acts on, `None` for a folder
+/// that is not shared. A share is changed at its top folder only: everything
+/// in it has the same space, so from a folder inside the command would act
+/// on the whole share while naming a part of it.
+pub(super) fn scope_to_change(conn: &Connection, id: &str) -> AppResult<Option<String>> {
+    let Some(scope) = collection_scope(conn, id)? else {
+        return Ok(None);
+    };
+    if mindstream_storage_core::sharing::is_share_anchor(conn, id)? {
+        return Ok(Some(scope));
+    }
+    let name = crate::collections::get(conn, id)?.name;
+    let top: Option<String> = conn
+        .query_row(
+            "SELECT name FROM collections WHERE space_id = ?1 AND anchor = 1",
+            params![scope],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let (inside, whole) = match top {
+        Some(top) => (format!("the shared folder \"{top}\""), format!("\"{top}\"")),
+        None => ("a shared folder".into(), "that folder".into()),
+    };
+    Err(AppError::Refused {
+        reason: REASON_INSIDE_SHARE,
+        message: format!(
+            "\"{name}\" is inside {inside}, which is shared as a whole. \
+             Choose {whole}, or move \"{name}\" out of it first."
+        ),
+    })
+}
+
 #[cfg(test)]
 pub fn note_scope(conn: &Connection, id: &str) -> AppResult<Option<String>> {
     mindstream_storage_core::sharing::note_scope(conn, id)
