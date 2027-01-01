@@ -344,3 +344,123 @@ async fn the_owner_picks_the_folders_of_a_token() {
     assert!(ask("GET", "no path", Value::Null).await.is_err());
     std::fs::remove_dir_all(&device.environment.root).ok();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_tool_does_its_work_within_the_token() {
+    let device = Device::new().await;
+    let vault = device.open("A");
+    let serving = serve(&vault).await;
+    let client = reqwest::Client::new();
+    let url = format!("http://127.0.0.1:{}/mcp", device.port);
+    let owner = async |path: &str, body: Value| {
+        let request = Request::Notes {
+            method: "POST".into(),
+            path: path.into(),
+            body,
+        };
+        admin::run(&vault, request).await.unwrap()
+    };
+    let agents = owner("/v1/folders", json!({ "name": "Agent" })).await["id"].clone();
+    let private = owner("/v1/notes", json!({ "title": "Private", "content": "x" })).await;
+    let token_with = async |permissions: Vec<Permission>| {
+        let request = Request::CreateToken {
+            name: "Agent".into(),
+            folders: Some(vec!["Agent".into()]),
+            permissions,
+            expires: None,
+        };
+        let made = admin::run(&vault, request).await.unwrap();
+        made["secret"].as_str().unwrap().to_string()
+    };
+    let ask = async |secret: &str, method: &str, params: Value| {
+        let message = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+        send(client.post(&url).bearer_auth(secret).json(&message))
+            .await
+            .1
+    };
+    let tools = async |secret: &str| {
+        let listed = ask(secret, "tools/list", json!({})).await;
+        let tools = listed["result"]["tools"].as_array().unwrap().clone();
+        let name = |tool: &Value| tool["name"].as_str().unwrap().to_string();
+        tools.iter().map(name).collect::<Vec<_>>()
+    };
+    // The texts of the answer, or the error that the agent reads.
+    let call = async |secret: &str, tool: &str, arguments: Value| {
+        let params = json!({ "name": tool, "arguments": arguments });
+        let result = ask(secret, "tools/call", params).await["result"].take();
+        let text = |at: usize| result["content"][at]["text"].as_str().unwrap_or_default();
+        let texts = (text(0).to_string(), text(1).to_string());
+        if result["isError"] == json!(true) {
+            Err(texts.0)
+        } else {
+            Ok(texts)
+        }
+    };
+    let parsed = |(text, _): (String, String)| serde_json::from_str::<Value>(&text).unwrap();
+
+    let all = token_with(vec![Permission::Read, Permission::Write, Permission::Trash]).await;
+    assert_eq!(tools(&all).await.len(), 10);
+    let folder = json!({ "name": "Ideas" });
+    let ideas = parsed(call(&all, "create_folder", folder).await.unwrap())["id"].clone();
+    let folders = parsed(call(&all, "list_folders", json!({})).await.unwrap());
+    assert_eq!(folders["folders"].as_array().unwrap().len(), 2);
+
+    let note = json!({ "title": "Plan", "content": "Buy milk", "tags": ["todo"] });
+    let id = parsed(call(&all, "create_note", note).await.unwrap())["id"].clone();
+    let more = json!({ "id": id, "content": "Then rest" });
+    call(&all, "append_to_note", more).await.unwrap();
+    let edits = json!([{ "old_str": "milk", "new_str": "bread" }]);
+    let edit = json!({ "id": id, "edits": edits, "title": "New plan" });
+    call(&all, "edit_note", edit).await.unwrap();
+    let to_ideas = json!({ "id": id, "folder_id": ideas });
+    call(&all, "move_note", to_ideas).await.unwrap();
+    let (about, content) = call(&all, "read_note", json!({ "id": id })).await.unwrap();
+    let about: Value = serde_json::from_str(&about).unwrap();
+    assert_eq!(content.trim_end(), "Buy bread\n\nThen rest");
+    assert_eq!(
+        (&about["title"], &about["folder_id"], about.get("content")),
+        (&json!("New plan"), &ideas, None)
+    );
+
+    // Some clients send null for what is left out.
+    let search = json!({ "query": "bread", "folder_id": null, "limit": 5 });
+    let (found, _) = call(&all, "search_notes", search).await.unwrap();
+    assert!(found.contains("New plan"), "{found}");
+    let (listed, _) = call(&all, "list_notes", json!({ "tag": "todo" }))
+        .await
+        .unwrap();
+    assert!(listed.contains("New plan"), "{listed}");
+
+    let reader = token_with(vec![Permission::Read]).await;
+    let for_reading = ["list_folders", "list_notes", "search_notes", "read_note"];
+    assert_eq!(tools(&reader).await, for_reading);
+    for (secret, tool, arguments) in [
+        (&all, "read_note", json!({ "id": private["id"] })),
+        (&all, "delete_note", json!({ "id": private["id"] })),
+        (&all, "read_note", json!({ "id": "../folders" })),
+        (&all, "read_note", json!({})),
+        (
+            &reader,
+            "append_to_note",
+            json!({ "id": id, "content": "x" }),
+        ),
+        (
+            &reader,
+            "create_note",
+            json!({ "title": "x", "folder_id": agents }),
+        ),
+        (&reader, "delete_note", json!({ "id": id })),
+    ] {
+        let refused = call(secret, tool, arguments.clone()).await;
+        assert!(refused.is_err(), "{tool} {arguments}: {refused:?}");
+    }
+    let unknown = ask(&all, "tools/call", json!({ "name": "drop_vault" })).await;
+    assert_eq!(unknown["error"]["code"], json!(-32602));
+
+    call(&all, "delete_note", json!({ "id": id }))
+        .await
+        .unwrap();
+    assert!(call(&all, "read_note", json!({ "id": id })).await.is_err());
+    serving.abort();
+    std::fs::remove_dir_all(&device.environment.root).ok();
+}
