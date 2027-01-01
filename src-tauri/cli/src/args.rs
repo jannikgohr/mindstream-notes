@@ -3,8 +3,12 @@ use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
-/// Mindstream Notes without its windows: open a vault, sync it, change its
-/// settings.
+/// Mindstream Notes without its windows: read and write notes, sync a vault,
+/// change its settings.
+///
+/// A note is named by its ID, its title or its path, as in `Work/Plan`. With a
+/// token for the local API in MINDSTREAM_TOKEN, the commands for notes and
+/// folders reach what the token allows, and no vault has to be named.
 #[derive(Parser)]
 #[command(name = "mindstream", version, propagate_version = true)]
 pub struct Cli {
@@ -14,6 +18,8 @@ pub struct Cli {
     /// Print JSON.
     #[arg(long, global = true)]
     pub json: bool,
+    #[arg(long, global = true, hide = true, value_name = "FORMAT")]
+    pub format: Option<Format>,
     /// Say what happens, on standard error.
     #[arg(short, long, global = true)]
     pub verbose: bool,
@@ -21,9 +27,37 @@ pub struct Cli {
     pub command: Command,
 }
 
+impl Cli {
+    pub fn json(&self) -> bool {
+        self.json || self.format == Some(Format::Json)
+    }
+}
+
+/// Other notes programs ask for JSON this way.
+#[derive(Clone, Copy, PartialEq, ValueEnum)]
+pub enum Format {
+    Json,
+    Text,
+}
+
 #[derive(Subcommand)]
 pub enum Command {
+    #[command(flatten)]
+    Notes(NoteCommand),
+    /// The commands for notes again, for those who expect them here
+    #[command(hide = true, alias = "notes")]
+    Note {
+        #[command(subcommand)]
+        command: NoteCommand,
+    },
+    /// List and create folders
+    #[command(alias = "folders")]
+    Folder {
+        #[command(subcommand)]
+        command: FolderCommand,
+    },
     /// Create, rename and delete vaults
+    #[command(alias = "vaults")]
     Vault {
         #[command(subcommand)]
         command: VaultCommand,
@@ -45,6 +79,7 @@ pub enum Command {
         account: Account,
     },
     /// Create an account on a sync server and sign in to it
+    #[command(alias = "register")]
     Signup {
         #[command(flatten)]
         account: Account,
@@ -59,20 +94,161 @@ pub enum Command {
     /// Sync once
     Sync,
     /// Answer invitations to shared folders
+    #[command(alias = "shares")]
     Share {
         #[command(subcommand)]
         command: ShareCommand,
     },
     /// Let other programs use a vault over the local API
+    #[command(alias = "tokens")]
     Token {
         #[command(subcommand)]
         command: TokenCommand,
     },
     /// Read and change settings, by the names in the app's settings schema
+    #[command(alias = "config")]
     Settings {
         #[command(subcommand)]
         command: SettingsCommand,
     },
+}
+
+#[derive(Subcommand)]
+pub enum NoteCommand {
+    /// List notes, the last changed first
+    #[command(alias = "ls")]
+    List {
+        #[command(flatten)]
+        within: Within,
+        /// How many to list, 50 if left out
+        #[arg(short = 'n', long)]
+        limit: Option<usize>,
+        /// How many to pass over
+        #[arg(long)]
+        offset: Option<usize>,
+    },
+    /// Find notes by words in their title and text, the best match first
+    #[command(alias = "find")]
+    Search {
+        query: String,
+        #[command(flatten)]
+        within: Within,
+        /// How many to list, 20 if left out
+        #[arg(short = 'n', long)]
+        limit: Option<usize>,
+    },
+    /// Print a note's text. With --json, also what else there is to it
+    #[command(aliases = ["show", "view", "get", "cat"])]
+    Read { note: String },
+    /// Create a note
+    #[command(alias = "new")]
+    Create {
+        #[arg(required_unless_present = "titled")]
+        title: Option<String>,
+        #[arg(long = "title", hide = true, conflicts_with = "title")]
+        titled: Option<String>,
+        #[command(flatten)]
+        text: Text,
+        /// The folder it goes in, by path or ID
+        #[arg(long)]
+        folder: Option<String>,
+        /// As in `home,garden`
+        #[arg(long, alias = "tag", value_delimiter = ',')]
+        tags: Vec<String>,
+    },
+    /// Add text at the end of a note, as a new paragraph
+    Append {
+        note: String,
+        #[command(flatten)]
+        text: Text,
+    },
+    /// Replace a passage in a note, or its whole text, title or tags
+    #[command(alias = "update")]
+    Edit {
+        note: String,
+        /// The passage to replace, exactly as it is in the note and only once
+        #[arg(
+            long,
+            value_name = "TEXT",
+            aliases = ["old-str", "old"],
+            requires = "replace",
+            conflicts_with_all = ["content", "file"]
+        )]
+        find: Option<String>,
+        /// What to put there. Empty removes the passage
+        #[arg(
+            long,
+            value_name = "TEXT",
+            aliases = ["new-str", "new"],
+            requires = "find",
+            allow_hyphen_values = true
+        )]
+        replace: Option<String>,
+        #[command(flatten)]
+        text: Text,
+        /// Refuse a whole new text if the note changed since this revision
+        #[arg(long)]
+        revision: Option<i64>,
+        #[arg(long)]
+        title: Option<String>,
+        /// All tags the note should have
+        #[arg(long, value_delimiter = ',')]
+        tags: Option<Vec<String>>,
+    },
+    /// Move a note to another folder, by path or ID. `/` is the top of the
+    /// vault
+    #[command(alias = "mv")]
+    Move {
+        note: String,
+        #[arg(required_unless_present = "to")]
+        folder: Option<String>,
+        #[arg(long, alias = "folder", hide = true, conflicts_with = "folder")]
+        to: Option<String>,
+    },
+    /// Give a note another title
+    Rename { note: String, title: String },
+    /// Move a note to the trash, where it can be restored in the app
+    #[command(aliases = ["trash", "rm"])]
+    Delete { note: String },
+}
+
+#[derive(Args)]
+pub struct Within {
+    /// Only in this folder and the folders in it, by path or ID
+    #[arg(long)]
+    pub folder: Option<String>,
+    /// Only with this tag or a tag below it
+    #[arg(long)]
+    pub tag: Option<String>,
+}
+
+#[derive(Args)]
+pub struct Text {
+    /// The text, in Markdown
+    #[arg(
+        long,
+        value_name = "MARKDOWN",
+        alias = "body",
+        allow_hyphen_values = true
+    )]
+    pub content: Option<String>,
+    /// Take the text from this file, or from standard input if it is `-`
+    #[arg(
+        long,
+        value_name = "PATH",
+        aliases = ["content-file", "body-file"],
+        conflicts_with = "content"
+    )]
+    pub file: Option<PathBuf>,
+}
+
+#[derive(Subcommand)]
+pub enum FolderCommand {
+    #[command(alias = "ls")]
+    List,
+    /// Create a folder, as in `Projects` or, in one there is, `Projects/Garden`
+    #[command(alias = "new")]
+    Create { path: String },
 }
 
 /// The password is asked for. From a script, pass it on standard input.
@@ -93,6 +269,7 @@ pub struct Account {
 
 #[derive(Subcommand)]
 pub enum VaultCommand {
+    #[command(alias = "ls")]
     List,
     Create {
         name: String,

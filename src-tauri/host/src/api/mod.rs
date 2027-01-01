@@ -2,13 +2,14 @@
 //! The process that has a vault open serves it, and [`gateway`] gives all
 //! vaults one address. Nothing outside this machine reaches either.
 
+pub mod client;
 pub mod endpoint;
 pub mod gateway;
 pub mod notes;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use axum::body::Bytes;
@@ -22,7 +23,7 @@ use sha2::{Digest, Sha256};
 use tokio::net::TcpListener;
 
 use crate::admin;
-use crate::api_tokens;
+use crate::api_tokens::{self, Permission, Token};
 use crate::error::{AppError, AppResult};
 use crate::sync::{News, Vault};
 use crate::ui_settings::{self, API_SETTINGS};
@@ -240,42 +241,87 @@ impl<V: Vault> Served<V> {
         if token.vault_id != self.vault_id {
             return Err(no_token());
         }
-        if self.vault.is_importing() {
-            return Err(unavailable("the vault is importing notes; try again later"));
-        }
-        let job = self
-            .vault
-            .jobs()
-            .enter()
-            .map_err(|_| unavailable("the vault is closing"))?;
-        // Reads do not wait for the changes the windows make.
-        let turn = match method {
-            Method::GET => None,
-            _ => Some(crate::db::turn().await),
-        };
-        let vault = self.vault.clone();
-        let (root, own) = (self.root.clone(), self.own_edits.clone());
-        let answer = tokio::task::spawn_blocking(move || {
-            let _held = (job, turn);
-            if let Err(err) = api_tokens::used(&root, &token) {
-                log::warn!("[api] could not keep when a token was used: {err}");
-            }
-            let call = notes::Call {
-                method: &method,
-                uri: &uri,
-                body: &body,
-            };
-            vault
-                .db()
-                .with_conn_mut(|conn| notes::answer(conn, &token, &own, &call))
-        })
-        .await
-        .map_err(|err| AppError::InvalidArg(format!("API task: {err}")))??;
-        if let Some(edited) = &answer.edited {
-            self.vault.tell(News::Edited(edited));
-        }
-        Ok((answer.status, answer.body))
+        let call = Call { method, uri, body };
+        let own = self.own_edits.clone();
+        let root = Some(self.root.clone());
+        answer(&self.vault, token, own, call, root).await
     }
+}
+
+struct Call {
+    method: Method,
+    uri: Uri,
+    body: Bytes,
+}
+
+/// `used` is where the tokens are kept, for one that is kept there.
+async fn answer<V: Vault>(
+    vault: &V,
+    token: Token,
+    own: Arc<notes::OwnEdits>,
+    call: Call,
+    used: Option<PathBuf>,
+) -> AppResult<(StatusCode, Value)> {
+    if vault.is_importing() {
+        return Err(unavailable("the vault is importing notes; try again later"));
+    }
+    let job = vault
+        .jobs()
+        .enter()
+        .map_err(|_| unavailable("the vault is closing"))?;
+    // Reads do not wait for the changes the windows make.
+    let turn = match call.method {
+        Method::GET => None,
+        _ => Some(crate::db::turn().await),
+    };
+    let open = vault.clone();
+    let answer = tokio::task::spawn_blocking(move || {
+        let _held = (job, turn);
+        if let Some(Err(err)) = used.map(|root| api_tokens::used(&root, &token)) {
+            log::warn!("[api] could not keep when a token was used: {err}");
+        }
+        let call = notes::Call {
+            method: &call.method,
+            uri: &call.uri,
+            body: &call.body,
+        };
+        open.db()
+            .with_conn_mut(|conn| notes::answer(conn, &token, &own, &call))
+    })
+    .await
+    .map_err(|err| AppError::InvalidArg(format!("API task: {err}")))??;
+    if let Some(edited) = &answer.edited {
+        vault.tell(News::Edited(edited));
+    }
+    Ok((answer.status, answer.body))
+}
+
+/// What the vault's owner asks of the API without a token.
+pub(crate) async fn answer_owner(
+    vault: &impl Vault,
+    method: &str,
+    path: &str,
+    body: &Value,
+) -> AppResult<Value> {
+    static OWN_EDITS: LazyLock<Arc<notes::OwnEdits>> = LazyLock::new(Arc::default);
+    let wrong = |_| AppError::InvalidArg(format!("the API has no {method} {path}"));
+    let call = Call {
+        method: Method::from_bytes(method.as_bytes()).map_err(|_| wrong(()))?,
+        uri: path.parse().map_err(|_| wrong(()))?,
+        body: body.to_string().into(),
+    };
+    let owner = Token {
+        id: String::new(),
+        name: "mindstream".into(),
+        vault_id: vault.directories()?.vault_id,
+        folders: None,
+        permissions: vec![Permission::Read, Permission::Write, Permission::Trash],
+        created: 0,
+        expires: None,
+        last_used: None,
+    };
+    let (_, body) = answer(vault, owner, OWN_EDITS.clone(), call, None).await?;
+    Ok(body)
 }
 
 fn no_token() -> AppError {

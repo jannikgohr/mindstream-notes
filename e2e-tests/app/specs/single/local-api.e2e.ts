@@ -72,7 +72,7 @@ describe('T3 local API', function () {
     }
     const made = await call('POST', '/notes', {
       title: 'From outside',
-      body: 'The first line.'
+      content: 'The first line.'
     });
     expect(made.status).toBe(201);
     await clickElement(treeItem('Work'));

@@ -33,7 +33,8 @@ impl Device {
         command
             .args(args)
             .env("MINDSTREAM_ROOT_DIR", self.path().join("root"))
-            .env_remove("MINDSTREAM_VAULT");
+            .env_remove("MINDSTREAM_VAULT")
+            .env_remove("MINDSTREAM_TOKEN");
         command
     }
 

@@ -1,8 +1,9 @@
 # The command line program
 
-`mindstream` opens a vault without the app's windows. Use it to keep a vault in
-sync on a machine nobody sits at, or to set vaults up from a script. It works
-on the same vaults as the app on that machine.
+`mindstream` opens a vault without the app's windows. Use it to read and write
+notes from a terminal, to keep a vault in sync on a machine nobody sits at, or to
+set vaults up from a script. It works on the same vaults as the app on that
+machine.
 
 Download it from the [latest release](https://github.com/jannikgohr/mindstream-notes/releases/latest):
 the files starting with `mindstream-cli` are for Linux, macOS and Windows.
@@ -28,6 +29,37 @@ Every other command works on one vault. Name it with `--vault Agent`, or set
 
 `vault delete` removes a vault and its notes from this device. What was synced
 stays on the server.
+
+## Notes and folders
+
+```sh
+mindstream folder create Projects
+mindstream create "Plan" --folder Projects --content "- water the plants" --tags garden
+mindstream list --folder Projects
+mindstream search "water"
+mindstream read "Plan"
+mindstream append "Plan" --content "Done on Friday."
+mindstream edit "Plan" --find "water the plants" --replace "weed the beds"
+mindstream folder create Projects/Garden
+mindstream move "Plan" Projects/Garden
+mindstream rename "Plan" "Garden plan"
+mindstream delete "Garden plan"
+```
+
+Name a note by its title, its path, as in `Projects/Plan`, or its ID. If two
+notes fit, the command changes nothing and prints their IDs. `--file notes.md`
+takes the text from a file, and `--file -` from standard input.
+
+`edit --content` replaces the whole text, and `--title` and `--tags` the rest.
+The version history keeps the text from before. `delete` moves a note to the
+trash, where you can restore it in the app. Only notes for the Folio editor
+[can have their text changed](local-api.md#changing-a-note).
+
+A change to a vault that nothing has open syncs with the next `mindstream sync`.
+
+With a [token](#tokens) in the environment variable `MINDSTREAM_TOKEN`, these
+commands reach what the token allows and nothing else. The vault has to be
+open then. `MINDSTREAM_PORT` names the port of the local API if it is not 3736.
 
 ## Signing in
 

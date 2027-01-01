@@ -74,6 +74,8 @@ pub struct OwnEdits(Mutex<HashMap<String, (i64, Instant)>>);
 struct ListQuery {
     folder_id: Option<String>,
     tag: Option<String>,
+    /// The whole title, as it is written.
+    title: Option<String>,
     limit: Option<usize>,
     offset: Option<usize>,
 }
@@ -98,7 +100,7 @@ struct NewFolder {
 #[serde(deny_unknown_fields)]
 struct NewNote {
     title: Option<String>,
-    body: Option<String>,
+    content: Option<String>,
     folder_id: Option<String>,
     #[serde(default)]
     tags: Vec<String>,
@@ -107,15 +109,15 @@ struct NewNote {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TextEdit {
-    old: String,
-    new: String,
+    old_str: String,
+    new_str: String,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Change {
     title: Option<String>,
-    body: Option<String>,
+    content: Option<String>,
     revision: Option<i64>,
     #[serde(default)]
     edits: Vec<TextEdit>,
@@ -184,7 +186,7 @@ pub fn answer(
             reach.note(conn, id)?;
             let note = notes::load(conn, id)?;
             let mut body = reach.summary(&note.summary);
-            body["body"] = json!(note.body);
+            body["content"] = json!(note.body);
             body["revision"] = json!(note.revision);
             Ok(Answer::read(body))
         }
@@ -439,6 +441,7 @@ fn list(conn: &Connection, reach: &Reach, query: ListQuery) -> AppResult<Answer>
                 AND (:tag IS NULL OR EXISTS (
                     SELECT 1 FROM note_tags t WHERE t.note_id = n.id
                        AND (t.tag = :tag OR substr(t.tag, 1, length(:tag) + 1) = :tag || '/')))
+                AND (:title IS NULL OR n.title = :title)
               ORDER BY n.modified DESC, n.id LIMIT :limit OFFSET :offset",
         )?
         .query_map(
@@ -446,6 +449,7 @@ fn list(conn: &Connection, reach: &Reach, query: ListQuery) -> AppResult<Answer>
                 ":folders": json!(folders).to_string(),
                 ":at_top": at_top,
                 ":tag": query.tag,
+                ":title": query.title,
                 ":limit": (limit + 1) as i64,
                 ":offset": i64::try_from(offset).unwrap_or(i64::MAX),
             },
@@ -525,7 +529,7 @@ fn create(conn: &Connection, reach: &Reach, new: NewNote) -> AppResult<Answer> {
     let parent_collection_id = reach.target(new.folder_id.as_deref())?;
     // As the editor writes it, so that the first text edit finds what a read
     // shows.
-    let body = new.body.unwrap_or_default();
+    let body = new.content.unwrap_or_default();
     let body = folio::body(&folio::seed(&body)).unwrap_or(body);
     let note = notes::create(
         conn,
@@ -559,12 +563,12 @@ fn change(
         Some(Some(id)) => Some(reach.target(Some(id))?),
     };
     let edits_text = !change.edits.is_empty() || change.append.is_some();
-    if change.body.is_some() && edits_text {
-        return invalid("send either the whole body or edits to it");
+    if change.content.is_some() && edits_text {
+        return invalid("send either the whole content or edits to it");
     }
     let note = notes::load(conn, id)?;
     let (mut body, mut state) = (None, None);
-    if change.body.is_some() || edits_text {
+    if change.content.is_some() || edits_text {
         if !note.summary.folio {
             return refused(
                 REASON_NOT_EDITABLE,
@@ -576,7 +580,7 @@ fn change(
                 },
             );
         }
-        let text = match change.body {
+        let text = match change.content {
             Some(text) => {
                 ensure_latest(change.revision, note.revision)?;
                 text
@@ -615,10 +619,10 @@ fn change(
     changed_note(conn, reach, StatusCode::OK, id, writes_text)
 }
 
-/// A whole body replaces what its writer has read, and nothing newer.
+/// Whole new content replaces what its writer has read, and nothing newer.
 fn ensure_latest(read: Option<i64>, now: i64) -> AppResult<()> {
     match read {
-        None => invalid("a whole body needs the revision of the note it was made from"),
+        None => invalid("new content needs the revision of the note it was made from"),
         Some(read) if read != now => refused(
             REASON_STALE,
             "the note has changed since that revision; read it again",
@@ -630,15 +634,15 @@ fn ensure_latest(read: Option<i64>, now: i64) -> AppResult<()> {
 fn edited(body: &str, edits: &[TextEdit], append: Option<&str>) -> AppResult<String> {
     let mut text = body.to_string();
     for edit in edits {
-        if edit.old.is_empty() {
+        if edit.old_str.is_empty() {
             return invalid("an edit names no text to replace; use append to add text");
         }
-        match text.matches(&edit.old).count() {
-            1 => text = text.replacen(&edit.old, &edit.new, 1),
+        match text.matches(&edit.old_str).count() {
+            1 => text = text.replacen(&edit.old_str, &edit.new_str, 1),
             0 => {
                 return refused(
                     REASON_TEXT_NOT_FOUND,
-                    format!("the note does not contain {:?}", edit.old),
+                    format!("the note does not contain {:?}", edit.old_str),
                 )
             }
             count => {
@@ -646,7 +650,7 @@ fn edited(body: &str, edits: &[TextEdit], append: Option<&str>) -> AppResult<Str
                     REASON_TEXT_REPEATED,
                     format!(
                         "the note contains {:?} {count} times; include more of the text around it",
-                        edit.old
+                        edit.old_str
                     ),
                 )
             }

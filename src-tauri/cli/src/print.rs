@@ -145,6 +145,60 @@ pub fn shares(value: &Value) -> String {
     parts.join("\n\n")
 }
 
+fn place(note: &Value) -> String {
+    match note["folder"].as_str() {
+        Some(folder) => format!("{folder}/{}", text(note, "title")),
+        None => text(note, "title").into(),
+    }
+}
+
+/// What was done to a note, and its ID for the next command.
+pub fn note(done: &str, note: &Value) -> String {
+    format!("{done} {}  {}", text(note, "id"), place(note))
+}
+
+pub fn content(note: &Value) -> String {
+    text(note, "content").trim_end_matches('\n').into()
+}
+
+pub fn notes(value: &Value) -> String {
+    let line = |note: &Value| {
+        let found = format!("{}  {}", text(note, "id"), place(note));
+        match text(note, "snippet") {
+            "" => found,
+            snippet => format!("{found}\n  {snippet}"),
+        }
+    };
+    let mut lines: Vec<_> = list(value, "notes").iter().map(line).collect();
+    if lines.is_empty() {
+        return "No notes.".into();
+    }
+    if let Some(offset) = value["next_offset"].as_u64() {
+        lines.push(format!("There are more. Go on with --offset {offset}"));
+    }
+    if value["more"] == json!(true) {
+        lines.push("There are more. Raise --limit to see them.".into());
+    }
+    lines.join("\n")
+}
+
+pub fn folder(folder: &Value) -> String {
+    let access = if folder["can_write"] == json!(true) {
+        ""
+    } else {
+        "  (can view)"
+    };
+    format!("{}  {}{access}", text(folder, "id"), text(folder, "path"))
+}
+
+pub fn folders(value: &Value) -> String {
+    let lines: Vec<_> = list(value, "folders").iter().map(folder).collect();
+    if lines.is_empty() {
+        return "No folders.".into();
+    }
+    lines.join("\n")
+}
+
 pub fn settings(value: &Value) -> String {
     let lines: Vec<_> = value
         .as_object()

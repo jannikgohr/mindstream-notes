@@ -77,18 +77,25 @@ pub(super) fn client() -> AppResult<reqwest::Client> {
 
 /// Have the process that has the vault open carry out `request`.
 pub async fn ask(endpoint: &Endpoint, request: &Request) -> AppResult<Value> {
-    let lost = |err: reqwest::Error| {
-        AppError::InvalidArg(format!(
-            "the program that has the vault open does not answer: {err}"
-        ))
-    };
-    let response = client()?
+    let call = client()?
         .post(format!("http://127.0.0.1:{}/admin", endpoint.port))
         .bearer_auth(&endpoint.secret)
-        .json(request)
-        .send()
-        .await
-        .map_err(lost)?;
+        .json(request);
+    answer(call).await
+}
+
+/// Send `call` and take the answer or the refusal out of what comes back.
+pub(super) async fn answer(call: reqwest::RequestBuilder) -> AppResult<Value> {
+    let lost = |err: reqwest::Error| {
+        AppError::InvalidArg(if err.is_connect() {
+            "nothing answers there; turn on the local API in the app's settings, or run \
+             `mindstream serve`"
+                .into()
+        } else {
+            format!("the program that has the vault open does not answer: {err}")
+        })
+    };
+    let response = call.send().await.map_err(lost)?;
     let worked = response.status().is_success();
     let mut answer: Value = response.json().await.map_err(lost)?;
     if worked {

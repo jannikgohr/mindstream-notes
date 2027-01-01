@@ -76,7 +76,7 @@ async fn one_address_leads_to_the_vault_of_each_token() {
     let serving_b = serve(&b).await;
 
     let url = format!("http://127.0.0.1:{}/v1/notes", device.port);
-    let note = json!({ "title": "For B", "body": "text" });
+    let note = json!({ "title": "For B", "content": "text" });
     let client = reqwest::Client::new();
     let (status, made) = send(client.post(&url).bearer_auth(&for_b).json(&note)).await;
     assert_eq!(status, StatusCode::CREATED);
