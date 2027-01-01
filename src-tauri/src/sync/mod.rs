@@ -27,12 +27,6 @@ impl AppVault {
             log::warn!("[sync] failed to emit {name}: {err}");
         }
     }
-
-    fn directories(&self) -> HostResult<(std::path::PathBuf, std::path::PathBuf)> {
-        let both = crate::paths::app_data_root(&self.0)
-            .and_then(|root| Ok((root, crate::paths::app_data_dir(&self.0)?)));
-        both.map_err(AppError::into_host)
-    }
 }
 
 impl Vault for AppVault {
@@ -72,17 +66,14 @@ impl Vault for AppVault {
         }
     }
 
-    fn keep_ended_session(&self, server_url: &str) -> HostResult<()> {
-        let (root, vault) = self.directories()?;
-        crate::ui_settings::remember_ended_session(&root, &vault, server_url)
-    }
-
-    fn keep_lost_folders(
-        &self,
-        lost: Vec<mindstream_sync_core::sharing::LostFolder>,
-    ) -> HostResult<()> {
-        let (root, vault) = self.directories()?;
-        crate::ui_settings::remember_lost_folders(&root, &vault, lost)
+    fn directories(&self) -> HostResult<Directories> {
+        let both = crate::paths::app_data_root(&self.0).and_then(|root| {
+            Ok(Directories {
+                root,
+                vault: crate::paths::app_data_dir(&self.0)?,
+            })
+        });
+        both.map_err(AppError::into_host)
     }
 
     fn is_importing(&self) -> bool {

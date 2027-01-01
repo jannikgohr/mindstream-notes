@@ -14,6 +14,11 @@
 //!
 //! Both pieces are required to unlock the session. A leak of the on-disk
 //! file alone yields nothing without the keystore entry.
+//!
+//! A machine without a keystore, such as a server nobody logs in to, can keep
+//! the key in a file of its own instead. Only the `mindstream` program does
+//! that, and only when it is told where: then whoever reads both files has
+//! the session.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -38,6 +43,8 @@ const SERVER_INFO_TIMEOUT: Duration = Duration::from_secs(8);
 /// connection can be opened, and a doomed sync shouldn't stall behind a
 /// long connect timeout every scheduler tick while offline.
 const REACHABILITY_TIMEOUT_SECS: u64 = 6;
+/// Long enough to type the password that unlocks the keystore.
+const KEYSTORE_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Serialize, Deserialize)]
 struct StoredSession {
@@ -45,6 +52,61 @@ struct StoredSession {
     server_url: String,
     /// Output of `Account::save(Some(&key))`. Already encrypted.
     blob: String,
+    /// The file the key is in, when it is not in the system's keystore.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key_file: Option<PathBuf>,
+}
+
+/// Where the key of a session is.
+pub struct Key(KeyStore);
+
+impl Key {
+    /// Silent when there is none.
+    pub fn delete(&self) {
+        self.0.delete();
+    }
+}
+
+enum KeyStore {
+    System(Entry),
+    File(PathBuf),
+}
+
+impl KeyStore {
+    fn get(&self) -> AppResult<String> {
+        match self {
+            Self::System(entry) => entry
+                .get_password()
+                .map_err(|e| AppError::InvalidArg(format!("keyring read: {e}"))),
+            Self::File(path) => Ok(fs::read_to_string(path)
+                .map_err(|e| {
+                    AppError::InvalidArg(format!("read the key file {}: {e}", path.display()))
+                })?
+                .trim()
+                .to_string()),
+        }
+    }
+
+    fn set(&self, key: &str) -> AppResult<()> {
+        match self {
+            Self::System(entry) => entry
+                .set_password(key)
+                .map_err(|e| AppError::InvalidArg(format!("keyring write: {e}"))),
+            Self::File(path) => {
+                crate::atomic_file::write_private(path, key.as_bytes()).map_err(|e| {
+                    AppError::InvalidArg(format!("write the key file {}: {e}", path.display()))
+                })
+            }
+        }
+    }
+
+    /// Silent when there is none.
+    fn delete(&self) {
+        match self {
+            Self::System(entry) => drop(entry.delete_credential()),
+            Self::File(path) => drop(fs::remove_file(path)),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -124,14 +186,18 @@ fn session_files() -> MutexGuard<'static, ()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn write_session(path: &Path, key: &Entry, key_b64: &str, stored: &StoredSession) -> AppResult<()> {
+fn write_session(
+    path: &Path,
+    key: &KeyStore,
+    key_b64: &str,
+    stored: &StoredSession,
+) -> AppResult<()> {
     let bytes = serde_json::to_vec(stored).map_err(|e| AppError::InvalidArg(e.to_string()))?;
     let _files = session_files();
-    key.set_password(key_b64)
-        .map_err(|e| AppError::InvalidArg(format!("keyring write: {e}")))?;
+    key.set(key_b64)?;
     if let Err(e) = fs::write(path, bytes) {
-        // Roll back the keyring write so we don't leave half a session behind.
-        let _ = key.delete_credential();
+        // Take the key back so we don't leave half a session behind.
+        key.delete();
         return Err(AppError::InvalidArg(format!("write session: {e}")));
     }
     Ok(())
@@ -145,13 +211,17 @@ fn room_key_seal_of(key_b64: &str) -> Option<Seal> {
 /// Remove the session in `path` and `key`, if it is still the sign-in
 /// `ended`. What it returns keeps a new sign-in out until the caller has
 /// finished ending this one.
-fn end_if_signed_in(path: &Path, key: &Entry, ended: &SignIn) -> Option<MutexGuard<'static, ()>> {
+fn end_if_signed_in(
+    path: &Path,
+    key: &KeyStore,
+    ended: &SignIn,
+) -> Option<MutexGuard<'static, ()>> {
     let files = session_files();
-    if key.get_password().ok().as_deref() != Some(ended.key.as_str()) {
+    if key.get().ok().as_deref() != Some(ended.key.as_str()) {
         return None;
     }
     let _ = fs::remove_file(path);
-    let _ = key.delete_credential();
+    key.delete();
     Some(files)
 }
 
@@ -172,10 +242,36 @@ impl SessionStore {
             .map_err(|e| AppError::InvalidArg(format!("keyring: {e}")))
     }
 
+    /// Where the key of the session in the session file is.
+    fn key_store(&self) -> AppResult<KeyStore> {
+        match read_stored(&self.path)?.and_then(|stored| stored.key_file) {
+            Some(path) => Ok(KeyStore::File(path)),
+            None => Ok(KeyStore::System(self.entry()?)),
+        }
+    }
+
     fn read_key(&self) -> AppResult<String> {
-        self.entry()?
-            .get_password()
-            .map_err(|e| AppError::InvalidArg(format!("keyring read: {e}")))
+        self.key_store()?.get()
+    }
+
+    /// Fails when this machine has no keystore that takes a key, which is
+    /// asked before a sign-in so that it does not fail at the last step. Only
+    /// a write finds out: a locked keystore still answers a search. It then
+    /// asks the user, and waits for ever where nobody can see it ask.
+    pub fn check_keystore(&self) -> AppResult<()> {
+        let (answer, answered) = std::sync::mpsc::channel();
+        let (service, account) = (self.service.clone(), format!("{}::check", self.account));
+        std::thread::spawn(move || {
+            crate::keyring::ensure();
+            let written = Entry::new(&service, &account).and_then(|entry| {
+                entry.set_password("check")?;
+                entry.delete_credential()
+            });
+            let _ = answer.send(written.map_err(|e| no_keystore(&e.to_string())));
+        });
+        answered
+            .recv_timeout(KEYSTORE_TIMEOUT)
+            .unwrap_or_else(|_| Err(no_keystore("it is locked, or waits for an answer")))
     }
 
     /// The signed-in user and server, read from the session file without
@@ -214,6 +310,17 @@ impl SessionStore {
         server_url: &str,
         account: &Account,
     ) -> AppResult<SessionInfo> {
+        self.store_with(username, server_url, account, None)
+    }
+
+    /// [`Self::store`] with the key in `key_file` instead of the keystore.
+    pub fn store_with(
+        &self,
+        username: &str,
+        server_url: &str,
+        account: &Account,
+        key_file: Option<&Path>,
+    ) -> AppResult<SessionInfo> {
         let key = randombytes(32);
         let blob = account
             .save(Some(&key))
@@ -224,8 +331,13 @@ impl SessionStore {
             username: username.to_string(),
             server_url: server_url.to_string(),
             blob,
+            key_file: key_file.map(std::path::absolute).transpose()?,
         };
-        write_session(&self.path, &self.entry()?, &key_b64, &stored)?;
+        let key_store = match &stored.key_file {
+            Some(path) => KeyStore::File(path.clone()),
+            None => KeyStore::System(self.entry()?),
+        };
+        write_session(&self.path, &key_store, &key_b64, &stored)?;
         Ok(SessionInfo {
             username: stored.username,
             server_url: stored.server_url,
@@ -260,11 +372,17 @@ impl SessionStore {
         room_key_seal_of(&self.read_key().ok()?)
     }
 
+    /// The session's key, to be deleted once the vault and with it the
+    /// session file, which says where the key is, is gone.
+    pub fn key(&self) -> AppResult<Key> {
+        Ok(Key(self.key_store()?))
+    }
+
     /// Remove the key, without the file, silently: a vault that is being
     /// deleted may never have been signed in.
     pub fn forget_key(&self) {
-        if let Ok(entry) = self.entry() {
-            let _ = entry.delete_credential();
+        if let Ok(key) = self.key_store() {
+            key.delete();
         }
     }
 
@@ -288,8 +406,8 @@ impl SessionStore {
         // the secret that is deleted below, so they stop being readable here,
         // and `reset_sync_cursors` deletes the rows. A room also takes a
         // ticket, which only a signed-in device is given.
-        let _ = fs::remove_file(&self.path);
         self.forget_key();
+        let _ = fs::remove_file(&self.path);
         // Drop sync cursors after the session file is gone, so a crash here
         // leaves the user in a "no session, no cursors" state rather than
         // "no session, stale cursors" (which is the bug we're fixing).
@@ -323,7 +441,7 @@ impl SessionStore {
     /// nothing was done.
     pub fn end(&self, ended: &SignIn, db: Option<&Db>) -> Option<SessionInfo> {
         let info = self.info().ok()??;
-        let key = self.entry().ok()?;
+        let key = self.key_store().ok()?;
         let Some(files) = end_if_signed_in(&self.path, &key, ended) else {
             log::info!("[auth] a refusal for an earlier sign-in came back; the current one stays");
             return None;
@@ -339,6 +457,16 @@ impl SessionStore {
             info.server_url
         );
         Some(info)
+    }
+}
+
+/// This machine has no keystore that answers.
+pub const REASON_NO_KEYSTORE: &str = "no_keystore";
+
+fn no_keystore(detail: &str) -> AppError {
+    AppError::Refused {
+        reason: REASON_NO_KEYSTORE,
+        message: format!("the system's keystore does not answer: {detail}"),
     }
 }
 
@@ -458,7 +586,7 @@ mod tests {
             specifiers: ("disposable-service".into(), KEYRING_ACCOUNT.into()),
             inner: std::sync::Mutex::new(std::cell::RefCell::new(Default::default())),
         }));
-        let key = Entry::new_with_credential(keystore.clone());
+        let key = KeyStore::System(Entry::new_with_credential(keystore.clone()));
         let sign_in = |key: &str| SignIn {
             key: key.into(),
             info: SessionInfo {
@@ -474,6 +602,7 @@ mod tests {
             username: "ann".into(),
             server_url: "https://notes.example.com".into(),
             blob: "second session".into(),
+            key_file: None,
         };
         write_session(&path, &key, "second", &stored).unwrap();
         assert!(end_if_signed_in(&path, &key, &first).is_none());
@@ -486,6 +615,44 @@ mod tests {
         drop(ending);
         assert!(!path.exists());
         assert!(keystore.0.get_password().is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_key_in_a_file_is_found_through_the_session_file_and_goes_with_it() {
+        let dir = std::env::temp_dir().join(format!("ms-key-file-{}", uuid::Uuid::new_v4()));
+        let vault = dir.join("vault");
+        fs::create_dir_all(&vault).unwrap();
+        let key_path = dir.join("secrets").join("agent.key");
+        let store = SessionStore::new(&vault, "agent", "disposable-service");
+        let stored = StoredSession {
+            username: "agent".into(),
+            server_url: "https://notes.example.com".into(),
+            blob: "session".into(),
+            key_file: Some(key_path.clone()),
+        };
+        let key = KeyStore::File(key_path.clone());
+        write_session(&store.path, &key, "secret", &stored).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&key_path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        assert!(store.exists());
+        assert_eq!(store.read_key().unwrap(), "secret");
+
+        let other = SignIn {
+            key: "another".into(),
+            info: store.info().unwrap().unwrap(),
+        };
+        assert!(store.end(&other, None).is_none());
+        let ended = SignIn {
+            key: "secret".into(),
+            info: store.info().unwrap().unwrap(),
+        };
+        assert!(store.end(&ended, None).is_some());
+        assert!(!store.exists() && !key_path.exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 

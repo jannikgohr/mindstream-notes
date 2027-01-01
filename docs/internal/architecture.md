@@ -27,6 +27,7 @@ src-tauri/              Tauri app: commands, keyring, sync schedule, vault runti
   sync-core/            The sync engine and sharing, without Tauri
   host/                 Who owns a vault, its settings, session and sync
                         schedule, without Tauri
+  cli/                  The `mindstream` program, on top of host
   browser-wasm/         Storage core compiled for the browser worker
   plugin-runtime/       The Wasm plugin host
 backend/server/         The sync server (AGPL-3.0), see server-design.md
@@ -207,7 +208,14 @@ strings, converted in the row mappers (`storage-core/src/time.rs`).
   **key** goes in the OS keystore (Credential Manager / Keychain / Secret
   Service) and the **encrypted blob** + username + server URL go in
   `etebase.session`. Both halves are required to unlock, so leaking the file
-  alone yields nothing.
+  alone yields nothing. A machine without a keystore can keep the key in a file
+  that `mindstream login --key-file` names. `etebase.session` records the path,
+  so the app finds the key too; the app itself never chooses a file.
+- **Without windows — [`vault.rs`](../../src-tauri/host/src/vault.rs).** The
+  `mindstream` program opens a vault itself, under the same lock. It leaves two
+  kinds of vault to the app and says so: one whose settings are still in the
+  web view, and one with a backup waiting to be restored. What a command does
+  to an open vault is a request in `admin.rs`.
 - **Search.** Free-text matcher in `storage-core/src/search.rs`: AND token
   semantics, score `+10` per title hit / `+1` per body hit, with snippet +
   highlight ranges. [`api/search-matcher.ts`](../../src/lib/api/search-matcher.ts)

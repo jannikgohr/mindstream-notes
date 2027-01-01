@@ -14,6 +14,7 @@ mod protocol_check_tests;
 
 use std::any::Any;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use etebase::{Account, Stop};
@@ -23,6 +24,7 @@ pub use mindstream_sync_core::sync::*;
 use crate::db::Db;
 use crate::error::{AppError, AppResult};
 use crate::session::{self, SessionInfo, SessionStore, SignIn};
+use crate::ui_settings;
 use crate::vault_jobs::{Job, Jobs};
 
 use scheduler::SyncScheduler;
@@ -55,6 +57,13 @@ pub enum News<'a> {
     Settings,
 }
 
+/// Where an open vault keeps its files.
+pub struct Directories {
+    /// What all vaults of the device share.
+    pub root: PathBuf,
+    pub vault: PathBuf,
+}
+
 /// The open vault a sync is for, and who hears of it.
 pub trait Vault: Clone + Send + Sync + 'static {
     fn db(&self) -> &Db;
@@ -62,13 +71,7 @@ pub trait Vault: Clone + Send + Sync + 'static {
     fn scheduler(&self) -> &SyncScheduler;
     fn session(&self) -> AppResult<SessionStore>;
     fn tell(&self, news: News<'_>);
-    /// Keep for the user which server ended the session.
-    fn keep_ended_session(&self, server_url: &str) -> AppResult<()>;
-    /// Keep for the user the shared folders a sync lost.
-    fn keep_lost_folders(
-        &self,
-        lost: Vec<mindstream_sync_core::sharing::LostFolder>,
-    ) -> AppResult<()>;
+    fn directories(&self) -> AppResult<Directories>;
     /// An import holds the database's write lock until it ends.
     fn is_importing(&self) -> bool {
         false
@@ -82,7 +85,11 @@ pub trait Vault: Clone + Send + Sync + 'static {
         let Some(info) = store.end(ended, Some(self.db())) else {
             return;
         };
-        if let Err(err) = self.keep_ended_session(&info.server_url) {
+        // For the user, who may not have a window open to be told.
+        let kept = self.directories().and_then(|at| {
+            ui_settings::remember_ended_session(&at.root, &at.vault, &info.server_url)
+        });
+        if let Err(err) = kept {
             log::warn!("[auth] could not keep that the session ended: {err}");
         }
         self.tell(News::SessionEnded(&info));
@@ -195,7 +202,8 @@ fn note_lost_folders(vault: &impl Vault) {
             if lost.is_empty() {
                 return Ok(());
             }
-            vault.keep_lost_folders(lost)?;
+            let at = vault.directories()?;
+            ui_settings::remember_lost_folders(&at.root, &at.vault, lost)?;
             vault.tell(News::Settings);
             Ok(())
         });

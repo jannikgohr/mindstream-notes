@@ -124,6 +124,7 @@ jobs:
               - '.github/workflows/test.yml'
             sync_server:
               - 'src-tauri/host/**'
+              - 'src-tauri/cli/**'
               - 'src-tauri/sync-core/**'
               - 'src-tauri/storage-core/**'
               - 'backend/**'
@@ -664,7 +665,7 @@ jobs:
 
       - name: Build the sync engine's tests
         working-directory: src-tauri
-        run: cargo test --locked -p mindstream-sync-core --no-run
+        run: cargo test --locked -p mindstream-sync-core -p mindstream-cli --no-run
 
       # `up` returns once the containers start, before the server listens.
       - name: Wait for disposable sync server
@@ -677,7 +678,7 @@ jobs:
         working-directory: src-tauri
         env:
           MINDSTREAM_TEST_SERVER_URL: http://127.0.0.1:18080
-        run: cargo test --locked -p mindstream-sync-core -- --ignored
+        run: cargo test --locked -p mindstream-sync-core -p mindstream-cli -- --ignored
 
       - name: Server log
         if: failure()
