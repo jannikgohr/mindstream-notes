@@ -1441,7 +1441,7 @@ fn begin_host_startup(
     let job = match app.state::<Host>().jobs.enter() {
         Ok(job) => job,
         Err(error) => {
-            startup_failed(app, operation_id, error);
+            startup_failed(app, operation_id, error.into());
             return Ok(());
         }
     };
@@ -2327,12 +2327,14 @@ fn handle_host(app: &AppHandle, request: Request) -> AppResult<Value> {
                         match last {
                             Some(id) => Ok(id),
                             None => crate::paths::app_data_root(&task_app)
-                                .and_then(|root| crate::profiles::prepare_coordinator_index(&root))
+                                .and_then(|root| {
+                                    Ok(crate::profiles::prepare_coordinator_index(&root)?)
+                                })
                                 .map(|index| index.active),
                         }
                     }
                     Action::ActivateLast => crate::paths::app_data_root(&task_app)
-                        .and_then(|root| crate::profiles::prepare_coordinator_index(&root))
+                        .and_then(|root| Ok(crate::profiles::prepare_coordinator_index(&root)?))
                         .map(|index| index.active),
                     Action::Remember { vault_id, revision } => {
                         let result = crate::paths::app_data_root(&task_app).and_then(|root| {
@@ -4434,17 +4436,33 @@ pub fn report_setup_failure(app: &AppHandle, error: &(dyn std::error::Error + 's
 /// The fixed word the picker translates. Anything else it shows as an
 /// unexpected error with the English message.
 fn setup_failure_reason(error: &(dyn std::error::Error + 'static)) -> Option<&'static str> {
+    use mindstream_host::error::AppError as HostError;
+
+    let damaged = |error: &rusqlite::Error| {
+        matches!(
+            error.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt)
+        )
+        .then_some(REASON_DATABASE_DAMAGED)
+    };
+    if let Some(error) = error.downcast_ref::<HostError>() {
+        return match error {
+            HostError::Refused { reason, .. } => Some(reason),
+            HostError::Db(error) => damaged(error),
+            error if crate::storage_locks::VaultLock::is_busy_error(error) => {
+                Some(REASON_VAULT_BUSY)
+            }
+            _ => None,
+        };
+    }
     match error.downcast_ref::<AppError>()? {
         AppError::Refused { reason, .. } => Some(reason),
-        AppError::Db(error)
-            if matches!(
-                error.sqlite_error_code(),
-                Some(rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt)
-            ) =>
+        AppError::Db(error) => damaged(error),
+        AppError::InvalidArg(message)
+            if crate::storage_locks::VaultLock::is_busy_message(message) =>
         {
-            Some(REASON_DATABASE_DAMAGED)
+            Some(REASON_VAULT_BUSY)
         }
-        error if crate::storage_locks::VaultLock::is_busy_error(error) => Some(REASON_VAULT_BUSY),
         _ => None,
     }
 }
@@ -6677,11 +6695,11 @@ mod tests {
     #[test]
     fn setup_errors_carry_the_word_the_picker_translates() {
         let root = std::env::temp_dir().join(format!("ms-setup-reason-{}", Uuid::new_v4()));
-        let reason = |error: AppError| {
-            // The setup hook boxes each error with `?`.
+        // The setup hook boxes each error with `?`.
+        fn reason(error: impl std::error::Error + 'static) -> Option<&'static str> {
             let boxed: Box<dyn std::error::Error> = error.into();
             setup_failure_reason(boxed.as_ref())
-        };
+        }
         let missing = crate::profiles::resolve_worker(&root, "unindexed")
             .err()
             .unwrap();
@@ -6689,6 +6707,10 @@ mod tests {
 
         let vault = root.join("vault");
         let owner = crate::storage_locks::VaultLock::acquire(&vault).unwrap();
+        let busy = crate::storage_locks::VaultLock::acquire(&vault)
+            .err()
+            .unwrap();
+        assert_eq!(reason(AppError::from(busy)), Some("vault_busy"));
         let busy = crate::storage_locks::VaultLock::acquire(&vault)
             .err()
             .unwrap();

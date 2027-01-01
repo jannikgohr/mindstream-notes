@@ -67,7 +67,7 @@ pub struct VaultLock {
 impl VaultLock {
     /// Read-only ownership probe for startup preflight. Does not create a
     /// directory/lock file or interpret deletion markers before reconciliation.
-    pub(crate) fn is_owned(directory: &Path) -> AppResult<bool> {
+    pub fn is_owned(directory: &Path) -> AppResult<bool> {
         let file = match std::fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -84,7 +84,7 @@ impl VaultLock {
         }
     }
 
-    pub(crate) fn retain_lease(&self) -> Arc<File> {
+    pub fn retain_lease(&self) -> Arc<File> {
         self.file.clone()
     }
     pub fn acquire(directory: &Path) -> AppResult<Self> {
@@ -95,7 +95,7 @@ impl VaultLock {
     /// e2e data-dir override, where a harness restart can start this process
     /// while the one it replaced is still exiting. Returns either way; the
     /// caller's `acquire` still refuses a vault that stayed owned.
-    pub(crate) fn wait_until_released(directory: &Path, timeout: Duration) -> AppResult<()> {
+    pub fn wait_until_released(directory: &Path, timeout: Duration) -> AppResult<()> {
         let deadline = Instant::now() + timeout;
         while Self::is_owned(directory)? && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
@@ -109,7 +109,7 @@ impl VaultLock {
         Self::acquire_inner(directory, false)
     }
 
-    pub(crate) fn acquire_for_delete(directory: &Path) -> AppResult<Self> {
+    pub fn acquire_for_delete(directory: &Path) -> AppResult<Self> {
         Self::acquire_inner(directory, true)?.ok_or_else(|| Self::busy(directory))
     }
 
@@ -120,8 +120,12 @@ impl VaultLock {
     /// Whether `error` is the refusal [`Self::acquire`] gives when another
     /// process holds the vault. It stays an invalid argument at the IPC
     /// boundary; only startup tells it apart.
-    pub(crate) fn is_busy_error(error: &AppError) -> bool {
-        matches!(error, AppError::InvalidArg(message) if message.starts_with(BUSY))
+    pub fn is_busy_error(error: &AppError) -> bool {
+        matches!(error, AppError::InvalidArg(message) if Self::is_busy_message(message))
+    }
+
+    pub fn is_busy_message(message: &str) -> bool {
+        message.starts_with(BUSY)
     }
 
     fn acquire_inner(directory: &Path, deleting: bool) -> AppResult<Option<Self>> {

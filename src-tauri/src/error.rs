@@ -52,6 +52,21 @@ impl AppError {
         mindstream_sync_core::error::from_server(doing, err).into()
     }
 
+    /// For code shared with the program that runs without the app.
+    pub fn into_host(self) -> mindstream_host::error::AppError {
+        use mindstream_host::error::AppError as Host;
+        match self {
+            Self::Db(error) => Host::Db(error),
+            Self::Io(error) => Host::Io(error),
+            Self::NotFound(message) => Host::NotFound(message),
+            Self::InvalidArg(message) => Host::InvalidArg(message),
+            Self::Tauri(error) => Host::InvalidArg(error.to_string()),
+            Self::OverLimit { reason, message } => Host::OverLimit { reason, message },
+            Self::ServerRefused { reason, message } => Host::ServerRefused { reason, message },
+            Self::Refused { reason, message } => Host::Refused { reason, message },
+        }
+    }
+
     /// The limit that was reached, when that is what this error is.
     pub fn limit(&self) -> Option<&str> {
         match self {

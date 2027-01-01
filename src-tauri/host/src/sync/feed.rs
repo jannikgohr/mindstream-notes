@@ -16,17 +16,13 @@ use std::time::Duration;
 use etebase::FeedEndpoint;
 use futures_util::StreamExt;
 use serde::Deserialize;
-use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Notify;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
 use tokio_tungstenite::tungstenite::http::StatusCode;
 use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
 
-use crate::auth;
-
-use super::catch_blocking_panic;
-use super::scheduler::SyncScheduler;
+use super::{catch_blocking_panic, News, Vault};
 
 /// How often to look again while there is nothing to listen for: signed
 /// out, or scheduled sync turned off.
@@ -225,18 +221,20 @@ impl FeedLink {
     }
 }
 
-/// Listen for as long as the app runs. Called once during `setup`.
-pub fn spawn(app: AppHandle) {
-    tauri::async_runtime::spawn(async move {
-        let scheduler = app.state::<SyncScheduler>();
-        keep_listening(
-            &scheduler.feed,
-            || scheduler.is_enabled() && auth::has_session(&app),
-            || listen(&app, &scheduler.feed),
-            || scheduler.request_sync(),
-        )
-        .await
-    });
+/// Listen for as long as the vault is open.
+pub async fn keep_hearing(vault: impl Vault) {
+    let scheduler = vault.scheduler();
+    keep_listening(
+        &scheduler.feed,
+        || scheduler.is_enabled() && signed_in(&vault),
+        || listen(&vault, &scheduler.feed),
+        || scheduler.request_sync(),
+    )
+    .await
+}
+
+fn signed_in(vault: &impl Vault) -> bool {
+    vault.session().is_ok_and(|session| session.exists())
 }
 
 /// `listen` again whenever it ends. It calls [`FeedLink::listening`] once it
@@ -284,14 +282,16 @@ pub(super) async fn keep_listening<L: Future<Output = Result<(), String>>>(
     }
 }
 
-async fn endpoint(app: &AppHandle) -> Result<Option<FeedEndpoint>, String> {
-    let app = app.clone();
+async fn endpoint(vault: &impl Vault) -> Result<Option<FeedEndpoint>, String> {
+    let vault = vault.clone();
     // Restoring the session reads the keyring and constructs the etebase
     // client, both blocking.
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         catch_blocking_panic("feed", || {
-            let Some(account) =
-                auth::try_restore(&app).map_err(|e| format!("restore session: {e}"))?
+            let Some((account, _)) = vault
+                .session()
+                .and_then(|session| session.restore())
+                .map_err(|e| format!("restore session: {e}"))?
             else {
                 return Ok(None);
             };
@@ -306,19 +306,10 @@ async fn endpoint(app: &AppHandle) -> Result<Option<FeedEndpoint>, String> {
     .map_err(|e| format!("feed task: {e}"))?
 }
 
-/// Tell the UI that the invitations waiting for this account may have
-/// changed, so it lists them again.
-fn announce_invitations(app: &AppHandle) {
-    let event = crate::app_events::AppEvent::InvitationsChanged.as_str();
-    if let Err(err) = app.emit(event, ()) {
-        log::warn!("[feed] failed to emit {event}: {err}");
-    }
-}
-
 /// Connect and pass on what the server says until the connection ends.
 /// `Err` means it never got as far as listening.
-async fn listen(app: &AppHandle, link: &FeedLink) -> Result<(), String> {
-    let Some(endpoint) = endpoint(app).await? else {
+async fn listen(vault: &impl Vault, link: &FeedLink) -> Result<(), String> {
+    let Some(endpoint) = endpoint(vault).await? else {
         return Ok(());
     };
     let mut request = endpoint
@@ -332,7 +323,7 @@ async fn listen(app: &AppHandle, link: &FeedLink) -> Result<(), String> {
             .parse()
             .map_err(|_| "session token is not a valid header".to_string())?,
     );
-    let scheduler = app.state::<SyncScheduler>();
+    let scheduler = vault.scheduler();
     let connecting = tokio_tungstenite::connect_async(request);
     let connected = tokio::time::timeout(CONNECT_LIMIT, connecting)
         .await
@@ -357,7 +348,7 @@ async fn listen(app: &AppHandle, link: &FeedLink) -> Result<(), String> {
     // is in none of them, and no later message will mention it, so the
     // notifications are told to list the invitations again as well.
     scheduler.request_sync();
-    announce_invitations(app);
+    vault.tell(News::Invitations);
 
     loop {
         let message = match tokio::time::timeout(SILENCE_LIMIT, socket.next()).await {
@@ -382,7 +373,7 @@ async fn listen(app: &AppHandle, link: &FeedLink) -> Result<(), String> {
                 if news.invitations {
                     // Nothing to sync for an invitation that waits. The
                     // notifications list them again.
-                    announce_invitations(app);
+                    vault.tell(News::Invitations);
                 }
                 if news.worth_a_sync() {
                     log::debug!(
@@ -406,7 +397,7 @@ async fn listen(app: &AppHandle, link: &FeedLink) -> Result<(), String> {
             _ => {}
         }
         // Signed out, or sync turned off, while connected.
-        if !scheduler.is_enabled() || !auth::has_session(app) {
+        if !scheduler.is_enabled() || !signed_in(vault) {
             return Ok(());
         }
     }

@@ -3,6 +3,7 @@ use crate::{
     error::{AppError, AppResult, CommandResult},
     storage_locks::RootLock,
 };
+use mindstream_host::ui_settings::valid_theme_id as valid_id;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, path::Path, sync::LazyLock};
 use tauri::{AppHandle, Emitter, Manager};
@@ -52,16 +53,6 @@ pub struct Preset {
 struct Document {
     version: u32,
     presets: BTreeMap<String, Preset>,
-}
-
-pub(crate) fn valid_id(id: &str) -> bool {
-    let id = id.strip_prefix("builtin:").unwrap_or(id);
-    !id.is_empty()
-        && id.len() <= 64
-        && id.as_bytes()[0].is_ascii_lowercase()
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
 fn invalid() -> AppError {

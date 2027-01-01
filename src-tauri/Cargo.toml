@@ -17,9 +17,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 # cover both. The storage and sync cores are default members too, so their
 # migrated tests run with the native regression suite.
 [workspace]
-members = [".", "plugin-runtime", "plugin-fixtures", "storage-core", "sync-core", "browser-wasm", "browser-import-wasm", "typst-wasm", "ink"]
+members = [".", "plugin-runtime", "plugin-fixtures", "storage-core", "sync-core", "host", "browser-wasm", "browser-import-wasm", "typst-wasm", "ink"]
 exclude = ["vendor/sqlite-wasm-vfs"]
-default-members = [".", "plugin-runtime", "storage-core", "sync-core", "ink"]
+default-members = [".", "plugin-runtime", "storage-core", "sync-core", "host", "ink"]
 
 [patch.crates-io]
 # Keep the compatible 0.2 ABI and repair single-connection hot-journal recovery.
@@ -31,14 +31,14 @@ default = ["bundled-aot"]
 # disables this default to avoid compiling a second, all-architecture runtime
 # for the host build script.
 bundled-aot = ["dep:mindstream-plugin-runtime"]
-dev-environment = []
+dev-environment = ["mindstream-host/dev-environment"]
 # Permit the MINDSTREAM_PROFILE_DIR env override of the active profile
 # directory in a *release* build. Dev (debug_assertions) builds always
 # allow it; production release builds do NOT unless this feature is
 # enabled. The e2e harness builds the binary with `--features
 # e2e-data-dir` so each run can be isolated to a temp directory, while a
 # shipped release can never be redirected by a stray env var.
-e2e-data-dir = ["mindstream-sync-core/e2e"]
+e2e-data-dir = ["mindstream-sync-core/e2e", "mindstream-host/e2e-data-dir"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = ["codegen"] }
@@ -49,6 +49,7 @@ mindstream-plugin-runtime = { path = "plugin-runtime", features = ["aot-build"],
 [dependencies]
 mindstream-storage-core = { path = "storage-core" }
 mindstream-sync-core = { path = "sync-core" }
+mindstream-host = { path = "host" }
 tauri = { version = "2.11", features = ["unstable", "tray-icon", "image-png"] }
 tauri-plugin-shell = "2"
 tauri-plugin-dialog = "2"
@@ -69,12 +70,7 @@ etebase = { path = "../vendor/etebase-rs", features = ["networking"] }
 # Drawn here so the secret in it never passes through a web library.
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 
-# Keyring — v4 architecture: the API lives in keyring-core, and each
-# OS backend is its own crate. Pulling them in via target.cfg blocks
-# below keeps mobile builds (which can't link the desktop secret-
-# service / windows-native deps) clean. set_default_store() is wired
-# from run() in this file so the right store is registered before any
-# auth code touches an Entry.
+# Plugin secrets. The system's store is registered by `mindstream_host::keyring`.
 keyring-core = "1"
 zeroize = "1"
 
@@ -92,14 +88,12 @@ rmp-serde = "1"
 # Holds the fields of a pulled item that a newer app version added, so a
 # push from this one sends them back (sync::payloads::Unknown).
 rmpv = { version = "1", features = ["with-serde"] }
-serde_bytes = "0.11"
 sha2 = "0.11"
 hex = "0.4"
 tokio = { version = "1.52.3", features = ["time", "sync", "macros", "rt-multi-thread"] }
 # The change feed: one socket to the sync server, opened by the Rust side
 # because it carries the session token.
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
-futures-util = { version = "0.3", default-features = false }
 
 # Backup format: backups are zip files containing manifest.json + the
 # SQLite snapshot (see src/backup.rs). default-features keeps DEFLATE
@@ -143,6 +137,7 @@ md-5 = "0.11.0"
 tar = "0.4"
 mindstream-storage-core = { path = "storage-core", features = ["test-support"] }
 mindstream-sync-core = { path = "sync-core", features = ["test-support"] }
+mindstream-host = { path = "host", features = ["test-support"] }
 mindstream-plugin-fixtures = { path = "plugin-fixtures" }
 tempfile = "3"
 tauri = { version = "2.11", features = ["test"] }
@@ -191,21 +186,7 @@ tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 # stays on android_logger (logcat).
 tauri-plugin-log = "2"
 
-# ---- keyring v4 platform backends ----
-# Each crate's Store::new() returns Result<Arc<Self>>, which coerces
-# into the Arc<dyn CredentialStoreApi + Send + Sync> that
-# keyring_core::set_default_store accepts.
-
-[target.'cfg(target_os = "macos")'.dependencies]
-apple-native-keyring-store = { version = "1", features = ["keychain", "protected"] }
-
-[target.'cfg(target_os = "ios")'.dependencies]
-# iOS only exposes the protected-data store. The `keychain` feature is
-# silently ignored there, so don't bother enabling it.
-apple-native-keyring-store = { version = "1", features = ["protected"] }
-
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-native-keyring-store = "1"
 # WebView2 COM interfaces, for the one call in src/webview_memory.rs that
 # tells a hidden webview it may release caches. Tauri hands us the
 # `ICoreWebView2Controller` from `PlatformWebview::controller()`, so the
@@ -224,22 +205,12 @@ gtk = "0.18"
 # Turns WebRTC off in the webview (plugins/webview_preview.rs); wry's version.
 webkit2gtk = "2.0"
 muda = { version = "0.19", default-features = false, features = ["gtk"] }
-# Matches the v3 `sync-secret-service` feature we were using before.
-# crypto-rust avoids pulling in OpenSSL on Linux; vendored keeps the
-# dbus link static so the binary doesn't grow a runtime dep on the
-# distro's libdbus.
-dbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust", "vendored"] }
 # Reads the desktop portal's colour scheme to pick the tray icon tone.
 dbus = "0.9"
 
 [target.'cfg(target_os = "android")'.dependencies]
 # Open save-picker content URIs through Android's ContentResolver.
 tauri-plugin-fs = "2"
-# Requires ndk-context to be initialised from Java before any Store
-# is created — see Keyring.kt + MainActivity.onCreate in
-# src-tauri/gen/android/app/...
-android-native-keyring-store = "1"
-
 # `log` is just a facade — without a concrete backend, every
 # `log::info!` / `log::warn!` call silently no-ops. android_logger
 # routes Rust logs into logcat under a configurable tag so the

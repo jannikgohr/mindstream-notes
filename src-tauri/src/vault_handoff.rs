@@ -131,7 +131,7 @@ pub(crate) fn quarantine_unresumable(root: &Path) -> AppResult<Option<PathBuf>> 
     if resumable {
         return Ok(None);
     }
-    crate::root_documents::set_aside(&root.join(FILE)).map(Some)
+    Ok(Some(crate::root_documents::set_aside(&root.join(FILE))?))
 }
 
 fn write_locked(root: &Path, record: &Record) -> AppResult<()> {
@@ -213,7 +213,7 @@ pub(crate) fn abandon(root: &Path) -> AppResult<Option<PathBuf>> {
     if !root.join(FILE).try_exists()? {
         return Ok(None);
     }
-    crate::root_documents::set_aside(&root.join(FILE)).map(Some)
+    Ok(Some(crate::root_documents::set_aside(&root.join(FILE))?))
 }
 
 /// Caller has proved the old target's physical lease is released. Journal the

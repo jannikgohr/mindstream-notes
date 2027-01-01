@@ -904,7 +904,7 @@ dev and e2e builds) still only prints the message to stderr.
 
 ### Single SQLite connection behind one mutex — _known limitation_
 
-The whole app shares one `Mutex<Connection>` (`src-tauri/src/db/mod.rs`). History
+The whole app shares one `Mutex<Connection>` (`src-tauri/host/src/db.rs`). History
 capture does its CPU-heavy work (decompress / diff / compress / base64)
 **off** that lock — read the dedup baseline under the lock, compute released,
 re-acquire only to insert — but every DB operation still serializes on that one

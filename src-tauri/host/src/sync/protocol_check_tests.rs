@@ -165,7 +165,7 @@ fn sync_seen_by(info: Info) -> (Result<SyncDelta, RunError>, Seen) {
     let account = signed_up_at(&url);
     seen.lock().unwrap().clear();
     let db = open_memory_for_tests();
-    let session = auth::SessionInfo {
+    let session = SessionInfo {
         username: "ann".into(),
         server_url: url,
     };
@@ -175,7 +175,8 @@ fn sync_seen_by(info: Info) -> (Result<SyncDelta, RunError>, Seen) {
 
 fn refusal(result: Result<SyncDelta, RunError>) -> Option<String> {
     match result {
-        Err(RunError::Failed(err)) => CommandError::from(err).reason,
+        Err(RunError::Failed(AppError::Refused { reason, .. })) => Some(reason.to_string()),
+        Err(RunError::Failed(err)) => panic!("{err}"),
         Err(RunError::Unreachable(detail)) => panic!("unreachable: {detail}"),
         Ok(_) => panic!("the sync went through"),
     }
@@ -246,7 +247,9 @@ fn a_sync_checks_the_server_its_account_is_on() {
         etebase::utils::to_base64(&key).unwrap()
     };
     let key = sign_in_to(&old);
-    let (account, sign_in) = auth::restore_signed_in(&path, || Ok(key)).unwrap().unwrap();
+    let (account, sign_in) = session::restore_signed_in(&path, || Ok(key))
+        .unwrap()
+        .unwrap();
     sign_in_to(&new);
     seen_by_old.lock().unwrap().clear();
     seen_by_new.lock().unwrap().clear();

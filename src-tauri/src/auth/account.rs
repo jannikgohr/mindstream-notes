@@ -7,12 +7,10 @@
 //! the few this module adds. The UI translates the reasons it knows and
 //! shows the message for the rest.
 
-use std::time::Duration;
-
 use etebase::error::Error as ServerError;
 use etebase::{Account, InviteLink, RecoveryKey, SignupWith, User};
-use mindstream_sync_core::error::{from_server, AppResult as CoreResult};
-use mindstream_sync_core::server::{fetch_server_info, parse_server_info, ServerInfo};
+use mindstream_sync_core::error::from_server;
+use mindstream_sync_core::server::ServerInfo;
 use mindstream_sync_core::sync::is_auth_error;
 use qrcode::render::svg;
 use qrcode::QrCode;
@@ -22,15 +20,14 @@ use tauri::{AppHandle, Manager};
 use crate::error::{CommandError, CommandResult};
 
 use super::{
-    active_keyring_account, client_for, end_session_locally, persist_account, resolve_server_url,
-    session_path, store_session, try_restore_signed_in, SessionInfo,
+    client_for, compatible_server, end_session_locally, resolve_server_url, store,
+    try_restore_signed_in, SessionInfo,
 };
 
 /// What was typed is not a recovery key: too short, or a typing mistake.
 const REASON_NOT_A_RECOVERY_KEY: &str = "recovery_key_malformed";
 const REASON_NOT_SIGNED_IN: &str = "not_signed_in";
 
-const SERVER_INFO_TIMEOUT: Duration = Duration::from_secs(8);
 /// Side of the QR code in pixels, before the page scales it.
 const QR_SIZE: u32 = 220;
 
@@ -116,8 +113,7 @@ pub async fn account_signup(args: SignupArgs, app: AppHandle) -> CommandResult<N
         None => resolve_server_url(&args.server_type, args.server_url.as_deref())?,
     };
     compatible_server(&server_url).await?;
-    let path = session_path(&app)?;
-    let keyring_account = active_keyring_account(&app);
+    let store = store(&app)?;
 
     let job = app.state::<crate::vault_jobs::Jobs>().enter()?;
     tauri::async_runtime::spawn_blocking(move || -> CommandResult<NewAccount> {
@@ -141,13 +137,7 @@ pub async fn account_signup(args: SignupArgs, app: AppHandle) -> CommandResult<N
                 log::warn!("[account] signed up by an invite link but could not join by it: {e}");
             }
         }
-        let session = store_session(
-            &path,
-            &keyring_account,
-            args.username.trim(),
-            &server_url,
-            &account,
-        )?;
+        let session = store.store(args.username.trim(), &server_url, &account)?;
         Ok(NewAccount {
             session,
             recovery_key: recovery_key.to_string(),
@@ -186,8 +176,7 @@ pub async fn account_recover(args: RecoverArgs, app: AppHandle) -> CommandResult
     // Checked here, so a typing mistake costs no attempt at the server.
     let key = parse_recovery_key(&args.recovery_key)?;
     compatible_server(&server_url).await?;
-    let path = session_path(&app)?;
-    let keyring_account = active_keyring_account(&app);
+    let store = store(&app)?;
 
     let job = app.state::<crate::vault_jobs::Jobs>().enter()?;
     tauri::async_runtime::spawn_blocking(move || -> CommandResult<NewAccount> {
@@ -199,7 +188,7 @@ pub async fn account_recover(args: RecoverArgs, app: AppHandle) -> CommandResult
         let (account, new_key) = recovery
             .complete(&args.new_password)
             .map_err(|e| refusal("recover", e))?;
-        let session = store_session(&path, &keyring_account, username, &server_url, &account)?;
+        let session = store.store(username, &server_url, &account)?;
         Ok(NewAccount {
             session,
             recovery_key: new_key.to_string(),
@@ -338,14 +327,14 @@ pub async fn account_change_password(
     code: Option<String>,
     app: AppHandle,
 ) -> CommandResult<()> {
-    let app_for_save = app.clone();
+    let store = store(&app)?;
     with_account(app, "change the password", move |account| {
         account.change_password(&current_password, &new_password, typed(code.as_deref()))?;
         // The server has the new password from here on. A session file
         // that could not be rewritten still holds a working session, so
         // this is worth a warning and not a failure the user would read
         // as "the password did not change".
-        if let Err(err) = persist_account(&app_for_save, account) {
+        if let Err(err) = store.persist(account) {
             log::warn!("[auth] password changed but the session was not rewritten: {err}");
         }
         Ok(())
@@ -409,33 +398,6 @@ pub async fn account_server_info(
 ) -> CommandResult<ServerInfo> {
     let server_url = resolve_server_url(&server_type, server_url.as_deref())?;
     Ok(compatible_server(&server_url).await?)
-}
-
-/// The server's info, once it is known to speak this app's protocol. Every
-/// command that signs the device in asks first: a server on another level
-/// accepts the sign-in and then cannot read what the app sends it.
-pub(super) async fn compatible_server(server_url: &str) -> CoreResult<ServerInfo> {
-    let client = reqwest::Client::builder()
-        .timeout(SERVER_INFO_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| {
-            mindstream_sync_core::error::AppError::InvalidArg(format!("server info client: {e}"))
-        })?;
-    fetch_server_info(&client, server_url).await
-}
-
-/// [`compatible_server`] for a device that is already signed in, from the
-/// blocking pool. A session outlives an update of the app or the server, so
-/// a sync, a repair and a share action each ask again before they touch the
-/// server: one on another level takes what this app writes without a word.
-/// The account's client asks, and keeps the connection for what follows.
-pub(crate) fn check_server(account: &Account) -> CoreResult<()> {
-    let (status, body) = account
-        .mindstream()
-        .server_info(SERVER_INFO_TIMEOUT)
-        .map_err(|e| from_server("server info", e))?;
-    parse_server_info(status, &body).map(drop)
 }
 
 #[cfg(test)]

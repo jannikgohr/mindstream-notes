@@ -230,7 +230,7 @@ pub(crate) fn quarantine_unresumable(
     if resumable {
         return Ok(None);
     }
-    crate::root_documents::set_aside(&root.join(FILE)).map(Some)
+    Ok(Some(crate::root_documents::set_aside(&root.join(FILE))?))
 }
 
 fn write_locked(root: &Path, record: &Record) -> AppResult<()> {
@@ -350,7 +350,7 @@ pub(crate) fn attempt_failed(root: &Path, operation_id: Uuid) -> AppResult<Optio
     if record.failed_attempts < MAX_ATTEMPTS {
         return Ok(None);
     }
-    crate::root_documents::set_aside(&root.join(FILE)).map(Some)
+    Ok(Some(crate::root_documents::set_aside(&root.join(FILE))?))
 }
 
 /// Write the consumed state only after every saved vault and final activation

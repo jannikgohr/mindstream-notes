@@ -70,7 +70,7 @@ build by hand:
 
 - **Data isolation and restart.** `MINDSTREAM_PROFILE_DIR` points each client
   at a temp dir; quitting and relaunching against the same dir is how restart
-  assertions work. The override (`dir_override` in `src-tauri/src/profiles.rs`)
+  assertions work. The override (`dir_override` in `src-tauri/host/src/profiles.rs`)
   works only in dev builds and `e2e-data-dir` builds, so a shipped binary can't
   be redirected by a stray env var.
 - **Dictionaries are not in the profile.** They live under the app-data root,

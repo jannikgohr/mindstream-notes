@@ -4123,6 +4123,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "mindstream-host"
+version = "0.1.0"
+dependencies = [
+ "android-native-keyring-store",
+ "apple-native-keyring-store",
+ "chrono",
+ "dbus-secret-service-keyring-store",
+ "etebase",
+ "futures-util",
+ "hex",
+ "keyring-core",
+ "log",
+ "mindstream-storage-core",
+ "mindstream-sync-core",
+ "reqwest 0.12.28",
+ "rmp-serde",
+ "rusqlite",
+ "serde",
+ "serde_bytes",
+ "serde_json",
+ "sha2 0.11.0",
+ "tokio",
+ "tokio-tungstenite",
+ "uuid",
+ "windows-native-keyring-store",
+]
+
+[[package]]
 name = "mindstream-ink"
 version = "0.1.0"
 dependencies = [
@@ -4133,19 +4161,15 @@ dependencies = [
 name = "mindstream-notes"
 version = "0.5.2"
 dependencies = [
- "android-native-keyring-store",
  "android_logger 0.14.1",
- "apple-native-keyring-store",
  "base64 0.22.1",
  "chacha20poly1305",
  "chrono",
  "dbus",
- "dbus-secret-service-keyring-store",
  "ed25519-dalek",
  "encoding_rs",
  "etebase",
  "flate2",
- "futures-util",
  "gtk",
  "hex",
  "hkdf",
@@ -4155,6 +4179,7 @@ dependencies = [
  "libc",
  "log",
  "md-5",
+ "mindstream-host",
  "mindstream-plugin-fixtures",
  "mindstream-plugin-runtime",
  "mindstream-storage-core",
@@ -4168,7 +4193,6 @@ dependencies = [
  "rmpv",
  "rusqlite",
  "serde",
- "serde_bytes",
  "serde_json",
  "sha2 0.11.0",
  "similar",
@@ -4200,7 +4224,6 @@ dependencies = [
  "webview2-com",
  "windows",
  "windows-core 0.61.2",
- "windows-native-keyring-store",
  "yrs 0.26.0",
  "zeroize",
  "zip 8.6.0",

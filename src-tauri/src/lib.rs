@@ -14,7 +14,6 @@
 pub mod app_events;
 pub mod app_restart;
 pub mod assets;
-mod atomic_file;
 pub mod auth;
 pub mod backup;
 #[cfg(desktop)]
@@ -46,11 +45,9 @@ pub mod desktop_settings;
 mod device_notifications;
 pub mod drawing;
 mod e2e_picker;
-pub mod environment;
 pub mod error;
 pub mod export_session;
 mod external_url;
-mod file_lock;
 #[cfg(desktop)]
 pub mod foreground;
 pub mod history;
@@ -68,7 +65,6 @@ pub mod paths;
 pub mod pdf_text;
 pub mod plugins;
 pub mod profiles;
-pub mod root_documents;
 mod save_dialog;
 pub mod search;
 pub mod serde_helpers;
@@ -79,7 +75,6 @@ mod shortcut_actions;
 mod shortcut_routing;
 pub mod signatures;
 pub mod spellcheck;
-pub mod storage_locks;
 pub mod sync;
 pub mod system;
 pub mod theme_presets;
@@ -117,6 +112,8 @@ use tauri_plugin_window_state::{StateFlags, WindowExt};
 
 use crate::db::Db;
 
+pub use mindstream_host::{atomic_file, environment, file_lock, root_documents, storage_locks};
+
 #[cfg(desktop)]
 const AUTOSTART_ARG: &str = "--mindstream-autostart";
 #[cfg(desktop)]
@@ -124,75 +121,6 @@ const WINDOW_STATE_FLAGS: StateFlags = StateFlags::SIZE
     .union(StateFlags::POSITION)
     .union(StateFlags::MAXIMIZED)
     .union(StateFlags::FULLSCREEN);
-
-/// Pick a platform credential store and register it with keyring-core
-/// so subsequent `Entry::new(...)` calls in `auth::*` know where to
-/// read/write secrets. v4 of the keyring ecosystem split each backend
-/// into its own crate; this function is the only place we name them.
-///
-/// On Android the upstream store also needs `ndk-context` to be
-/// initialised from Java before this runs — see Keyring.kt and
-/// MainActivity.onCreate.
-///
-/// Failures here are logged but non-fatal: the rest of the app still
-/// boots so the user can use local-only features; signin/signout will
-/// surface a clear "no keyring store" error when they're invoked.
-///
-/// Tried again on the next call after a failure: on Linux the user can start
-/// a Secret Service provider while the app runs.
-pub(crate) fn ensure_keyring() {
-    static INIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _guard = INIT.lock().unwrap_or_else(|e| e.into_inner());
-    if keyring_core::get_default_store().is_none() {
-        init_keyring();
-    }
-}
-
-fn init_keyring() {
-    let result: Result<(), String> = (|| {
-        #[cfg(target_os = "macos")]
-        {
-            let store = apple_native_keyring_store::keychain::Store::new()
-                .map_err(|e| format!("apple keychain store: {e}"))?;
-            keyring_core::set_default_store(store);
-        }
-
-        #[cfg(target_os = "ios")]
-        {
-            let store = apple_native_keyring_store::protected::Store::new()
-                .map_err(|e| format!("apple protected store: {e}"))?;
-            keyring_core::set_default_store(store);
-        }
-
-        #[cfg(target_os = "windows")]
-        {
-            let store = windows_native_keyring_store::Store::new()
-                .map_err(|e| format!("windows credential store: {e}"))?;
-            keyring_core::set_default_store(store);
-        }
-
-        #[cfg(target_os = "linux")]
-        {
-            let store = dbus_secret_service_keyring_store::Store::new()
-                .map_err(|e| format!("linux secret-service store: {e}"))?;
-            keyring_core::set_default_store(store);
-        }
-
-        #[cfg(target_os = "android")]
-        {
-            // Store::new() panics if ndk-context isn't initialised, so we
-            // expect Keyring.initializeNdkContext to have run already.
-            let store = android_native_keyring_store::Store::new()
-                .map_err(|e| format!("android keystore: {e}"))?;
-            keyring_core::set_default_store(store);
-        }
-
-        Ok(())
-    })();
-    if let Err(e) = result {
-        log::warn!("[boot] keyring init failed: {e} — sign-in/out will error");
-    }
-}
 
 #[cfg(not(desktop))]
 #[tauri::command]
@@ -413,7 +341,7 @@ pub fn run() {
                 )?;
             }
             // Keyring store is registered lazily on first credential access
-            // via `ensure_keyring()`, so D-Bus/keystore setup never blocks
+            // via `keyring::ensure()`, so D-Bus/keystore setup never blocks
             // window creation.
 
             // Resolve the active profile directory and register it in
@@ -649,7 +577,9 @@ pub fn run() {
             app.manage(vault_jobs::Jobs::default());
             app.manage(vault_jobs::Saves::default());
             app.manage(sync::scheduler::SyncScheduler::new());
-            sync::scheduler::spawn(app.handle().clone());
+            tauri::async_runtime::spawn(sync::scheduler::keep_syncing(sync::AppVault(
+                app.handle().clone(),
+            )));
             // An invite link opened outside the app, now or when it started.
             app.manage(deep_links::PendingInviteLink::default());
             #[cfg(desktop)]
@@ -660,7 +590,9 @@ pub fn run() {
             deep_links::listen(app.handle());
             // The server says when something changed elsewhere, so that
             // sync does not have to wait for the next tick.
-            sync::feed::spawn(app.handle().clone());
+            tauri::async_runtime::spawn(sync::feed::keep_hearing(sync::AppVault(
+                app.handle().clone(),
+            )));
 
             // Trash retention sweep — same setup pattern. Starts
             // disabled until the JS settings effect hands over the

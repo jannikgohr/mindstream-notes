@@ -13,7 +13,7 @@
  * that tells you the stack is down.
  *
  * The per-test isolation seam is `MINDSTREAM_PROFILE_DIR` (see
- * src-tauri/src/profiles.rs::dir_override, gated to dev builds and the
+ * src-tauri/host/src/profiles.rs::dir_override, gated to dev builds and the
  * `e2e-data-dir` cargo feature). A relaunch against the *same* dir is how the
  * restart assertions work; a *fresh* dir per spec keeps runs from leaking.
  *

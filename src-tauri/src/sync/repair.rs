@@ -79,7 +79,7 @@ pub async fn audit_corrupt_remote_items(app: AppHandle) -> CommandResult<Corrupt
                 let account = auth::try_restore(&app_for_blocking)
                     .map_err(|e| format!("restore session: {e}"))?
                     .ok_or_else(|| "not signed in".to_string())?;
-                auth::account::check_server(&account).map_err(|e| e.to_string())?;
+                mindstream_host::session::check_server(&account).map_err(|e| e.to_string())?;
                 let db = app_for_blocking.state::<Db>();
                 audit_impl(&db, &account).map_err(|e| e.to_string())
             })
@@ -241,7 +241,7 @@ pub async fn purge_corrupt_remote_note(
                 let account = auth::try_restore(&app_for_blocking)
                     .map_err(|e| format!("restore session: {e}"))?
                     .ok_or_else(|| "not signed in".to_string())?;
-                auth::account::check_server(&account).map_err(|e| e.to_string())?;
+                mindstream_host::session::check_server(&account).map_err(|e| e.to_string())?;
                 let db = app_for_blocking.state::<Db>();
                 purge_impl(&db, &account, &etebase_uid, &note_id).map_err(|e| e.to_string())
             })

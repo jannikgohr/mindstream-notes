@@ -4,14 +4,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use mindstream_storage_core::migrations::{lineage, Lineage};
+use mindstream_storage_core::migrations::{self, lineage, Lineage};
 use rusqlite::{config::DbConfig, Connection, OpenFlags};
-use tauri::{AppHandle, Manager, Runtime};
 
-use crate::error::{AppError, AppResult, CommandError, CommandResult};
-use crate::vault_jobs::{Jobs, Saves};
-
-pub mod migrations;
+use crate::error::{AppError, AppResult};
 
 // Fields drop in declaration order: close SQLite before releasing ownership.
 pub struct Db {
@@ -101,37 +97,15 @@ pub static UNSENT_CHANGE: tokio::sync::Notify = tokio::sync::Notify::const_new()
 /// Held by work that changes the vault, for as long as it does.
 static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Runs work on the vault that can take a while, off the main thread, so that
-/// the window stays usable. Closing the vault waits for it.
-pub async fn off_main<R: Runtime, T: Send + 'static>(
-    app: AppHandle<R>,
-    work: impl FnOnce(&Db) -> AppResult<T> + Send + 'static,
-) -> CommandResult<T> {
-    let job = app.state::<Jobs>().enter()?;
-    run(app, job, work).await
+/// Waits for the changes that arrived before, and keeps later ones out until
+/// it is dropped.
+pub async fn turn() -> tokio::sync::MutexGuard<'static, ()> {
+    TURN.lock().await
 }
 
-/// [`off_main`] for work that changes the vault: such changes are made in the
-/// order they arrived.
-pub async fn in_turn<R: Runtime, T: Send + 'static>(
-    app: AppHandle<R>,
-    work: impl FnOnce(&Db) -> AppResult<T> + Send + 'static,
-) -> CommandResult<T> {
-    let job = app.state::<Jobs>().enter()?;
-    let turn = TURN.lock().await;
-    run(app, (job, turn), work).await
-}
-
-/// [`in_turn`] for the quick changes a window makes, the saves of its editors
-/// first of all. The last of them come while the vault is closing, once its
-/// services have stopped.
-pub async fn save_in_turn<R: Runtime, T: Send + 'static>(
-    app: AppHandle<R>,
-    work: impl FnOnce(&Db) -> AppResult<T> + Send + 'static,
-) -> CommandResult<T> {
-    let job = app.state::<Saves>().enter()?;
-    let turn = TURN.lock().await;
-    run(app, (job, turn), work).await
+/// [`turn`] off the async runtime.
+pub fn blocking_turn() -> tokio::sync::MutexGuard<'static, ()> {
+    TURN.blocking_lock()
 }
 
 /// Resolves once the changes that arrived before it are made.
@@ -139,20 +113,7 @@ pub async fn earlier_changes_made() {
     drop(TURN.lock().await);
 }
 
-async fn run<R: Runtime, T: Send + 'static>(
-    app: AppHandle<R>,
-    held: impl Send + 'static,
-    work: impl FnOnce(&Db) -> AppResult<T> + Send + 'static,
-) -> CommandResult<T> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let _held = held;
-        work(&app.state::<Db>()).map_err(Into::into)
-    })
-    .await
-    .map_err(|e| CommandError::task(format!("vault task: {e}")))?
-}
-
-pub(crate) fn sidecar(file: &Path, suffix: &str) -> std::path::PathBuf {
+pub fn sidecar(file: &Path, suffix: &str) -> std::path::PathBuf {
     let mut name = file.as_os_str().to_os_string();
     name.push(suffix);
     std::path::PathBuf::from(name)
@@ -173,7 +134,7 @@ impl Db {
         let created = migrations::run(&mut conn)?;
         // The first sync of a run asks the server about everything, see
         // `sync::changes`.
-        crate::sync::forget_account_cursor(&conn)?;
+        mindstream_sync_core::sync::forget_account_cursor(&conn)?;
         mindstream_storage_core::trash_retention::forget_reading(&conn)?;
         mindstream_storage_core::unsent::watch(&conn, || UNSENT_CHANGE.notify_one())?;
         let path = conn
@@ -217,7 +178,10 @@ impl Db {
 
     /// A short read the user waits for, such as opening a note. It does not
     /// wait for a long write that holds the connection.
-    pub fn read<R>(&self, f: impl FnOnce(&Connection) -> AppResult<R>) -> AppResult<R> {
+    pub fn read<R, E: From<rusqlite::Error>>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<R, E>,
+    ) -> Result<R, E> {
         let Some(reader) = &self.reader else {
             return self.with_conn(f);
         };
@@ -228,9 +192,9 @@ impl Db {
     }
 
     /// Run a closure against the connection (read).
-    pub fn with_conn<F, R>(&self, f: F) -> AppResult<R>
+    pub fn with_conn<F, R, E>(&self, f: F) -> Result<R, E>
     where
-        F: FnOnce(&Connection) -> AppResult<R>,
+        F: FnOnce(&Connection) -> Result<R, E>,
     {
         let conn = self.conn.lock();
         f(&conn)
@@ -238,9 +202,9 @@ impl Db {
 
     /// Run a closure against the connection (write — borrowed mutably so
     /// transactions are possible).
-    pub fn with_conn_mut<F, R>(&self, f: F) -> AppResult<R>
+    pub fn with_conn_mut<F, R, E>(&self, f: F) -> Result<R, E>
     where
-        F: FnOnce(&mut Connection) -> AppResult<R>,
+        F: FnOnce(&mut Connection) -> Result<R, E>,
     {
         let mut conn = self.conn.lock();
         f(&mut conn)
@@ -253,10 +217,10 @@ impl Db {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub use mindstream_storage_core::db::cut_in;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn open_memory_for_tests() -> Db {
     Db {
         reader: None,
@@ -308,7 +272,7 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(rules, 1);
-            Ok(())
+            Ok::<_, AppError>(())
         })
         .unwrap();
 
@@ -322,7 +286,7 @@ mod tests {
         let (dir, path) = temp_db();
         let cursors = |db: &Db| {
             db.with_conn(|c| {
-                Ok(c.query_row(
+                Ok::<_, AppError>(c.query_row(
                     "SELECT (SELECT stoken FROM account), (SELECT stoken FROM spaces
                       WHERE id = 'vault')",
                     [],
@@ -348,7 +312,7 @@ mod tests {
                     "UPDATE spaces SET stoken = 'st_vault' WHERE id = 'vault'",
                     [],
                 )?;
-                Ok(())
+                Ok::<_, AppError>(())
             })
             .unwrap();
         }
@@ -388,7 +352,7 @@ mod tests {
         let (dir, path) = temp_db();
         let db = Db::open(&path).unwrap();
         let folders = |conn: &Connection| {
-            Ok(conn.query_row("SELECT COUNT(*) FROM collections", [], |r| {
+            Ok::<_, AppError>(conn.query_row("SELECT COUNT(*) FROM collections", [], |r| {
                 r.get::<_, i64>(0)
             })?)
         };
@@ -405,11 +369,14 @@ mod tests {
             add(&tx, "second")?;
             assert_eq!(db.read(folders)?, before + 1);
             assert_eq!(folders(&db.open_reader()?)?, before + 1);
-            Ok(tx.commit()?)
+            tx.commit()?;
+            Ok::<_, AppError>(())
         })
         .unwrap();
         assert_eq!(db.read(folders).unwrap(), before + 2);
-        assert!(db.read(|conn| Ok(add(conn, "third")?)).is_err());
+        assert!(db
+            .read(|conn| Ok::<_, AppError>(add(conn, "third")?))
+            .is_err());
         drop(db);
         assert_eq!(files(&dir), ["mindstream.db"], "the WAL was folded in");
         std::fs::remove_dir_all(&dir).ok();
@@ -463,7 +430,7 @@ mod tests {
             assert_eq!(lineage(c)?, Lineage::Current);
             let notes: i64 = c.query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0))?;
             assert_eq!(notes, 0);
-            Ok(())
+            Ok::<_, AppError>(())
         })
         .unwrap();
         drop(db);

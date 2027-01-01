@@ -446,7 +446,7 @@ pub(crate) fn sync_vault_name(app: &AppHandle) {
         return;
     };
     let name = crate::paths::app_data_root(app)
-        .and_then(|root| crate::profiles::load(&root))
+        .and_then(|root| Ok(crate::profiles::load(&root)?))
         .and_then(|index| match index {
             Some(index) => crate::vault_supervisor::tray_vault_name(app, &index),
             None => Ok(None),

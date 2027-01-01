@@ -15,7 +15,7 @@ fn restore_required(app: &AppHandle) -> AppResult<Account> {
     let account = crate::auth::try_restore(app)
         .map_err(|e| AppError::InvalidArg(format!("restore session: {e}")))?
         .ok_or_else(|| AppError::InvalidArg("not signed in".into()))?;
-    crate::auth::account::check_server(&account)?;
+    mindstream_host::session::check_server(&account)?;
     Ok(account)
 }
 
@@ -270,7 +270,7 @@ pub async fn claim_share_link(app: AppHandle, link: String) -> CommandResult<()>
         check_link_server(info.as_ref().map(|info| info.server_url.as_str()), &link)?;
         let signed_in = link_session(&app, &link)?;
         if let Some((account, _)) = &signed_in {
-            crate::auth::account::check_server(account)?;
+            mindstream_host::session::check_server(account)?;
         }
         let db = app.state::<Db>();
         let session = signed_in.as_ref().map(|(account, info)| Session {

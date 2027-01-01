@@ -18,7 +18,7 @@
    * shown in the signed-in card below.
    *
    * The Rust side stashes the encrypted session on disk and the
-   * encryption key in the OS keystore — see src-tauri/src/auth/mod.rs.
+   * encryption key in the OS keystore — see src-tauri/host/src/session.rs.
    * In a browser the server is the one that hosts the page, and the
    * session is kept in the browser if the user asks for it, see
    * $lib/browser/credentials.
