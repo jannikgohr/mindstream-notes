@@ -10,6 +10,7 @@ import {
   tree
 } from '$lib/stores/tree.svelte';
 import { closeJoinLinkDialog, joinLinkDialog } from './join-link-dialog.svelte';
+import { closeCollectionShareDialog, shareDialog } from './share-dialog.svelte';
 import {
   registerPlugin,
   resetPluginRegistry
@@ -848,6 +849,50 @@ describe('folder menu', () => {
     ]);
     expect(sharing?.icon).toBeTruthy();
     expect(sharing?.children?.every((child) => child.icon)).toBe(true);
+  });
+
+  it('sends a folder inside a share to the shared folder', async () => {
+    authSession.current = {
+      username: 'alice',
+      server_url: 'https://example.invalid'
+    };
+    const shared = (id: string, name: string, parent: string | null) =>
+      folder({
+        id,
+        name,
+        parent_collection_id: parent,
+        share_id: `space-${id}`,
+        space_id: `space-${id}`,
+        shared_by_me: true
+      });
+    tree.collectionsById = {
+      work: shared('work', 'Work', null),
+      client: folder({
+        id: 'client',
+        name: 'Client',
+        parent_collection_id: 'work',
+        space_id: 'space-work'
+      }),
+      // A share of its own further in is a top too.
+      inner: shared('inner', 'Inner', 'client'),
+      plain: folder({ id: 'plain', name: 'Plain', space_id: 'vault' })
+    };
+    const { menuItemsForTarget } = createMenuBuilder(context());
+    const sharing = async (id: string) =>
+      item(await menuItemsForTarget({ kind: 'folder', id }), 'Sharing')
+        ?.children ?? [];
+
+    const entries = await sharing('client');
+    expect(targetRows(entries)).toEqual([
+      ['Share folder…', 'Part of the shared folder “Work”'],
+      'Share “Work”…'
+    ]);
+    entries[1].onSelect?.();
+    expect(shareDialog.collectionId).toBe('work');
+    closeCollectionShareDialog();
+
+    expect(targetRows(await sharing('inner'))[0]).toBe('Share folder…');
+    expect(targetRows(await sharing('plain'))).toEqual(['Share folder…']);
   });
 
   it('offers leave and manage actions for editable shared root anchors', async () => {
