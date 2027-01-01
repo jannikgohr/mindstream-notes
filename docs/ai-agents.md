@@ -21,19 +21,14 @@ The agent can use your notes while the vault is open.
 
 ### Hermes
 
-In the dashboard, open **MCP** and choose **Add Server**:
+1. Under the new token in Mindstream, press **Copy the entry**.
+2. In the Hermes app or its Webapp, open **Connections** and press **+**.
+3. Paste the entry into the field at the top, which fills in the others, and save.
 
-| Field          | Value                       |
-| -------------- | --------------------------- |
-| Name           | `mindstream`                |
-| Transport      | HTTP/SSE                    |
-| URL            | `http://127.0.0.1:3736/mcp` |
-| Authentication | Bearer token                |
-| Bearer token   | The token                   |
-
-Then press the button for testing the connection, which lists the tools. In
-Hermes Desktop you can paste the whole entry instead: **Copy the entry**, next
-to the address in the app, copies it.
+Hermes then lists the tools. It keeps the token in its `config.yaml`. To have it
+in its `.env` instead, fill in the form yourself: **Streamable HTTP**, the
+address, and the token under **Bearer token**. Hermes may then report once that
+the connection failed, and connect within a minute.
 
 Hermes has to run on the same machine as the vault. In a container it needs the
 machine's own network, as `docker run --network host` gives it.
@@ -67,33 +62,39 @@ The agent runs on a machine without a screen and its notes sync to you. It
 never has your password, your recovery key or the notes outside the folder you
 share.
 
-On the agent's machine, create a vault and an account:
+1. On the agent's machine, create a vault and an account for it, and make the
+   vault the one that the commands use. Write down the recovery key. If the
+   machine has no keystore, add `--key-file`, as
+   [Signing in](command-line.md#signing-in) explains.
 
-```sh
-mindstream vault create Agent
-mindstream --vault Agent signup --server https://notes.example.com \
-  --username my-agent --email agent@example.com
-```
+   ```sh
+   mindstream vault create Agent
+   mindstream vault use Agent
+   mindstream signup --server https://notes.example.com \
+     --username my-agent --email agent@example.com
+   ```
 
-Write down the recovery key it shows. If the machine has no keystore, add
-`--key-file`, as [Signing in](command-line.md#signing-in) explains.
+2. In your app, make a folder for the agent and share it with `my-agent` as **Can
+   edit**.
 
-In your app, make a folder for the agent and share it with `my-agent` as **Can
-edit**. Then accept it on the agent's machine, after comparing the digits
-`share list` shows with the ones in your app:
+3. On the agent's machine, compare the digits that `share list` shows with the
+   ones in your app. Then accept, and make a token for the folder:
 
-```sh
-mindstream --vault Agent share list
-mindstream --vault Agent share accept <id>
-```
+   ```sh
+   mindstream share list
+   mindstream share accept <id>
+   mindstream token create Agent --folder "For my agent"
+   ```
 
-Keep the vault open with
-[`mindstream --vault Agent serve`](command-line.md#keeping-a-vault-in-sync), make
-a token for the folder and give it to the agent as above:
+4. Keep the vault open. The guide to the command line has
+   [a service for systemd](command-line.md#keeping-a-vault-in-sync) that does.
 
-```sh
-mindstream --vault Agent token create Agent --folder "For my agent"
-```
+   ```sh
+   mindstream serve
+   ```
+
+5. `token create` printed an entry with the address and the token. Paste it into the
+   agent's program, as [above](#on-your-own-computer).
 
 Share the folder from your account to the agent's, rather than the other way
 round. Then you own the notes, and you can end the agent's access at any time by

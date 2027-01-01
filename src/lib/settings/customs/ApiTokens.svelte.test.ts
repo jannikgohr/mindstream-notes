@@ -94,7 +94,8 @@ describe('ApiTokens', () => {
       return {
         token: api.tokens[0],
         secret: 'msn_secret',
-        mcp_url: 'http://127.0.0.1:3736/mcp'
+        mcp_url: 'http://127.0.0.1:3736/mcp',
+        mcp_entry: { mcpServers: {} }
       };
     });
     render(ApiTokens);
@@ -120,12 +121,7 @@ describe('ApiTokens', () => {
       screen.getByRole('button', { name: 'Copy the entry' })
     );
     expect(JSON.parse(write.mock.calls[0][0])).toEqual({
-      mcpServers: {
-        mindstream: {
-          url: 'http://127.0.0.1:3736/mcp',
-          headers: { Authorization: 'Bearer msn_secret' }
-        }
-      }
+      mcpServers: {}
     });
     expect(create).toHaveBeenCalledOnce();
     const input = create.mock.calls[0][0] as NewApiToken;

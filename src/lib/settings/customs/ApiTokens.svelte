@@ -40,28 +40,13 @@
   let step = $state<'idle' | 'form' | 'reveal'>('idle');
   let secret = $state('');
   let mcpUrl = $state('');
+  let mcpEntry = $state('');
   let name = $state('');
   let permissions = $state<ApiPermission[]>(['read', 'write']);
   let wholeVault = $state(false);
   let folders = $state<string[]>([]);
   let lifetime = $state<Lifetime>('365');
   let creating = $state(false);
-
-  /** The entry that agent programs keep for a server, as most of them read it. */
-  const mcpEntry = $derived(
-    JSON.stringify(
-      {
-        mcpServers: {
-          mindstream: {
-            url: mcpUrl,
-            headers: { Authorization: `Bearer ${secret}` }
-          }
-        }
-      },
-      null,
-      2
-    )
-  );
 
   const canCreate = $derived(
     name.trim() !== '' &&
@@ -106,6 +91,7 @@
       });
       secret = made.secret;
       mcpUrl = made.mcp_url;
+      mcpEntry = JSON.stringify(made.mcp_entry, null, 2);
       step = 'reveal';
       await load();
     } catch (err) {
@@ -356,6 +342,7 @@
       lines={[secret]}
       onDone={() => {
         secret = '';
+        mcpEntry = '';
         step = 'idle';
       }}
     >

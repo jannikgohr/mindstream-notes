@@ -56,7 +56,11 @@ fn programs_use_a_served_vault_and_so_do_the_commands() {
         .refusal(&[&create[..], &["--folder", "Inbox"]].concat())
         .contains("no folder \"Inbox\""));
     let all = device.json(&[&create[..], &["--whole-vault", "--expires", "1d"]].concat());
+    let server = &all["mcp_entry"]["mcpServers"]["mindstream"];
+    assert_eq!(server["url"], json!("http://127.0.0.1:3736/mcp"));
     let all = all["secret"].as_str().unwrap().to_string();
+    let bearer = json!(format!("Bearer {all}"));
+    assert_eq!(server["headers"]["Authorization"], bearer);
 
     let new = |parent: Value, name: &str| {
         let body = json!({ "name": name, "parent_id": parent });

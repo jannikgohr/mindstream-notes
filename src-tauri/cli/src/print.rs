@@ -247,10 +247,10 @@ pub fn tokens(value: &Value) -> String {
 /// The token alone on standard output's last line, ready to copy.
 pub fn new_token(value: &Value) -> String {
     format!(
-        "{}\n\nAn AI agent connects to {} with it as the bearer token.\n\n\
+        "{}\n\nFor an AI agent, paste this where its program adds an MCP server:\n\n{:#}\n\n\
          The token, shown only now:\n\n{}",
         token(&value["token"]),
-        text(value, "mcp_url"),
+        value["mcp_entry"],
         text(value, "secret")
     )
 }
