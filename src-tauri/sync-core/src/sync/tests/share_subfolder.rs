@@ -262,3 +262,34 @@ fn the_top_of_a_share_that_is_gone_is_shared_again() {
     device.sync();
     assert_eq!(device.unsent(), 0);
 }
+
+/// An outer folder is shared around a folder with a share of its own, which
+/// stays in its space and can still be shared with more people.
+#[test]
+#[ignore = "needs a development sync server with open signup"]
+fn a_share_inside_a_share_keeps_its_own_people() {
+    let owner = signup("sub-nested");
+    let [inner_guest, outer_guest, late_guest] =
+        ["inner", "outer", "late"].map(|name| signup(&format!("sub-{name}")));
+    let device = Device::new(&owner);
+    device.add_folder("Outer", None);
+    device.add_note("Agenda", "Outer");
+    device.add_folder("Inner", Some("Outer"));
+    device.add_note("Budget", "Inner");
+    device.sync();
+
+    invite(&device, "Inner", &inner_guest.1).unwrap();
+    device.sync();
+    invite(&device, "Outer", &outer_guest.1).unwrap();
+    device.sync();
+    let (inner, outer) = (invited_to(&inner_guest), invited_to(&outer_guest));
+    assert_ne!(inner, outer);
+
+    invite(&device, "Outer", &late_guest.1).unwrap();
+    assert_eq!(invited_to(&late_guest), outer);
+    assert_eq!(device.unsent(), 0, "one more person moves nothing");
+    make_link(&device, "Outer").unwrap();
+    assert_eq!(device.unsent(), 0, "nor does a link");
+    invite(&device, "Inner", &outer_guest.1).unwrap();
+    assert!(invited_to(&outer_guest).contains(&inner[0]));
+}

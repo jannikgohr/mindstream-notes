@@ -57,6 +57,8 @@ pub(super) fn move_into_space(
 /// something other than `scope`. Rows added to a shared folder inherit its
 /// scope as they are added, so this is false for a folder that has been
 /// shared all along, and inviting someone else then has nothing to move.
+/// A folder inside that is the top of a share of its own does not count, with
+/// what is in it: a move leaves it where it is.
 pub(super) fn subtree_outside_scope(
     conn: &Connection,
     root_folder_id: &str,
@@ -67,6 +69,7 @@ pub(super) fn subtree_outside_scope(
             SELECT ?1
             UNION ALL
             SELECT c.id FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
+             WHERE c.anchor = 0
         )
         SELECT EXISTS(
             SELECT 1 FROM collections
