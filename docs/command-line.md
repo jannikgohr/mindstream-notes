@@ -9,8 +9,11 @@ the files starting with `mindstream-cli` are for Linux, macOS and Windows.
 Unpack the one for your system and put `mindstream` where your shell finds it.
 `mindstream help` lists every command, and `--json` prints any answer as JSON.
 
-One process at a time can have a vault open. While the app has it open, close
-that vault in the app first, and the other way round.
+The commands also work on a vault that the app or `mindstream serve` has open,
+as long as it answers on the [local API](local-api.md): `serve` always does, the
+app once you turn it on. Otherwise close the vault there first. Signing in and out
+of a vault the app has open stays in the app. `serve` itself needs the vault for
+itself.
 
 ## Vaults
 
@@ -59,6 +62,10 @@ mindstream --vault Agent serve
 This keeps the vault open and follows its sync settings until you stop it with
 Ctrl+C. `mindstream sync` syncs once and ends.
 
+It also serves the [local API](local-api.md) to programs on this machine that
+have a token. `--port` chooses another port than the one in the settings, and
+`--no-api` leaves the API off.
+
 On Linux, systemd can run it. Save this as
 `~/.config/systemd/user/mindstream.service`:
 
@@ -95,6 +102,23 @@ mindstream --vault Agent share accept <id>
 Nothing accepts an invitation by itself. If the digits differ from the ones
 this device knows for that person, accepting stops until you add
 `--trust-changed-key`.
+
+## Tokens
+
+A token lets another program use a vault over the [local API](local-api.md).
+Name the folders it is for by path or ID, or pass `--whole-vault`:
+
+```sh
+mindstream --vault Agent token create "Shopping script" --folder Home/Shopping \
+  --allow read,write --expires 90d
+```
+
+This prints the token once. Without `--allow` it may read and write; `trash` is
+the third permission. Without `--expires` it is valid for a year, and
+`--expires never` keeps it until you revoke it.
+
+`mindstream token list` shows the tokens of all vaults with when each was made,
+last used and when it expires. `mindstream token revoke <id>` ends one at once.
 
 ## Settings
 

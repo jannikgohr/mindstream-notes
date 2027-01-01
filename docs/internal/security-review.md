@@ -37,6 +37,13 @@ a script. The app decides what a listed link does, so the list cannot rule out
 one that changes or trashes an item in that app, one that a plugin there adds,
 or an x-callback link that has the app open a second address.
 
+The [local API](../local-api.md) listens on loopback only and refuses requests
+with a web page's origin or a host name that is not this machine's, so a page
+cannot reach it through DNS rebinding. A token is bound to one vault, its
+folders and its permissions, and no token reaches `/admin`. The boundary is the
+token, not the user: a process of the same user can read `api-endpoint.json`,
+and could open the vault's database anyway.
+
 ## Accepted, not fixed
 
 - **Random 96-bit IVs under a long-lived room key.** Reaching the birthday bound

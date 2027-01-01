@@ -9,7 +9,7 @@ use crate::environment::{Environment, Kind};
 use crate::profiles;
 use crate::vault::OpenVault;
 
-/// A device on which the gateway runs by itself.
+/// A device on which the gateway runs in a process that has no vault open.
 struct Device {
     environment: Environment,
     port: u16,
@@ -23,7 +23,9 @@ impl Device {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let running = Running(Arc::new(AtomicBool::new(true)));
-        tokio::spawn(Gateway::new(&root, running).unwrap().serve(listener));
+        let own = ("no vault".to_string(), 0);
+        let gateway = Gateway::new(&root, own, running).unwrap();
+        tokio::spawn(gateway.serve(listener));
         Self {
             environment: Environment {
                 kind: Kind::Test,
@@ -104,7 +106,7 @@ async fn one_address_leads_to_the_vault_of_each_token() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(answer["error"]["reason"], json!("vault_not_open"));
     serving_a.abort();
-    std::fs::remove_dir_all(&device.environment.root).unwrap();
+    std::fs::remove_dir_all(&device.environment.root).ok();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -163,7 +165,7 @@ async fn web_pages_and_strangers_are_turned_away() {
         .unwrap_err();
     assert!(matches!(refused, AppError::ServerRefused { reason, .. } if reason == "not_signed_in"));
     serving.abort();
-    std::fs::remove_dir_all(&device.environment.root).unwrap();
+    std::fs::remove_dir_all(&device.environment.root).ok();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -189,5 +191,5 @@ async fn a_connection_that_stays_open_ends_with_the_server() {
             ..
         }
     ));
-    std::fs::remove_dir_all(&device.environment.root).unwrap();
+    std::fs::remove_dir_all(&device.environment.root).ok();
 }

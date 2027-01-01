@@ -12,6 +12,8 @@ What the app is and where to get it is in the [README](../README.md).
   restoring versus merging
 - [The command line program](command-line.md): running and syncing a vault
   without the app's windows
+- [The local API](local-api.md): letting other programs on your computer read
+  and write notes, with tokens
 - [Custom themes](custom-themes.md): making your own theme preset
 - [Plugins](plugins.md): installing and approving plugins, and the plugins
   that come with the app

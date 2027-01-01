@@ -27,14 +27,17 @@ const RETRY: Duration = Duration::from_secs(5);
 #[derive(Clone)]
 pub(super) struct Gateway {
     root: PathBuf,
+    /// The vault this process has open, and the port of its server.
+    own: (String, u16),
     client: reqwest::Client,
     running: Running,
 }
 
 impl Gateway {
-    pub(super) fn new(root: &Path, running: Running) -> AppResult<Self> {
+    pub(super) fn new(root: &Path, own: (String, u16), running: Running) -> AppResult<Self> {
         Ok(Self {
             root: root.to_path_buf(),
+            own,
             client: endpoint::client()?,
             running,
         })
@@ -98,17 +101,21 @@ impl Gateway {
             return Err(AppError::NotFound(format!("there is no {}", uri.path())));
         }
         let token = api_tokens::find(&self.root, bearer(&headers)?)?;
-        let vault = profiles::profile_dir(&self.root, &token.vault_id);
         let closed = || AppError::Refused {
             reason: REASON_VAULT_CLOSED,
             message: "the token's vault is not open; open it in the app or with `mindstream serve`"
                 .into(),
         };
-        let to = endpoint::of(&vault)?.ok_or_else(closed)?;
+        let port = if token.vault_id == self.own.0 {
+            self.own.1
+        } else {
+            let vault = profiles::profile_dir(&self.root, &token.vault_id);
+            endpoint::of(&vault)?.ok_or_else(closed)?.port
+        };
         let path = uri.path_and_query().map_or("/", |path| path.as_str());
         let mut call = self
             .client
-            .request(method, format!("http://127.0.0.1:{}{path}", to.port))
+            .request(method, format!("http://127.0.0.1:{port}{path}"))
             .body(read_body(body)?);
         if let Some(token) = headers.get(header::AUTHORIZATION) {
             call = call.header(header::AUTHORIZATION, token);

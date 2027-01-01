@@ -235,6 +235,7 @@
             <label class="flex items-center gap-2 text-sm">
               <input
                 type="checkbox"
+                class="accent-primary"
                 checked={permissions.includes(permission)}
                 onchange={() => toggle(permission)}
               />
@@ -284,7 +285,11 @@
             />
           {/if}
           <label class="flex items-center gap-2 text-sm">
-            <input type="checkbox" bind:checked={wholeVault} />
+            <input
+              type="checkbox"
+              class="accent-primary"
+              bind:checked={wholeVault}
+            />
             {tUi('api.tokens.wholeVault')}
           </label>
           <p class="text-xs text-muted-foreground">

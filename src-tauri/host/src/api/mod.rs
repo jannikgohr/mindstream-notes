@@ -152,7 +152,7 @@ struct Served<V> {
 struct Server<V> {
     listener: TcpListener,
     served: Arc<Served<V>>,
-    _published: endpoint::Published,
+    published: endpoint::Published,
     _stop: StopOnDrop,
 }
 
@@ -172,9 +172,15 @@ impl<V: Vault> Server<V> {
                 own_edits: Arc::default(),
                 running: running.clone(),
             }),
-            _published: published,
+            published,
             _stop: StopOnDrop(running),
         })
+    }
+
+    fn gateway(&self) -> AppResult<Gateway> {
+        let served = &self.served;
+        let own = (served.vault_id.clone(), self.published.endpoint.port);
+        Gateway::new(&served.root, own, served.running.clone())
     }
 
     async fn run(self) -> AppResult<()> {
@@ -188,7 +194,7 @@ impl<V: Vault> Server<V> {
 
 async fn serve(vault: &impl Vault, port: u16) -> AppResult<()> {
     let server = Server::open(vault).await?;
-    let gateway = Gateway::new(&server.served.root, server.served.running.clone())?;
+    let gateway = server.gateway()?;
     tokio::select! {
         ended = server.run() => ended,
         ended = gateway.keep_open(port) => ended,
