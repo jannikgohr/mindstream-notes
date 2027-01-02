@@ -643,7 +643,7 @@ fn a_pdf_is_added_found_and_read_with_its_marks() {
     let sql = "UPDATE notes SET yrs_state = ?2 WHERE id = ?1";
     vault
         .db
-        .with_conn(|conn| conn.execute(sql, rusqlite::params![id, state]))
+        .with_conn(|conn| Ok(conn.execute(sql, rusqlite::params![id, state])?))
         .unwrap();
     let read = vault.get(&all, &path);
     let marked = "- Highlight on \"quick\"\n- Comment (resolved): Why?\n\
@@ -679,7 +679,7 @@ fn a_pdf_is_added_found_and_read_with_its_marks() {
 
     vault
         .db
-        .with_conn(|conn| conn.execute("DELETE FROM assets", []))
+        .with_conn(|conn| Ok(conn.execute("DELETE FROM assets", [])?))
         .unwrap();
     let read = vault.get(&all, &path)["content"].take();
     assert!(read.as_str().unwrap().contains("not come to this device"));
