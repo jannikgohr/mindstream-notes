@@ -50,12 +50,12 @@ fn waiting() -> MutexGuard<'static, HashMap<String, Upload>> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Wanted {
+struct NewUpload {
     path: String,
 }
 
 pub fn create(port: u16, token: &str, body: &[u8]) -> AppResult<Value> {
-    let Wanted { path } = parse(body)?;
+    let NewUpload { path } = parse(body)?;
     let takes_files = |uri: &Uri| {
         let parts: Vec<_> = uri.path().split('/').collect();
         matches!(
