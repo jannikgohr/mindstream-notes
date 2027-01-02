@@ -4131,7 +4131,7 @@ dependencies = [
 
 [[package]]
 name = "mindstream-notes"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "android-native-keyring-store",
  "android_logger 0.14.1",
