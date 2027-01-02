@@ -428,6 +428,16 @@ fn an_image_goes_where_it_was_asked_to_and_comes_back() {
         ))
     );
 
+    // Below an empty note and one that ends in code, nothing else changes.
+    for (text, above) in [("", ""), ("    code  ", "```\ncode  \n```\n\n")] {
+        let note = vault.note("Other", None, text, true);
+        let to = format!("/v1/notes/{note}/images");
+        vault.send(&all, Method::POST, &to, &large).unwrap();
+        let text = vault.get(&all, &format!("/v1/notes/{note}"))["content"].take();
+        let text = text.as_str().unwrap();
+        assert!(text.starts_with(&format!("{above}![](asset:")), "{text:?}");
+    }
+
     let whole = vault.get(&all, &to(&format!("/{map}")));
     assert_eq!(shown(&whole), ("image/png", 3000, 30));
     let small = vault.get(&all, &to(&format!("/{map}?max_size=1500")));
