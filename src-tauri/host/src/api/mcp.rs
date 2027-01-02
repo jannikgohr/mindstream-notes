@@ -201,7 +201,7 @@ impl Server {
             }
             "view_image" => {
                 let id = id()?;
-                let image = arguments["image_id"].as_str().unwrap_or_default();
+                let image = taken(&mut arguments, "image_id").ok_or("name the image by its ID")?;
                 // Given with the rest of the link by some models.
                 let image = image.rsplit('/').next().unwrap_or_default();
                 return self.picture(&["notes", &id, "images", image]).await;
