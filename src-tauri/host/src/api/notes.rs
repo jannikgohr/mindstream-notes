@@ -2,7 +2,7 @@
 //! the token does not reach is answered like one that does not exist.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
@@ -555,10 +555,9 @@ fn create(conn: &Connection, reach: &Reach, new: NewNote) -> AppResult<Answer> {
             title: new.title.as_deref().map(title).transpose()?,
             body: Some(body),
             parent_collection_id,
-            note_kind: None,
             tags: tags(&new.tags),
-            plugin_data: None,
             folio: true,
+            ..Default::default()
         },
     )?;
     changed_note(conn, reach, StatusCode::CREATED, &note.summary.id, false)
@@ -604,28 +603,43 @@ fn change(
         state = Some(edited);
     }
     let writes_text = state.is_some();
-    let edit = (id.to_string(), token.is_owner());
-    if writes_text {
-        keep_version(conn, &edit, note.revision)?;
-    }
-    let saved = notes::update(
-        conn,
-        UpdateNote {
-            id: id.into(),
-            title: change.title.as_deref().map(title).transpose()?,
-            body,
-            parent_collection_id: folder,
-            position: None,
-            tags: change.tags.as_deref().map(tags),
-            yrs_state: state,
-            base_revision: Some(note.revision),
-            payload_schema: None,
-        },
-    )?;
-    if let (true, Some((revision, _))) = (writes_text, own_edits().get_mut(&edit)) {
-        *revision = saved.revision;
-    }
+    let edit = UpdateNote {
+        id: id.into(),
+        title: change.title.as_deref().map(title).transpose()?,
+        body,
+        parent_collection_id: folder,
+        tags: change.tags.as_deref().map(tags),
+        yrs_state: state,
+        base_revision: Some(note.revision),
+        ..Default::default()
+    };
+    save(conn, token, edit)?;
     changed_note(conn, reach, StatusCode::OK, id, writes_text)
+}
+
+/// Save a change. What it writes over stays in the note's history, if somebody
+/// else wrote that.
+fn save(conn: &mut Connection, token: &Token, change: UpdateNote) -> AppResult<()> {
+    if change.yrs_state.is_none() {
+        notes::update(conn, change)?;
+        return Ok(());
+    }
+    let writer = (change.id.clone(), token.is_owner());
+    let mut own = OWN_EDITS.lock().unwrap_or_else(PoisonError::into_inner);
+    own.retain(|_, (_, kept)| kept.elapsed() < VERSION_GAP);
+    let kept = match own.get(&writer) {
+        Some((last, kept)) if change.base_revision == Some(*last) => *kept,
+        _ => {
+            let (kind, text) = history::current_note_snapshot(conn, &change.id)?;
+            if !text.trim().is_empty() {
+                history::capture(conn, &change.id, kind, "edited", None, &text)?;
+            }
+            Instant::now()
+        }
+    };
+    let saved = notes::update(conn, change)?;
+    own.insert(writer, (saved.revision, kept));
+    Ok(())
 }
 
 /// Whole new content replaces what its writer has read, and nothing newer.
@@ -673,27 +687,6 @@ fn edited(body: &str, edits: &[TextEdit], append: Option<&str>) -> AppResult<Str
         };
     }
     Ok(text)
-}
-
-fn own_edits() -> MutexGuard<'static, OwnEdits> {
-    OWN_EDITS.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Keep the note as it is in its history, before the API writes over what
-/// somebody else wrote.
-fn keep_version(conn: &Connection, edit: &(String, bool), revision: i64) -> AppResult<()> {
-    let mut own = own_edits();
-    own.retain(|_, (_, kept)| kept.elapsed() < VERSION_GAP);
-    if own.get(edit).is_some_and(|(last, _)| *last == revision) {
-        return Ok(());
-    }
-    let id = &edit.0;
-    let (kind, snapshot) = history::current_note_snapshot(conn, id)?;
-    if !snapshot.trim().is_empty() {
-        history::capture(conn, id, kind, "edited", None, &snapshot)?;
-    }
-    own.insert(edit.clone(), (revision, Instant::now()));
-    Ok(())
 }
 
 #[cfg(test)]
