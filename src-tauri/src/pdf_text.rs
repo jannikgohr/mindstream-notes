@@ -1,25 +1,8 @@
 //! Native adapters for the shared PDF text cache.
 use crate::db::Db;
-use crate::error::{AppResult, CommandResult};
-use rusqlite::Connection;
-pub fn store_text(c: &Connection, id: &str, text: &str) -> AppResult<()> {
-    mindstream_storage_core::pdf_text::store_text(c, id, text).map_err(Into::into)
-}
-pub fn notes_missing_text(c: &Connection) -> AppResult<Vec<String>> {
-    mindstream_storage_core::pdf_text::notes_missing_text(c).map_err(Into::into)
-}
-pub fn note_needs_text(c: &Connection, id: &str) -> AppResult<bool> {
-    mindstream_storage_core::pdf_text::note_needs_text(c, id).map_err(Into::into)
-}
-pub(crate) fn store_ink_text(
-    c: &Connection,
-    id: &str,
-    text: &str,
-    signature: &str,
-) -> AppResult<()> {
-    mindstream_storage_core::pdf_text::store_ink_text(c, id, text, signature).map_err(Into::into)
-}
-// ---------- Tauri commands ----------
+use crate::error::CommandResult;
+pub(crate) use mindstream_storage_core::pdf_text::store_ink_text;
+pub use mindstream_storage_core::pdf_text::{note_needs_text, notes_missing_text, store_text};
 
 #[tauri::command]
 pub fn pdf_page_text(
@@ -37,7 +20,6 @@ pub fn pdf_page_text(
             page_index,
             text.as_deref(),
         )
-        .map_err(Into::into)
     })
     .map_err(Into::into)
 }

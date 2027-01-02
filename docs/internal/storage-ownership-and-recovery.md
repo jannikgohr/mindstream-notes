@@ -42,7 +42,7 @@ document. Every migration follows the same rules:
 - Malformed required inputs or invalid migration records stop initialization
   with the evidence intact.
 
-The code is in `src-tauri/src/ui_settings.rs`.
+The code is in `src-tauri/host/src/ui_settings.rs`.
 
 ## Global shortcuts
 

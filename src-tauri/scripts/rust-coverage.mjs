@@ -38,6 +38,7 @@ const IGNORE_REGEX = [
   'sharing[/\\\\]',
   'backup[/\\\\]',
   'auth[/\\\\]mod\\.rs$',
+  'host[/\\\\]src[/\\\\](session|keyring)\\.rs$',
   'drawing[/\\\\]mod\\.rs$',
   '(tray|native_menu|hotkeys|desktop_settings|save_dialog|system|error|i18n|paths)\\.rs$',
   '(vault_supervisor|vault_window_state)\\.rs$',
@@ -63,9 +64,25 @@ if (outputPathIndex !== -1 && reportArgs[outputPathIndex + 1]) {
   );
 }
 
+// The report is about the app, which the host crate is part of. The other
+// default members run their tests here and are not in the numbers; the rest
+// are tested by another step of test.yml.
+const TESTED_ONLY = ['plugin-runtime', 'storage-core', 'sync-core', 'ink'];
+const TESTED_ELSEWHERE = [
+  'plugin-fixtures',
+  'browser-wasm',
+  'browser-import-wasm',
+  'typst-wasm'
+];
+const without = (flag, crates) =>
+  crates.flatMap((crate) => [flag, `mindstream-${crate}`]);
+
 const args = [
   'llvm-cov',
   '--locked',
+  '--workspace',
+  ...without('--exclude-from-report', TESTED_ONLY),
+  ...without('--exclude', TESTED_ELSEWHERE),
   '--fail-under-lines',
   String(GATE),
   '--ignore-filename-regex',

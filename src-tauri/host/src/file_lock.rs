@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use crate::error::AppResult;
 
-pub(crate) fn try_lock_exclusive(file: &File) -> Result<(), TryLockError> {
+pub fn try_lock_exclusive(file: &File) -> Result<(), TryLockError> {
     #[cfg(not(target_os = "android"))]
     {
         file.try_lock()
@@ -16,7 +16,7 @@ pub(crate) fn try_lock_exclusive(file: &File) -> Result<(), TryLockError> {
     }
 }
 
-pub(crate) fn try_lock_shared(file: &File) -> Result<(), TryLockError> {
+pub fn try_lock_shared(file: &File) -> Result<(), TryLockError> {
     #[cfg(not(target_os = "android"))]
     {
         file.try_lock_shared()
@@ -29,7 +29,7 @@ pub(crate) fn try_lock_shared(file: &File) -> Result<(), TryLockError> {
 
 /// Retry the exclusive lock until `timeout`, backing off from 1 ms to
 /// `interval`. Returns false if another owner kept it.
-pub(crate) fn lock_within(file: &File, timeout: Duration, interval: Duration) -> AppResult<bool> {
+pub fn lock_within(file: &File, timeout: Duration, interval: Duration) -> AppResult<bool> {
     let deadline = Instant::now() + timeout;
     let mut wait = interval.min(Duration::from_millis(1));
     loop {

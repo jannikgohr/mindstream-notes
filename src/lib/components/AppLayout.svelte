@@ -274,7 +274,7 @@
   });
 
   // Periodic sync runs in a Rust tokio task — see
-  // src-tauri/src/sync/scheduler.rs. This effect just forwards the
+  // src-tauri/host/src/sync/scheduler.rs. This effect just forwards the
   // settings UI choice into that task via `set_sync_schedule`.
   // Schema options are live | 1m | 5m | 15m | manual; we map them
   // to a tick-cadence in seconds. `manual` flips the scheduler to

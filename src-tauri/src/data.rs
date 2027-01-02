@@ -18,13 +18,14 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
+use mindstream_storage_core::trash::{empty, sweep};
 use mindstream_storage_core::trash_retention::{self, Retention};
 use rusqlite::Connection;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_shell::ShellExt;
 
 use crate::db::Db;
-use crate::error::{AppResult, CommandResult};
+use crate::error::{AppError, AppResult, CommandResult};
 
 /// Counts surfaced in the "Empty trash" confirmation dialog. Folders
 /// counts only count actual folders — the notes inside those folders are
@@ -105,10 +106,6 @@ fn counts(conn: &Connection, older_than_days: Option<u32>) -> AppResult<TrashCou
         None => mindstream_storage_core::trash::counts(conn)?,
     })
 }
-fn empty(conn: &mut Connection) -> AppResult<TrashCounts> {
-    mindstream_storage_core::trash::empty(conn).map_err(Into::into)
-}
-
 // ---------- Retention sweep ----------
 
 /// Tokio-driven scheduler that periodically purges trash items older
@@ -190,7 +187,7 @@ pub fn spawn_retention_sweep(app: AppHandle) {
                 db.with_conn_mut(|c| sweep(c, own_days, signed_in))
             })
             .await
-            .unwrap_or_else(|err| Err(err.into()));
+            .unwrap_or_else(|err| Err(AppError::InvalidArg(err.to_string())));
             tokio::time::sleep(wait_after(result)).await;
         }
     });
@@ -212,10 +209,6 @@ fn wait_after(result: AppResult<Option<u32>>) -> Duration {
             SWEEP_TICK_SECS
         }
     })
-}
-
-fn sweep(conn: &mut Connection, own_days: u32, signed_in: bool) -> AppResult<Option<u32>> {
-    mindstream_storage_core::trash::sweep(conn, own_days, signed_in).map_err(Into::into)
 }
 
 /// Whether the account's value decides. A session that cannot be read
@@ -258,7 +251,7 @@ pub fn settle_trash_retention(
     days: Option<u32>,
     signed_in: bool,
 ) -> CommandResult<Retention> {
-    db.with_conn(|c| Ok(trash_retention::settle(c, days, signed_in)?))
+    db.with_conn(|c| trash_retention::settle(c, days, signed_in))
         .map_err(Into::into)
 }
 
@@ -270,7 +263,7 @@ pub fn choose_trash_retention(
     days: u32,
     shown: Option<u32>,
 ) -> CommandResult<Retention> {
-    db.with_conn(|c| Ok(trash_retention::choose(c, days, shown)?))
+    db.with_conn(|c| trash_retention::choose(c, days, shown))
         .map_err(Into::into)
 }
 

@@ -63,7 +63,7 @@ async fn a_close_ends_a_sync_the_server_holds_and_cancelled_it_runs_again() {
                     let account = Account::restore(client, &blob, Some(&key))
                         .unwrap()
                         .stopped_by(&stop);
-                    let info = auth::SessionInfo {
+                    let info = SessionInfo {
                         username: "ann".into(),
                         server_url: url,
                     };

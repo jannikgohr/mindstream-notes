@@ -30,18 +30,15 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use etebase::Stop;
-use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::{watch, Mutex, MutexGuard, Notify};
 use tokio::time::Instant;
 
-use crate::app_events::AppEvent;
-use crate::auth;
-use crate::db::{Db, UNSENT_CHANGE};
-use crate::error::{AppResult, CommandError, CommandErrorCode, CommandResult};
+use crate::db::UNSENT_CHANGE;
+use crate::error::{AppError, AppResult};
 use crate::vault_jobs::{Job, Jobs};
 
 use super::feed::FeedLink;
-use super::{server, sync_once, Running};
+use super::{server, sync_once, News, Running, Vault};
 
 /// Default tick interval (seconds) before the JS side hydrates the
 /// schedule from settings. 30s matches the previous JS `'live'`
@@ -87,7 +84,7 @@ pub struct SyncScheduler {
     /// The app left the screen and may be stopped soon, so the next sync for
     /// a change does not wait. One such sync, or a return, ends it.
     leaving: watch::Sender<bool>,
-    pub(super) feed: FeedLink,
+    pub(crate) feed: FeedLink,
 }
 
 impl SyncScheduler {
@@ -183,7 +180,7 @@ impl SyncScheduler {
     /// If the close is cancelled, `sync` runs again, and only the result of
     /// a run that was not stopped is returned. In between nothing is held,
     /// since a job that waits for the lock would keep the close waiting.
-    pub(super) async fn run_alone<T, F>(
+    pub async fn run_alone<T, F>(
         &self,
         jobs: &Jobs,
         mut sync: impl FnMut(Job, Stop) -> F,
@@ -254,107 +251,100 @@ impl Default for SyncScheduler {
     }
 }
 
-/// Spawn the periodic loop. Called once during `setup`. The loop runs
-/// for the lifetime of the app — Tauri tears the runtime down on exit
-/// which drops the task; any in-progress sync is interrupted, which
-/// is safe (etebase calls are transactional).
-pub fn spawn(app: AppHandle) {
-    tauri::async_runtime::spawn(async move {
-        let mut changes = LocalChanges {
-            made: &UNSENT_CHANGE,
-            not_before: Instant::now(),
-        };
-        let mut for_changes = false;
+/// The periodic loop. It runs for as long as the vault is open. Dropping
+/// it interrupts a sync in progress, which is safe (etebase calls are
+/// transactional).
+pub async fn keep_syncing(vault: impl Vault) {
+    let scheduler = vault.scheduler();
+    let mut changes = LocalChanges {
+        made: &UNSENT_CHANGE,
+        not_before: Instant::now(),
+    };
+    let mut for_changes = false;
+    loop {
+        let enabled = scheduler.enabled.load(Ordering::Relaxed);
+        let interval = scheduler.interval_secs.load(Ordering::Relaxed).max(1);
+
+        if !enabled {
+            tokio::time::sleep(Duration::from_secs(DISABLED_POLL_SECS)).await;
+            continue;
+        }
+
+        if let Err(err) = tick(&vault).await {
+            log::warn!("[sync-scheduler] tick failed: {err}");
+            announce_failed(&vault, err);
+        }
+        if for_changes {
+            changes.not_before = Instant::now() + CHANGES_GAP;
+        }
+
+        let next_tick = Instant::now() + Duration::from_secs(interval);
         loop {
-            let scheduler = app.state::<SyncScheduler>();
-            let enabled = scheduler.enabled.load(Ordering::Relaxed);
-            let interval = scheduler.interval_secs.load(Ordering::Relaxed).max(1);
-
-            if !enabled {
-                tokio::time::sleep(Duration::from_secs(DISABLED_POLL_SECS)).await;
-                continue;
-            }
-
-            if let Err(err) = tick(&app).await {
-                log::warn!("[sync-scheduler] tick failed: {err}");
-                announce_failed(&app, &err);
-            }
-            if for_changes {
-                changes.not_before = Instant::now() + CHANGES_GAP;
-            }
-
-            let next_tick = Instant::now() + Duration::from_secs(interval);
-            loop {
-                let listen = scheduler.sends_changes().then_some(&changes);
-                for_changes = scheduler.next_sync(next_tick, listen).await;
-                // A sync that ran since may have sent them, or failed to.
-                if !for_changes || changes_to_send(&app).await {
-                    break;
-                }
+            let listen = scheduler.sends_changes().then_some(&changes);
+            for_changes = scheduler.next_sync(next_tick, listen).await;
+            // A sync that ran since may have sent them, or failed to.
+            if !for_changes || changes_to_send(&vault).await {
+                break;
             }
         }
-    });
+    }
 }
 
 /// Whether the sync itself told the UI why it stopped, see
 /// [`super::run_session`].
-fn already_announced(err: &CommandError) -> bool {
+fn already_announced(err: &AppError) -> bool {
     matches!(
-        err.reason.as_deref(),
-        Some(
-            server::REASON_SERVER_TOO_OLD
+        err,
+        AppError::Refused {
+            reason: server::REASON_SERVER_TOO_OLD
                 | server::REASON_SERVER_TOO_NEW
-                | etebase::refusal::SESSION_ENDED
-        )
+                | etebase::refusal::SESSION_ENDED,
+            ..
+        }
     )
 }
 
 /// Tell the UI that a sync nobody was waiting for failed. A sync the user
 /// asked for answers them itself.
-fn announce_failed(app: &AppHandle, err: &CommandError) {
-    if already_announced(err) {
-        return;
-    }
-    let event_name = AppEvent::SyncFailed.as_str();
-    if let Err(e) = app.emit(event_name, err) {
-        log::warn!("[sync-scheduler] failed to emit {event_name}: {e}");
+fn announce_failed(vault: &impl Vault, err: AppError) {
+    if !already_announced(&err) {
+        vault.tell(News::Failed(err));
     }
 }
 
-async fn changes_to_send(app: &AppHandle) -> bool {
-    let scheduler = app.state::<SyncScheduler>();
+async fn changes_to_send(vault: &impl Vault) -> bool {
+    let scheduler = vault.scheduler();
     drop(scheduler.acquire_in_flight().await);
     if !scheduler.sends_changes() {
         return false;
     }
-    let app = app.clone();
+    let vault = vault.clone();
     // Not on the read connection: a change is heard before its transaction
     // ends, and this one waits for the end.
-    tauri::async_runtime::spawn_blocking(move || {
-        app.state::<Db>()
-            .with_conn(|conn| Ok(super::anything_to_send(conn)?))
-    })
-    .await
-    .is_ok_and(|found| found.unwrap_or(false))
+    tokio::task::spawn_blocking(move || vault.db().with_conn(super::anything_to_send))
+        .await
+        .is_ok_and(|found| found.unwrap_or(false))
 }
 
-/// One sync on schedule. The UI hears the same events as from `sync_now`.
-async fn tick(app: &AppHandle) -> CommandResult<()> {
+/// One sync on schedule. The UI hears the same news as from `sync_now`.
+async fn tick<V: Vault>(vault: &V) -> AppResult<()> {
     let running = Running::default();
-    app.state::<SyncScheduler>()
-        .run_alone(&app.state::<Jobs>(), |job, stop| {
-            scheduled(app, &running, job, stop)
+    vault
+        .scheduler()
+        .run_alone(vault.jobs(), |job, stop| {
+            scheduled(vault, &running, job, stop)
         })
         .await?
 }
 
-async fn scheduled(app: &AppHandle, running: &Running, job: Job, stop: Stop) -> CommandResult<()> {
-    // An import holds the database's write lock until it ends. The next tick
-    // syncs what it brought in.
-    if app
-        .try_state::<crate::import::ImportState>()
-        .is_some_and(|import| import.is_running())
-    {
+async fn scheduled<V: Vault>(
+    vault: &V,
+    running: &Running<V>,
+    job: Job,
+    stop: Stop,
+) -> AppResult<()> {
+    // The next tick syncs what the import brought in.
+    if vault.is_importing() {
         return Ok(());
     }
     // Signed out is an ordinary resting state — a local-only vault never
@@ -368,47 +358,34 @@ async fn scheduled(app: &AppHandle, running: &Running, job: Job, stop: Stop) -> 
     //
     // The UI hears of it all the same: it may still show a session whose
     // secret is gone from the keyring, and wait for this sync.
-    running.start(app);
-    if !auth::has_session(app) {
+    running.start(vault);
+    if !vault.session()?.exists() {
         return Ok(());
     }
     // A server that is away is no failure of the tick: the UI has been told,
     // and the next tick asks with the quick probe.
-    sync_once(app, running, job, stop).await.map(drop)
+    sync_once(vault, running, job, stop).await.map(drop)
 }
 
-// ---------- Tauri commands ----------
+impl SyncScheduler {
+    /// The user is back in front of the app, or the network is back.
+    pub fn user_returned(&self) {
+        self.leaving.send_replace(false);
+        self.feed.user_is_back();
+    }
 
-#[tauri::command]
-pub fn set_sync_schedule(
-    scheduler: State<'_, SyncScheduler>,
-    enabled: bool,
-    interval_secs: u64,
-    live: bool,
-) -> CommandResult<()> {
-    apply_sync_schedule(&scheduler, enabled, interval_secs, live)
+    /// The app left the screen, and the editors have saved.
+    pub fn user_left(&self) {
+        self.leaving.send_replace(true);
+    }
 }
 
-/// The user is back at one of the windows, or the network is back. The page
-/// says so, see `src/lib/sync/user-return.ts`.
-#[tauri::command]
-pub fn sync_on_return(scheduler: State<'_, SyncScheduler>) {
-    scheduler.leaving.send_replace(false);
-    scheduler.feed.user_is_back();
-}
-
-/// The app or its window left the screen, and the editors have saved.
-#[tauri::command]
-pub fn sync_on_leave(scheduler: State<'_, SyncScheduler>) {
-    scheduler.leaving.send_replace(true);
-}
-
-fn apply_sync_schedule(
+pub fn apply_sync_schedule(
     scheduler: &SyncScheduler,
     enabled: bool,
     interval_secs: u64,
     live: bool,
-) -> CommandResult<()> {
+) -> AppResult<()> {
     let interval = validate_sync_schedule(enabled, interval_secs)?;
     let was_enabled = scheduler.enabled.swap(enabled, Ordering::Relaxed);
     let mut changed = scheduler.live.swap(live, Ordering::Relaxed) != live;
@@ -425,11 +402,10 @@ fn apply_sync_schedule(
     Ok(())
 }
 
-fn validate_sync_schedule(enabled: bool, interval_secs: u64) -> CommandResult<Option<u64>> {
+fn validate_sync_schedule(enabled: bool, interval_secs: u64) -> AppResult<Option<u64>> {
     if enabled && interval_secs == 0 {
-        return Err(CommandError::new(
-            CommandErrorCode::InvalidArgument,
-            "enabled sync schedule requires a positive interval",
+        return Err(AppError::InvalidArg(
+            "enabled sync schedule requires a positive interval".into(),
         ));
     }
     Ok((interval_secs > 0).then_some(interval_secs))
@@ -590,18 +566,19 @@ mod tests {
 
     #[test]
     fn only_failures_nobody_told_the_ui_of_are_announced() {
+        let refused = |reason| AppError::Refused {
+            reason,
+            message: String::new(),
+        };
         for reason in [
             "server_protocol_too_old",
             "server_protocol_too_new",
             etebase::refusal::SESSION_ENDED,
         ] {
-            assert!(already_announced(&CommandError::refused(reason, "")));
+            assert!(already_announced(&refused(reason)));
         }
-        assert!(!already_announced(&CommandError::refused(
-            "server_failed",
-            ""
-        )));
-        assert!(!already_announced(&"not signed in".into()));
+        assert!(!already_announced(&refused("server_failed")));
+        assert!(!already_announced(&refused("not_signed_in")));
     }
 
     #[test]
@@ -610,7 +587,7 @@ mod tests {
 
         let err = apply_sync_schedule(&scheduler, true, 0, false).unwrap_err();
 
-        assert_eq!(err.code, CommandErrorCode::InvalidArgument);
+        assert!(matches!(err, AppError::InvalidArg(_)));
         assert!(!scheduler.enabled.load(Ordering::Relaxed));
         assert_eq!(
             scheduler.interval_secs.load(Ordering::Relaxed),

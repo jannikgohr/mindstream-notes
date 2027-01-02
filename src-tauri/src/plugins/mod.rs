@@ -31,7 +31,7 @@ use sha2::{Digest, Sha256};
 use tauri::{AppHandle, State};
 
 use crate::db::Db;
-use crate::error::{AppError, AppResult, CommandResult};
+use crate::error::{plugin_error, AppError, AppResult, CommandResult};
 
 pub mod discovery;
 pub mod events;
@@ -651,7 +651,7 @@ fn load_runnable(
 }
 
 fn safe_segment(value: &str, label: &str) -> AppResult<()> {
-    Ok(runtime::paths::safe_segment(value, label)?)
+    runtime::paths::safe_segment(value, label).map_err(plugin_error)
 }
 
 /// A declared native tool, or a "not declared" error. The lookup is on the
@@ -669,13 +669,13 @@ fn require_native_tool<'a>(
 /// Refuse a write whose target is a symlink, and containment-check the parent
 /// when the file does not exist yet.
 fn ensure_write_target_safe(root: &Path, target: &Path) -> AppResult<()> {
-    Ok(runtime::paths::ensure_write_target_safe(root, target)?)
+    runtime::paths::ensure_write_target_safe(root, target).map_err(plugin_error)
 }
 
 /// The first file on PATH with this exact basename, or none. Never a path or
 /// a shell string: see `runtime::process`.
 fn resolve_path_binary(binary_name: &str) -> AppResult<Option<PathBuf>> {
-    Ok(runtime::process::resolve_path_binary(binary_name)?)
+    runtime::process::resolve_path_binary(binary_name).map_err(plugin_error)
 }
 
 fn native_tool_status(
@@ -875,7 +875,7 @@ fn plugin_data_root(app: &AppHandle, plugin_id: &str) -> AppResult<PathBuf> {
 }
 
 fn ensure_inside_data_root(root: &Path, target: &Path) -> AppResult<()> {
-    Ok(runtime::paths::ensure_inside_root(root, target)?)
+    runtime::paths::ensure_inside_root(root, target).map_err(plugin_error)
 }
 
 // ---------- Scripted execution ----------
@@ -960,31 +960,33 @@ pub fn run_plugin_script_with_effects(
     let bundled = matches!(files, discovery::PluginFiles::Embedded(_))
         .then(|| precompiled::find(&component))
         .flatten();
-    let wasm = runtime::wasm::WasmRuntime::global()?;
-    let (value, _, effects) = wasm.invoke_with_effects(
-        runtime::wasm::WasmCall {
-            component: &component,
-            export: &call.export,
-            input: &call.input,
-            setup: runtime::host::CallSetup {
-                plugin_id: manifest.id.clone(),
-                permissions: call.granted,
-                notes: call.notes,
-                native_tools,
-                data_root: call.data_root,
-                cancel: call.cancel,
-                ink: call.ink,
-                active_recognizer: call.active_recognizer,
-                note_data: call.note_data,
-                note_index: call.note_index,
+    let wasm = runtime::wasm::WasmRuntime::global().map_err(plugin_error)?;
+    let (value, _, effects) = wasm
+        .invoke_with_effects(
+            runtime::wasm::WasmCall {
+                component: &component,
+                export: &call.export,
+                input: &call.input,
+                setup: runtime::host::CallSetup {
+                    plugin_id: manifest.id.clone(),
+                    permissions: call.granted,
+                    notes: call.notes,
+                    native_tools,
+                    data_root: call.data_root,
+                    cancel: call.cancel,
+                    ink: call.ink,
+                    active_recognizer: call.active_recognizer,
+                    note_data: call.note_data,
+                    note_index: call.note_index,
+                },
+                limits,
+                native_allowance: runtime::limits::NATIVE_ALLOWANCE,
+                cache_dir: call.cache_dir.as_deref(),
             },
-            limits,
-            native_allowance: runtime::limits::NATIVE_ALLOWANCE,
-            cache_dir: call.cache_dir.as_deref(),
-        },
-        Some(&component),
-        bundled.as_ref(),
-    )?;
+            Some(&component),
+            bundled.as_ref(),
+        )
+        .map_err(plugin_error)?;
     Ok((value, effects))
 }
 
@@ -1696,7 +1698,7 @@ pub async fn plugins_run_native_tool(
     let raw = tauri::async_runtime::spawn_blocking(move || -> AppResult<_> {
         let _job = blocking_job;
         let _lease = lease;
-        Ok(runtime::process::run(binary, cwd, args, stdin, timeout_ms, None)?)
+        runtime::process::run(binary, cwd, args, stdin, timeout_ms, None).map_err(plugin_error)
     })
     .await
     .map_err(|e| AppError::InvalidArg(format!("native tool task failed: {e}")))??;

@@ -17,7 +17,7 @@ pub async fn import_merge(app: AppHandle, token: String) -> CommandResult<MergeR
             )));
         }
         let backup_conn = Connection::open(&staged)?;
-        let report = db.with_conn_mut(|live| Ok(merge_into(live, &backup_conn)?))?;
+        let report = db.with_conn_mut(|live| merge_into(live, &backup_conn))?;
         // Merge consumed the staged DB; drop the dir so it doesn't linger.
         let _ = fs::remove_dir_all(&dir);
         Ok(report)

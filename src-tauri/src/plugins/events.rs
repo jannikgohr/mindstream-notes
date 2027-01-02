@@ -155,7 +155,7 @@ async fn deliver(app: &AppHandle, idle: &mut Option<Idle>) -> AppResult<()> {
     } in subscriptions
     {
         let pending = db.with_conn(|conn| {
-            Ok(note_events::pending(
+            note_events::pending(
                 conn,
                 &plugin_id,
                 &event.export,
@@ -163,7 +163,7 @@ async fn deliver(app: &AppHandle, idle: &mut Option<Idle>) -> AppResult<()> {
                 event.note_kinds.as_deref(),
                 event.settle_ms.unwrap_or(0),
                 BATCH,
-            )?)
+            )
         })?;
         nothing_left &= pending.changes.is_empty();
         if let Some(left) = pending.settles_in {
@@ -197,13 +197,13 @@ async fn deliver(app: &AppHandle, idle: &mut Option<Idle>) -> AppResult<()> {
                 }
             }
             db.with_conn(|conn| {
-                Ok(note_events::commit(
+                note_events::commit(
                     conn,
                     &plugin_id,
                     &event.export,
                     &pending.generation,
                     change.revision,
-                )?)
+                )
             })?;
         }
     }

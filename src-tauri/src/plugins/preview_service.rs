@@ -982,6 +982,17 @@ fn inject_head(
 mod tests {
     use super::*;
 
+    /// The child of the test below.
+    #[test]
+    fn lease_child() {
+        let Some(root) = std::env::var_os("MINDSTREAM_TEST_LEASE_ROOT") else {
+            return;
+        };
+        let owner = crate::storage_locks::VaultLock::acquire(std::path::Path::new(&root)).unwrap();
+        std::fs::write(owner.directory.join("ready"), b"ready").unwrap();
+        thread::sleep(Duration::from_secs(30));
+    }
+
     #[test]
     fn abandoned_startup_result_reaps_child_and_routes_before_service_drain() {
         let root = std::env::temp_dir().join(format!("ms-preview-{}", uuid::Uuid::new_v4()));
@@ -992,8 +1003,8 @@ mod tests {
         let caller_job = jobs.enter().unwrap();
         let mut command = Command::new(std::env::current_exe().unwrap());
         command
-            .args(["--exact", "storage_locks::tests::lock_child"])
-            .env("MINDSTREAM_TEST_LOCK_ROOT", &root);
+            .args(["--exact", "plugins::preview_service::tests::lease_child"])
+            .env("MINDSTREAM_TEST_LEASE_ROOT", &root);
         let mut session = Session {
             _package_lease: None,
             child: Some(

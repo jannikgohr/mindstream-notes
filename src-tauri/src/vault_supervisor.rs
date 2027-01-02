@@ -13,7 +13,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use uuid::Uuid;
 
 use crate::coordinator_ipc::{self as ipc, Endpoint, Request, Running};
-use crate::error::{AppError, AppResult, CommandResult};
+use crate::error::{window_error, AppError, AppResult, CommandResult};
 use crate::vault_runtime::Role;
 use crate::worker_registration::RuntimeContract;
 
@@ -1339,7 +1339,7 @@ pub fn start_host(app: &tauri::App) -> AppResult<()> {
         app.manage(settings);
     }
     #[cfg(target_os = "macos")]
-    crate::native_menu::init(app)?;
+    crate::native_menu::init(app).map_err(window_error)?;
     start_lifetime_monitor(app.handle())?;
     // Kept until startup has a vault to show it in.
     crate::deep_links::listen_for_vaults(app.handle());
@@ -1689,7 +1689,10 @@ pub(crate) fn allows_host_invoke(label: &str, command: &str) -> bool {
 fn picker_caller(app: &AppHandle, window: &WebviewWindow) -> AppResult<()> {
     if app.try_state::<Host>().is_none()
         || window.label() != "vault-picker"
-        || !matches!(window.url()?.path(), "/vault-picker" | "/vault-picker/")
+        || !matches!(
+            window.url().map_err(window_error)?.path(),
+            "/vault-picker" | "/vault-picker/"
+        )
     {
         return Err(invalid());
     }
@@ -1753,10 +1756,11 @@ pub async fn open_picker_vault(
             request.id,
             Instant::now() + OPEN_TIMEOUT + Duration::from_secs(60),
         )?;
-        handle.run_on_main_thread(move || {
-            let _ = window.destroy();
-        })?;
-        Ok::<_, AppError>(())
+        handle
+            .run_on_main_thread(move || {
+                let _ = window.destroy();
+            })
+            .map_err(window_error)
     })
     .await
     .map_err(|_| invalid())??)
@@ -1793,7 +1797,9 @@ fn host_window(
     {
         builder = builder.additional_browser_args(args);
     }
-    Ok(configure(identity.apply(builder)).build()?)
+    configure(identity.apply(builder))
+        .build()
+        .map_err(window_error)
 }
 
 type HostWindowBuilder<'a> = tauri::WebviewWindowBuilder<'a, tauri::Wry, AppHandle>;
@@ -1805,9 +1811,10 @@ fn show_picker(app: &AppHandle) -> AppResult<()> {
             .lock()
             .map_err(|_| invalid())?
             .picker_open = true;
-        window.show()?;
-        window.set_focus()?;
-        return Ok(());
+        return window
+            .show()
+            .and_then(|()| window.set_focus())
+            .map_err(window_error);
     }
     let root = crate::paths::app_data_root(app)?;
     let (language_code, _) = picker_preferences(&root)?;
@@ -2288,7 +2295,7 @@ fn handle_host(app: &AppHandle, request: Request) -> AppResult<Value> {
                         if let Err(error) = scheduled {
                             if let Ok(mut book) = task_app.state::<Host>().book.lock() {
                                 book.bootstrap_started = false;
-                                book.complete_open(request_id, Err(error.into()));
+                                book.complete_open(request_id, Err(window_error(error)));
                             }
                         }
                         return;

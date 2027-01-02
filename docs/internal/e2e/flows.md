@@ -289,7 +289,7 @@ is the proof.
 ### 3.5 Sign-in session survives restart (P3)
 
 - **Why e2e:** the session is written to disk and its key to the OS keyring
-  (`auth/mod.rs`, excluded from coverage).
+  (`host/src/session.rs`, excluded from coverage).
 - **Steps:** sign in to the test server → relaunch → assert the session is
   restored without a prompt; sign out → relaunch → assert signed out.
 - **Proves:** `try_restore`/`has_session`, the keyring and the sync-cursor
@@ -606,7 +606,7 @@ app. Web builds hand spelling to the browser instead; see
 
 ## 6. Account sessions and security
 
-`auth/mod.rs` needs a server, and the server's own suite drives every account
+`host/src/session.rs` needs a server, and the server's own suite drives every account
 route through the client library (`backend/server/tests/client_account.rs`).
 What is left is the app end to end. A rejected session signs the device out;
 the app does not sign itself back in.

@@ -25,6 +25,8 @@ src/                    Svelte app: UI components, stores, editors, API bridge
 src-tauri/              Tauri app: commands, keyring, sync schedule, vault runtime
   storage-core/         Notes, assets, history, search, import, migrations
   sync-core/            The sync engine and sharing, without Tauri
+  host/                 Who owns a vault, its settings, session and sync
+                        schedule, without Tauri
   browser-wasm/         Storage core compiled for the browser worker
   plugin-runtime/       The Wasm plugin host
 backend/server/         The sync server (AGPL-3.0), see server-design.md
@@ -145,7 +147,7 @@ shared by the native app and the browser build: notes, folders, assets,
 history, search, import, backup merge, the yrs document and the SQLite
 migrations. The modules in `src-tauri/src/` with the same names are thin Tauri
 adapters around it. Natively, one SQLite `Connection` sits behind a `Mutex` on
-the app state ([`db/mod.rs`](../../src-tauri/src/db/mod.rs)), held only for a
+the app state ([`db.rs`](../../src-tauri/host/src/db.rs)), held only for a
 single query.
 
 The schema starts from one baseline at `user_version` 1, marked with a fixed
@@ -191,7 +193,7 @@ strings, converted in the row mappers (`storage-core/src/time.rs`).
   device keeps its own timeline. A _restore_ is applied by the editor as a
   normal CRDT edit, so the restored content converges across devices through
   the ordinary sync path (replaying an old CRDT state blob would be a no-op).
-- **Vaults — [`profiles.rs`](../../src-tauri/src/profiles.rs).** Each vault is a
+- **Vaults — [`profiles.rs`](../../src-tauri/host/src/profiles.rs).** Each vault is a
   self-contained directory `…/profiles/<id>/` with its own `mindstream.db`,
   account session, settings and backups. A `profiles.json` index at the app-data
   root records the last-used vault; live ownership comes from OS locks, not
@@ -200,7 +202,7 @@ strings, converted in the row mappers (`storage-core/src/time.rs`).
   real-app test devices. An open vault keeps a `summary.json` (live note
   count, sync server and username) for other windows' vault menus, which never
   open another vault's database; a browser vault keeps it in localStorage.
-- **Auth — [`auth/mod.rs`](../../src-tauri/src/auth/mod.rs).** The password is
+- **Auth — [`session.rs`](../../src-tauri/host/src/session.rs).** The password is
   never stored: a random 32-byte key encrypts the saved account state; the
   **key** goes in the OS keystore (Credential Manager / Keychain / Secret
   Service) and the **encrypted blob** + username + server URL go in

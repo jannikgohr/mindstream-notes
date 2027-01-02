@@ -1,24 +1,7 @@
 //! Native adapters for shared signatures storage.
 use crate::db::Db;
-use crate::error::{AppResult, CommandResult};
+use crate::error::CommandResult;
 pub use mindstream_storage_core::signatures::*;
-use rusqlite::Connection;
-
-pub fn list(conn: &Connection) -> AppResult<Vec<SignatureRecord>> {
-    mindstream_storage_core::signatures::list(conn).map_err(Into::into)
-}
-
-pub fn load(conn: &Connection, id: &str) -> AppResult<SignatureRecord> {
-    mindstream_storage_core::signatures::load(conn, id).map_err(Into::into)
-}
-
-pub fn upsert(conn: &Connection, input: SaveSignature) -> AppResult<SignatureRecord> {
-    mindstream_storage_core::signatures::upsert(conn, input).map_err(Into::into)
-}
-
-pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {
-    mindstream_storage_core::signatures::delete(conn, id).map_err(Into::into)
-}
 
 #[tauri::command]
 #[allow(clippy::redundant_closure)]

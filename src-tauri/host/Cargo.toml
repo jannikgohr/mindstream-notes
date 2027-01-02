@@ -1,0 +1,67 @@
+[package]
+name = "mindstream-host"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "What opens a vault on a device, with or without the app's windows"
+
+[features]
+# The same two as the app's, which passes them on. They decide where the data
+# is, see `environment`.
+dev-environment = []
+e2e-data-dir = ["mindstream-sync-core/e2e"]
+test-support = ["mindstream-storage-core/test-support", "mindstream-sync-core/test-support"]
+
+[dependencies]
+mindstream-storage-core = { path = "../storage-core" }
+mindstream-sync-core = { path = "../sync-core" }
+etebase = { path = "../../vendor/etebase-rs", features = ["networking"] }
+rusqlite = { version = "=0.39.0", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rmp-serde = "1"
+log = "0.4"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+sha2 = "0.11"
+hex = "0.4"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+tokio = { version = "1.52.3", features = ["time", "sync", "macros", "rt-multi-thread"] }
+# The change feed: one socket to the sync server, opened by the Rust side
+# because it carries the session token.
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+futures-util = { version = "0.3", default-features = false }
+# The API lives in keyring-core, and each system's store is its own crate.
+# `keyring::ensure` registers the right one.
+keyring-core = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1", features = ["keychain", "protected"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+# iOS only exposes the protected-data store. The `keychain` feature is
+# silently ignored there, so don't bother enabling it.
+apple-native-keyring-store = { version = "1", features = ["protected"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-native-keyring-store = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# crypto-rust avoids pulling in OpenSSL on Linux; vendored keeps the
+# dbus link static so the binary doesn't grow a runtime dep on the
+# distro's libdbus.
+dbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust", "vendored"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+# Requires ndk-context to be initialised from Java before any Store
+# is created, see Keyring.kt and MainActivity.onCreate in
+# src-tauri/gen/android/app/...
+android-native-keyring-store = "1"
+
+[dev-dependencies]
+mindstream-storage-core = { path = "../storage-core", features = ["test-support"] }
+mindstream-sync-core = { path = "../sync-core", features = ["test-support"] }
+serde_bytes = "0.11"
+futures-util = { version = "0.3", default-features = false, features = ["async-await"] }
+# Paused time, for testing what the sync scheduler waits for.
+tokio = { version = "1.52.3", features = ["test-util"] }

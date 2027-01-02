@@ -1,6 +1,7 @@
 use super::*;
 use crate::collections::{create as create_collection, CreateCollection};
 use crate::db::open_memory_for_tests;
+use crate::error::AppResult;
 
 fn empty_note(db: &Db, parent: Option<String>) -> Note {
     db.with_conn(|c| {
@@ -637,7 +638,7 @@ fn purging_note_with_synced_assets_queues_asset_tombstones() {
 }
 
 fn note_scope(db: &Db, id: &str) -> Option<String> {
-    db.with_conn(|c| Ok(mindstream_storage_core::sharing::note_scope(c, id)?))
+    db.with_conn(|c| mindstream_storage_core::sharing::note_scope(c, id))
         .unwrap()
 }
 

@@ -236,7 +236,7 @@ async function rememberLostFolders(): Promise<void> {
 const SETTLE_MS = 2_000;
 /** or once it has waited this long, when they go on. Also how long after one
  *  sync for a change the next one comes at the earliest. As in the app, see
- *  `src-tauri/src/sync/scheduler.rs`. */
+ *  `src-tauri/host/src/sync/scheduler.rs`. */
 const CHANGES_GAP_MS = 10_000;
 
 export interface BrowserSyncSchedule {
