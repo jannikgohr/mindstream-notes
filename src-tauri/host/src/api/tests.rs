@@ -490,6 +490,7 @@ async fn each_tool_does_its_work_within_the_token() {
         (&all, "delete_note", json!({ "id": private["id"] })),
         (&all, "read_note", json!({ "id": "../folders" })),
         (&all, "read_note", json!({})),
+        (&all, "view_image", json!({ "id": id })),
         (
             &reader,
             "append_to_note",
