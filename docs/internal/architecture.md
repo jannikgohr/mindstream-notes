@@ -221,10 +221,10 @@ strings, converted in the row mappers (`storage-core/src/time.rs`).
   to the vault's `api-endpoint.json`. The secret admits `/admin`, which is how
   the `mindstream` program controls a vault another process has open. Tokens
   admit `/v1`, whose routes are all in `api/notes.rs`. Programs know only the
-  port in the settings: whichever serving process gets it runs the gateway
-  there, which finds a token's vault and passes the request on. When that
-  process ends, another one takes the port. A new route belongs in the table in
-  `answer()` and has to go through `Reach`, which knows the folders of a token.
+  port in the settings. Whichever serving process gets it passes calls for
+  another vault on to the process that has that one open. When it ends, another
+  one takes the port. A new route belongs in the table in `answer()` and has to
+  go through `Reach`, which knows the folders of a token.
 - **Search.** Free-text matcher in `storage-core/src/search.rs`: AND token
   semantics, score `+10` per title hit / `+1` per body hit, with snippet +
   highlight ranges. [`api/search-matcher.ts`](../../src/lib/api/search-matcher.ts)

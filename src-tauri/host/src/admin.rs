@@ -2,11 +2,9 @@
 //! requests are data, so that the program can hand them to another process
 //! that has the vault open. They are never open to API tokens.
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 
 use etebase::{Account, User};
-use mindstream_storage_core::collections::{self, Collection};
 use mindstream_sync_core::error::from_server;
 use mindstream_sync_core::session::Session;
 use mindstream_sync_core::sharing;
@@ -15,7 +13,7 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::api;
+use crate::api::{self, notes::Reach};
 use crate::api_tokens::{self, NewToken, Permission, TokenFolder};
 use crate::error::{AppError, AppResult};
 use crate::session::{check_server, client_for, compatible_server};
@@ -206,42 +204,15 @@ fn token_folders(conn: &Connection, wanted: &[String]) -> AppResult<Vec<TokenFol
             "name the folders the token is for, or give it the whole vault".into(),
         ));
     }
-    let all = collections::list(conn)?;
-    let by_id: HashMap<&str, &Collection> = all.iter().map(|f| (f.id.as_str(), f)).collect();
-    // `None` for a folder in the trash, also by way of one above it.
-    let path = |folder: &Collection| {
-        let mut names = Vec::new();
-        let mut next = Some(folder);
-        while let Some(folder) = next {
-            if folder.trashed || names.len() > all.len() {
-                return None;
-            }
-            names.push(folder.name.as_str());
-            let parent = folder.parent_collection_id.as_deref();
-            next = parent.and_then(|id| by_id.get(id).copied());
-        }
-        names.reverse();
-        Some(names.join("/"))
+    let vault = Reach::of(conn, None)?;
+    let named = |wanted: &String| {
+        let folder = vault.folder_named(wanted)?;
+        Ok(TokenFolder {
+            id: folder.id.clone(),
+            name: folder.name.clone(),
+        })
     };
-    let paths: Vec<(&Collection, String)> =
-        all.iter().filter_map(|f| Some((f, path(f)?))).collect();
-    let find = |wanted: &String| {
-        let named = wanted.trim_matches('/');
-        let mut found = paths
-            .iter()
-            .filter(|(folder, path)| folder.id == *wanted || path == named);
-        match (found.next(), found.next()) {
-            (Some((folder, _)), None) => Ok(TokenFolder {
-                id: folder.id.clone(),
-                name: folder.name.clone(),
-            }),
-            (None, _) => Err(AppError::NotFound(format!("there is no folder {wanted:?}"))),
-            _ => Err(AppError::InvalidArg(format!(
-                "more than one folder is called {wanted:?}; use its ID"
-            ))),
-        }
-    };
-    wanted.iter().map(find).collect()
+    wanted.iter().map(named).collect()
 }
 
 fn status(vault: &impl Vault) -> AppResult<Value> {

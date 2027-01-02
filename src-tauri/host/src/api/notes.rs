@@ -2,9 +2,10 @@
 //! the token does not reach is answered like one that does not exist.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use axum::body::Bytes;
 use axum::extract::Query;
 use axum::http::{Method, StatusCode, Uri};
 use mindstream_storage_core::collections::{self, Collection, CreateCollection};
@@ -19,7 +20,7 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::api_tokens::{Permission, Token};
+use crate::api_tokens::{Permission, Token, TokenFolder};
 use crate::error::{AppError, AppResult};
 
 pub const REASON_PERMISSION: &str = "permission_missing";
@@ -34,10 +35,10 @@ pub const REASON_TEXT_REPEATED: &str = "text_repeated";
 /// time, or it would push the user's own versions out of the note's history.
 const VERSION_GAP: Duration = Duration::from_secs(600);
 
-pub struct Call<'a> {
-    pub method: &'a Method,
-    pub uri: &'a Uri,
-    pub body: &'a [u8],
+pub struct Call {
+    pub method: Method,
+    pub uri: Uri,
+    pub body: Bytes,
 }
 
 pub struct Answer {
@@ -66,9 +67,10 @@ impl Answer {
 }
 
 /// The notes that were last changed through the API: the revision that made,
-/// and when a version was last kept.
-#[derive(Default)]
-pub struct OwnEdits(Mutex<HashMap<String, (i64, Instant)>>);
+/// and when a version was last kept. By note, and whether its owner wrote or a
+/// program with a token.
+type OwnEdits = HashMap<(String, bool), (i64, Instant)>;
+static OWN_EDITS: LazyLock<Mutex<OwnEdits>> = LazyLock::new(Mutex::default);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -130,28 +132,19 @@ struct Change {
 }
 
 /// Every route of the API.
-pub fn answer(
-    conn: &mut Connection,
-    token: &Token,
-    own: &OwnEdits,
-    call: &Call,
-) -> AppResult<Answer> {
+pub fn answer(conn: &mut Connection, token: &Token, call: &Call) -> AppResult<Answer> {
     use Permission::{Read, Trash, Write};
     let path: Vec<&str> = call.uri.path().trim_matches('/').split('/').collect();
-    let needs = |permissions: &[Permission]| {
-        for permission in permissions {
-            if !token.may(*permission) {
-                return refused(
-                    REASON_PERMISSION,
-                    format!("this token lacks the permission {}", json!(permission)),
-                );
-            }
-        }
-        Ok(())
+    let needs = |permissions: &[Permission]| match permissions.iter().find(|it| !token.may(**it)) {
+        Some(missing) => refused(
+            REASON_PERMISSION,
+            format!("this token lacks the permission {}", json!(missing)),
+        ),
+        None => Ok(()),
     };
-    match (call.method, &path[..]) {
+    let reach = Reach::of(conn, token.folders.as_deref())?;
+    match (&call.method, &path[..]) {
         (&Method::GET, ["v1"]) => {
-            let reach = Reach::of(conn, token)?;
             let tops = reach.folders.iter().filter(|f| reach.parent(f).is_none());
             Ok(Answer::read(json!({
                 "token": {
@@ -165,25 +158,23 @@ pub fn answer(
         }
         (&Method::GET, ["v1", "folders"]) => {
             needs(&[Read])?;
-            let reach = Reach::of(conn, token)?;
             let folders: Vec<_> = reach.folders.iter().map(|f| reach.folder(f)).collect();
             Ok(Answer::read(json!({ "folders": folders })))
         }
         (&Method::POST, ["v1", "folders"]) => {
             needs(&[Write])?;
-            create_folder(conn, &Reach::of(conn, token)?, parse(call.body)?)
+            create_folder(conn, &reach, token, parse(&call.body)?)
         }
         (&Method::GET, ["v1", "notes"]) => {
             needs(&[Read])?;
-            list(conn, &Reach::of(conn, token)?, query(call.uri)?)
+            list(conn, &reach, query(&call.uri)?)
         }
         (&Method::POST, ["v1", "notes"]) => {
             needs(&[Write])?;
-            create(conn, &Reach::of(conn, token)?, parse(call.body)?)
+            create(conn, &reach, parse(&call.body)?)
         }
         (&Method::GET, ["v1", "notes", id]) => {
             needs(&[Read])?;
-            let reach = Reach::of(conn, token)?;
             reach.note(conn, id)?;
             let note = notes::load(conn, id)?;
             let mut body = reach.summary(&note.summary);
@@ -196,12 +187,10 @@ pub fn answer(
         }
         (&Method::PATCH, ["v1", "notes", id]) => {
             needs(&[Read, Write])?;
-            let reach = Reach::of(conn, token)?;
-            change(conn, &reach, own, id, parse(call.body)?)
+            change(conn, &reach, token, id, parse(&call.body)?)
         }
         (&Method::DELETE, ["v1", "notes", id]) => {
             needs(&[Trash])?;
-            let reach = Reach::of(conn, token)?;
             reach.writable(&reach.note(conn, id)?.space_id)?;
             notes::trash(conn, id)?;
             Ok(Answer::changed(
@@ -212,7 +201,7 @@ pub fn answer(
         }
         (&Method::GET, ["v1", "search"]) => {
             needs(&[Read])?;
-            find(conn, &Reach::of(conn, token)?, query(call.uri)?)
+            find(conn, &reach, query(&call.uri)?)
         }
         _ => Err(AppError::NotFound(format!(
             "the API has no {} {}",
@@ -245,7 +234,7 @@ fn query<T: DeserializeOwned>(uri: &Uri) -> AppResult<T> {
 }
 
 /// The part of the vault a token reaches. What is in the trash is not in it.
-struct Reach {
+pub(crate) struct Reach {
     whole_vault: bool,
     /// A folder comes after the one it is in.
     folders: Vec<Collection>,
@@ -255,16 +244,15 @@ struct Reach {
 }
 
 impl Reach {
-    fn of(conn: &Connection, token: &Token) -> AppResult<Self> {
+    /// Of the whole vault, or of these folders in it.
+    pub(crate) fn of(conn: &Connection, only: Option<&[TokenFolder]>) -> AppResult<Self> {
         let mut inside: HashMap<Option<String>, Vec<Collection>> = HashMap::new();
         for folder in collections::list(conn)? {
             let parent = folder.parent_collection_id.clone();
             inside.entry(parent).or_default().push(folder);
         }
-        let named: Option<HashSet<&str>> = token
-            .folders
-            .as_ref()
-            .map(|folders| folders.iter().map(|folder| folder.id.as_str()).collect());
+        let named: Option<HashSet<&str>> =
+            only.map(|folders| folders.iter().map(|folder| folder.id.as_str()).collect());
         let sql = format!(
             "SELECT id FROM spaces WHERE {}",
             spaces::read_only_sql("spaces.id")
@@ -326,6 +314,20 @@ impl Reach {
     fn folder_by_id(&self, id: &str) -> AppResult<&Collection> {
         let found = self.folders.iter().find(|folder| folder.id == id);
         found.ok_or_else(|| AppError::NotFound(format!("there is no folder {id}")))
+    }
+
+    /// The one folder that `wanted` is the ID or the path of.
+    pub(crate) fn folder_named(&self, wanted: &str) -> AppResult<&Collection> {
+        let path = wanted.trim_matches('/');
+        let is_it = |folder: &&Collection| folder.id == wanted || self.paths[&folder.id] == path;
+        let mut found = self.folders.iter().filter(is_it);
+        match (found.next(), found.next()) {
+            (Some(folder), None) => Ok(folder),
+            (None, _) => Err(AppError::NotFound(format!("there is no folder {wanted:?}"))),
+            _ => invalid(format!(
+                "more than one folder is called {wanted:?}; use its ID"
+            )),
+        }
     }
 
     fn note(&self, conn: &Connection, id: &str) -> AppResult<NoteSummary> {
@@ -425,25 +427,19 @@ impl Reach {
     }
 }
 
-fn create_folder(conn: &Connection, reach: &Reach, new: NewFolder) -> AppResult<Answer> {
-    let name = title(&new.name)?;
-    let parent_collection_id = reach.target(new.parent_id.as_deref())?;
-    let above = parent_collection_id
-        .as_ref()
-        .and_then(|id| reach.paths.get(id));
-    let path = above.map_or_else(|| name.clone(), |above| format!("{above}/{name}"));
+fn create_folder(
+    conn: &Connection,
+    reach: &Reach,
+    token: &Token,
+    new: NewFolder,
+) -> AppResult<Answer> {
     let input = CreateCollection {
-        name,
-        parent_collection_id: parent_collection_id.clone(),
+        name: title(&new.name)?,
+        parent_collection_id: reach.target(new.parent_id.as_deref())?,
     };
-    let folder = collections::create(conn, input)?;
-    let body = json!({
-        "id": folder.id,
-        "name": folder.name,
-        "path": path,
-        "parent_id": parent_collection_id,
-        "can_write": true,
-    });
+    let id = collections::create(conn, input)?.id;
+    let now = Reach::of(conn, token.folders.as_deref())?;
+    let body = now.folder(now.folder_by_id(&id)?);
     Ok(Answer::changed(StatusCode::CREATED, body, vec![]))
 }
 
@@ -571,7 +567,7 @@ fn create(conn: &Connection, reach: &Reach, new: NewNote) -> AppResult<Answer> {
 fn change(
     conn: &mut Connection,
     reach: &Reach,
-    own: &OwnEdits,
+    token: &Token,
     id: &str,
     change: Change,
 ) -> AppResult<Answer> {
@@ -608,8 +604,9 @@ fn change(
         state = Some(edited);
     }
     let writes_text = state.is_some();
+    let edit = (id.to_string(), token.is_owner());
     if writes_text {
-        keep_version(conn, own, id, note.revision)?;
+        keep_version(conn, &edit, note.revision)?;
     }
     let saved = notes::update(
         conn,
@@ -625,10 +622,8 @@ fn change(
             payload_schema: None,
         },
     )?;
-    if let (true, Ok(mut own)) = (writes_text, own.0.lock()) {
-        if let Some((revision, _)) = own.get_mut(id) {
-            *revision = saved.revision;
-        }
+    if let (true, Some((revision, _))) = (writes_text, own_edits().get_mut(&edit)) {
+        *revision = saved.revision;
     }
     changed_note(conn, reach, StatusCode::OK, id, writes_text)
 }
@@ -680,21 +675,24 @@ fn edited(body: &str, edits: &[TextEdit], append: Option<&str>) -> AppResult<Str
     Ok(text)
 }
 
+fn own_edits() -> MutexGuard<'static, OwnEdits> {
+    OWN_EDITS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Keep the note as it is in its history, before the API writes over what
 /// somebody else wrote.
-fn keep_version(conn: &Connection, own: &OwnEdits, id: &str, revision: i64) -> AppResult<()> {
-    let Ok(mut own) = own.0.lock() else {
-        return invalid("the API's list of edits is broken; restart the program");
-    };
+fn keep_version(conn: &Connection, edit: &(String, bool), revision: i64) -> AppResult<()> {
+    let mut own = own_edits();
     own.retain(|_, (_, kept)| kept.elapsed() < VERSION_GAP);
-    if own.get(id).is_some_and(|(last, _)| *last == revision) {
+    if own.get(edit).is_some_and(|(last, _)| *last == revision) {
         return Ok(());
     }
+    let id = &edit.0;
     let (kind, snapshot) = history::current_note_snapshot(conn, id)?;
     if !snapshot.trim().is_empty() {
         history::capture(conn, id, kind, "edited", None, &snapshot)?;
     }
-    own.insert(id.into(), (revision, Instant::now()));
+    own.insert(edit.clone(), (revision, Instant::now()));
     Ok(())
 }
 

@@ -10,10 +10,11 @@ use crate::environment::{Environment, Kind};
 use crate::profiles;
 use crate::vault::OpenVault;
 
-/// A device on which the gateway runs in a process that has no vault open.
+/// A device whose shared port is served beside a vault that no test uses.
 struct Device {
     environment: Environment,
     port: u16,
+    _gate: Server<OpenVault>,
 }
 
 impl Device {
@@ -21,25 +22,24 @@ impl Device {
         let root = std::env::temp_dir().join(format!("ms-api-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let root = std::fs::canonicalize(root).unwrap();
+        let environment = Environment {
+            kind: Kind::Test,
+            root,
+            credential_service: "disposable-service".into(),
+        };
+        let gate = Server::open(&open(&environment, "Gate")).await.unwrap();
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let running = Running(Arc::new(AtomicBool::new(true)));
-        let own = ("no vault".to_string(), 0);
-        let gateway = Gateway::new(&root, own, running).unwrap();
-        tokio::spawn(gateway.serve(listener));
+        tokio::spawn(gate.shared().listen(listener));
         Self {
-            environment: Environment {
-                kind: Kind::Test,
-                root,
-                credential_service: "disposable-service".into(),
-            },
+            environment,
             port,
+            _gate: gate,
         }
     }
 
     fn open(&self, name: &str) -> OpenVault {
-        let profile = profiles::add_profile(&self.environment.root, name).unwrap();
-        OpenVault::open(&self.environment, &profile.id).unwrap()
+        open(&self.environment, name)
     }
 
     async fn get(&self, path: &str, token: &str) -> (StatusCode, Value) {
@@ -48,13 +48,19 @@ impl Device {
     }
 }
 
+fn open(environment: &Environment, name: &str) -> OpenVault {
+    let profile = profiles::add_profile(&environment.root, name).unwrap();
+    OpenVault::open(environment, &profile.id).unwrap()
+}
+
 async fn send(call: reqwest::RequestBuilder) -> (StatusCode, Value) {
     let answer = call.send().await.unwrap();
     (answer.status(), answer.json().await.unwrap())
 }
 
 async fn serve(vault: &OpenVault) -> JoinHandle<AppResult<()>> {
-    tokio::spawn(Server::open(vault).await.unwrap().run())
+    let server = Server::open(vault).await.unwrap();
+    tokio::spawn(async move { server.door.clone().listen(server.listener).await })
 }
 
 async fn token(vault: &OpenVault) -> String {
@@ -116,7 +122,7 @@ async fn web_pages_and_strangers_are_turned_away() {
     let vault = device.open("A");
     let secret = token(&vault).await;
     let serving = serve(&vault).await;
-    assert!(gateway::answers(device.port).await);
+    assert!(answers(device.port).await);
     let client = reqwest::Client::new();
     let url = format!("http://127.0.0.1:{}/v1/notes", device.port);
     let call = || client.get(&url).bearer_auth(&secret);
@@ -174,17 +180,11 @@ async fn a_connection_that_stays_open_ends_with_the_server() {
     let device = Device::new().await;
     let vault = device.open("A");
     let server = Server::open(&vault).await.unwrap();
-    let served = server.served.clone();
+    let door = server.door.clone();
     drop(server);
-    let refused = served
-        .receive(
-            Method::GET,
-            Uri::from_static("/v1"),
-            HeaderMap::new(),
-            Ok(Bytes::new()),
-        )
-        .await
-        .unwrap_err();
+    let (root, nothing) = (Uri::from_static("/v1"), Ok(Bytes::new()));
+    let refused = door.receive(&HeaderMap::new(), Method::GET, root, nothing);
+    let refused = refused.await.unwrap_err();
     assert!(matches!(
         refused,
         AppError::Refused {

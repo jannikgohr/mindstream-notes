@@ -28,7 +28,7 @@ impl Api {
                 .map_err(|_| AppError::InvalidArg(format!("MINDSTREAM_PORT is {port:?}")))?,
             Err(_) => DEFAULT_PORT,
         };
-        Ok(Some(Self::Token(Client::new(port, token)?)))
+        Ok(Some(Self::Token(Client::new(port, token))))
     }
 
     async fn ask(&self, method: &str, path: String, body: Value) -> AppResult<Value> {

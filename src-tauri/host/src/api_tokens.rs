@@ -52,6 +52,24 @@ pub struct Token {
 }
 
 impl Token {
+    /// What the vault's owner works with, who needs no token.
+    pub(crate) fn owner(vault_id: String) -> Self {
+        Self {
+            id: String::new(),
+            name: "mindstream".into(),
+            vault_id,
+            folders: None,
+            permissions: vec![Permission::Read, Permission::Write, Permission::Trash],
+            created: 0,
+            expires: None,
+            last_used: None,
+        }
+    }
+
+    pub(crate) fn is_owner(&self) -> bool {
+        self.id.is_empty()
+    }
+
     pub fn may(&self, permission: Permission) -> bool {
         self.permissions.contains(&permission)
     }
@@ -170,7 +188,8 @@ pub(crate) fn forget_vault(root: &Path, vault_id: &str) -> AppResult<()> {
     write(root, &tokens)
 }
 
-/// The token `secret` is, unless it was revoked or has expired.
+/// The token `secret` is, unless it was revoked or has expired. Keeps that it
+/// was used.
 pub fn find(root: &Path, secret: &str) -> AppResult<Token> {
     let hash = hash(secret);
     let token = read(root)?
@@ -181,26 +200,27 @@ pub fn find(root: &Path, secret: &str) -> AppResult<Token> {
             message: "this API token is not known here; it may have been revoked".into(),
         })?
         .token;
-    if token.expires.is_some_and(|expires| expires <= now()) {
+    let now = now();
+    if token.expires.is_some_and(|expires| expires <= now) {
         return Err(AppError::Refused {
             reason: REASON_EXPIRED,
             message: "this API token has expired".into(),
         });
     }
+    let fresh = |last| (0..USED_GAP_MS).contains(&(now - last));
+    if !token.last_used.is_some_and(fresh) {
+        if let Err(err) = used(root, &token.id, now) {
+            log::warn!("[api] could not keep when a token was used: {err}");
+        }
+    }
     Ok(token)
 }
 
-/// Keep that `token` was used now.
-pub fn used(root: &Path, token: &Token) -> AppResult<()> {
-    let now = now();
-    let fresh =
-        |last: Option<i64>| last.is_some_and(|last| (0..USED_GAP_MS).contains(&(now - last)));
-    if fresh(token.last_used) {
-        return Ok(());
-    }
+/// Keep that the token `id` was used at `now`, unless it was revoked since.
+fn used(root: &Path, id: &str, now: i64) -> AppResult<()> {
     let _lock = RootLock::acquire(root)?;
     let mut tokens = read(root)?;
-    let Some(stored) = tokens.iter_mut().find(|s| s.token.id == token.id) else {
+    let Some(stored) = tokens.iter_mut().find(|stored| stored.token.id == id) else {
         return Ok(());
     };
     stored.token.last_used = Some(now);
@@ -251,16 +271,14 @@ mod tests {
         let found = find(&root, &secret).unwrap();
         assert_eq!(found.id, token.id);
         assert_eq!(found.last_used, None);
-        used(&root, &found).unwrap();
-        let last_used = find(&root, &secret).unwrap().last_used;
-        assert!(last_used.is_some());
+        assert!(find(&root, &secret).unwrap().last_used.is_some());
 
         assert_eq!(reason(find(&root, "msn_other")), REASON_UNKNOWN);
         revoke(&root, &token.id).unwrap();
         assert_eq!(reason(find(&root, &secret)), REASON_UNKNOWN);
         assert!(revoke(&root, &token.id).is_err());
         // A use that was under way does not bring it back.
-        used(&root, &found).unwrap();
+        used(&root, &token.id, now()).unwrap();
         assert!(list(&root).unwrap().is_empty());
         std::fs::remove_dir_all(root).unwrap();
     }
