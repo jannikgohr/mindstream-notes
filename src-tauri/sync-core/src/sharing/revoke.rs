@@ -59,6 +59,7 @@ pub async fn leave_shared_collection(
 ) -> AppResult<Vec<String>> {
     let Session { db, account, .. } = *session;
 
+    db.with_conn(|conn| scope_to_change(conn, collection_id))?;
     // The last sync may have found it taken away.
     let Some((scope, share_id, shared_role, shared_by_me)) = share_metadata(db, collection_id)?
     else {
@@ -791,6 +792,7 @@ pub async fn stop_sharing_synced(session: &Session<'_>, collection_id: &str) -> 
         ..
     } = *session;
 
+    db.with_conn(|conn| scope_to_change(conn, collection_id))?;
     let (scope, share_id, _, shared_by_me) =
         share_metadata(db, collection_id)?.unwrap_or((None, None, None, false));
     if !shared_by_me && scope.is_none() && share_id.is_none() {

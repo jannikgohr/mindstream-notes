@@ -54,6 +54,7 @@ import {
   collectionUserCanManageSharing,
   collectionIsUnderTrash,
   noteIsUnderShared,
+  shareAround,
   sharedBatchIsEditable,
   sharedFolderIsEditable,
   trashItemWritable,
@@ -338,13 +339,29 @@ export function createMenuBuilder(ctx: MenuBuildContext) {
     folder: (typeof tree.collectionsById)[string] | undefined
   ): (MenuItem | 'separator')[] {
     if (!authSession.current) return [];
+    const outer = folder && shareAround(folder, tree.collectionsById);
     const children: MenuItem[] = [
       {
         label: tUi('sharing.menu.shareFolder'),
         icon: Share2,
+        disabled: !!outer,
+        hint: outer
+          ? tUiFormat('sharing.menu.insideShare', {
+              name: shortName(outer.name)
+            })
+          : undefined,
         onSelect: () => openCollectionShareDialog(id, 'invite')
       }
     ];
+    if (outer) {
+      children.push({
+        label: tUiFormat('sharing.menu.shareOuter', {
+          name: shortName(outer.name)
+        }),
+        icon: Share2,
+        onSelect: () => openCollectionShareDialog(outer.id, 'invite')
+      });
+    }
     if (folder && collectionIsSharedByMe(folder)) {
       children.push(
         {
