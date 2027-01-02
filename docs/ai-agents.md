@@ -36,7 +36,8 @@ machine's own network, as `docker run --network host` gives it.
 ### Programs that start their tools
 
 Some programs take a command instead of an address. For them there is
-`mindstream mcp`, from [the command line download](command-line.md):
+`mindstream mcp`, from [the command line program](command-line.md). Its download is
+for Linux, and on macOS and Windows you build it yourself:
 
 ```json
 {
