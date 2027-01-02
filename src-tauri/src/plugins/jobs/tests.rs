@@ -242,7 +242,7 @@ fn a_changed_page_is_read_by_the_model_and_its_text_stored() {
                 &write.text,
             )?;
             assert_eq!(outcome, handwriting::WriteOutcome::Written);
-            Ok(handwriting::sheet(c, &note)?)
+            handwriting::sheet(c, &note)
         })
         .unwrap();
     assert_eq!(sheet[0].status, handwriting::PageStatus::Current);

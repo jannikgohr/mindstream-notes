@@ -12,7 +12,6 @@ use tauri::Manager;
 
 pub fn search(conn: &Connection, query: &str) -> AppResult<Vec<SearchHit>> {
     mindstream_storage_core::search::search(conn, query, &SearchFilters::default())
-        .map_err(Into::into)
 }
 
 /// The last search started. One window searches per process, and each
@@ -32,7 +31,7 @@ pub fn spawn_idle_settle<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
         let mut seen = None;
         loop {
             tokio::time::sleep(QUIET).await;
-            let look = move |db: &Db| db.with_conn(|conn| Ok(settle_when_quiet(conn, seen)?));
+            let look = move |db: &Db| db.with_conn(|conn| settle_when_quiet(conn, seen));
             seen = off_main(app.clone(), look).await.unwrap_or_else(|err| {
                 log::debug!("[search] nothing indexed ahead of a search: {err}");
                 None
@@ -68,7 +67,6 @@ pub async fn search_notes<R: tauri::Runtime>(
                     }
                 },
             )
-            .map_err(Into::into)
         })?;
         Ok(sent)
     })
