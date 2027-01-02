@@ -785,12 +785,12 @@ fn add_image(
     }
     let note = notes::load(conn, id)?;
     let after = new.after.as_deref().map(str::trim);
-    let place = match after.filter(|after| !after.is_empty()) {
-        None => None,
+    let at = match after.filter(|after| !after.is_empty()) {
+        None => note.body.len(),
         Some(after) => {
             let end = passage(&note.body, after)? + after.len();
             let rest = note.body[end..].find("\n\n");
-            Some(rest.map_or(note.body.len(), |rest| end + rest))
+            rest.map_or(note.body.len(), |rest| end + rest)
         }
     };
     let file = files::sent(body)?;
@@ -804,19 +804,11 @@ fn add_image(
         .join(" ")
         .replace(['[', ']', '\\'], "");
     let markdown = format!("![{alt}](asset:mindstream/{image})");
-    let change = match place {
-        None => Change {
-            append: Some(markdown),
-            ..Default::default()
-        },
-        Some(at) => {
-            let (above, below) = note.body.split_at(at);
-            Change {
-                content: Some(format!("{}\n\n{markdown}{below}", above.trim_end())),
-                revision: Some(note.revision),
-                ..Default::default()
-            }
-        }
+    let (above, below) = note.body.split_at(at);
+    let change = Change {
+        content: Some(format!("{}\n\n{markdown}{below}", above.trim_end())),
+        revision: Some(note.revision),
+        ..Default::default()
     };
     let mut answer = self::change(conn, reach, token, id, change)?;
     answer.status = StatusCode::CREATED;
