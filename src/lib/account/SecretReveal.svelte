@@ -8,7 +8,7 @@
    * time, so a click-through here would lose it for good.
    */
   import type { Snippet } from 'svelte';
-  import { Check, Copy, Download } from '@lucide/svelte';
+  import { Check, Download } from '@lucide/svelte';
   import { accountSaveSecretFile } from '$lib/api/account';
   import type { SecretFile } from '$lib/api/account';
   import { isTauri } from '$lib/api/core';
@@ -16,6 +16,7 @@
   import { Button } from '$lib/components/ui/button';
   import { isMobile } from '$lib/platform';
   import { tUi } from '$lib/settings/i18n.svelte';
+  import CopyButton from './CopyButton.svelte';
 
   interface Props {
     title: string;
@@ -33,7 +34,6 @@
   let { title, explanation, lines, file, onDone, children }: Props = $props();
 
   let stored = $state(false);
-  let copied = $state(false);
   let saved = $state(false);
   let saveFailed = $state(false);
 
@@ -53,16 +53,6 @@
       saveFailed = true;
     }
   }
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(lines.join('\n'));
-      copied = true;
-    } catch (err) {
-      // No clipboard access. The text is selectable, so nothing is lost.
-      console.warn('[account] copy failed', err);
-    }
-  }
 </script>
 
 <div
@@ -80,16 +70,7 @@
     {/each}
   </div>
   <div class="flex flex-wrap items-center gap-3">
-    <Button type="button" size="sm" variant="secondary" onclick={copy}>
-      <span class="inline-flex items-center">
-        {#if copied}
-          <Check class="mr-1.5 size-3.5" />
-        {:else}
-          <Copy class="mr-1.5 size-3.5" />
-        {/if}
-        {tUi(copied ? 'account.reveal.copied' : 'account.reveal.copy')}
-      </span>
-    </Button>
+    <CopyButton text={lines.join('\n')} variant="secondary" />
     {#if canSave}
       <Button
         type="button"

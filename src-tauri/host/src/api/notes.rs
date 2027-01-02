@@ -2,14 +2,15 @@
 //! the token does not reach is answered like one that does not exist.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use axum::body::Bytes;
 use axum::extract::Query;
 use axum::http::{Method, StatusCode, Uri};
 use mindstream_storage_core::assets::{self, ImportPdfNote};
 use mindstream_storage_core::collections::{self, Collection, CreateCollection};
-use mindstream_storage_core::notes::{self, CreateNote, NoteKind, NoteSummary, UpdateNote};
+use mindstream_storage_core::notes::{self, CreateNote, Note, NoteKind, NoteSummary, UpdateNote};
 use mindstream_storage_core::search::{self, SearchFilters, MAX_HITS};
 use mindstream_storage_core::serde_helpers::double_option;
 use mindstream_storage_core::yrs_doc::{self, folio};
@@ -23,7 +24,7 @@ use super::drawing::{self, Direction, Edge, Edit, Node, Scene};
 use super::files;
 use super::paper::{self, Paper};
 use super::{pdf, REASON_TOO_LARGE};
-use crate::api_tokens::{Permission, Token};
+use crate::api_tokens::{Permission, Token, TokenFolder};
 use crate::db::Db;
 use crate::error::{AppError, AppResult};
 
@@ -45,10 +46,10 @@ const MAX_JSON: usize = 5 * 1024 * 1024;
 /// The longer side of a drawing if nobody says how large it should be.
 const PICTURE_SIDE: u32 = 1600;
 
-pub struct Call<'a> {
-    pub method: &'a Method,
-    pub uri: &'a Uri,
-    pub body: &'a [u8],
+pub struct Call {
+    pub method: Method,
+    pub uri: Uri,
+    pub body: Bytes,
 }
 
 pub struct Answer {
@@ -83,14 +84,6 @@ impl Answer {
         }
     }
 
-    /// Called without the vault's connection.
-    pub fn finish(mut self) -> AppResult<Self> {
-        if let Some(later) = self.later.take() {
-            later(&mut self.body)?;
-        }
-        Ok(self)
-    }
-
     fn changed(status: StatusCode, body: Value, notes: Vec<String>) -> Self {
         Self {
             status,
@@ -102,9 +95,10 @@ impl Answer {
 }
 
 /// The notes that were last changed through the API: the revision that made,
-/// and when a version was last kept.
-#[derive(Default)]
-pub struct OwnEdits(Mutex<HashMap<String, (i64, Instant)>>);
+/// and when a version was last kept. By note, and whether its owner wrote or a
+/// program with a token.
+type OwnEdits = HashMap<(String, bool), (i64, Instant)>;
+static OWN_EDITS: LazyLock<Mutex<OwnEdits>> = LazyLock::new(Mutex::default);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -150,7 +144,7 @@ struct TextEdit {
     new_str: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Change {
     title: Option<String>,
@@ -201,29 +195,36 @@ struct NewImage {
     after: Option<String>,
 }
 
+/// Answer `call`, with the vault's connection only while it is needed.
+pub fn run(db: &Db, token: &Token, call: &Call) -> AppResult<Answer> {
+    let unread = match call.uri.path() {
+        "/v1/search" => index(db, token)?,
+        _ => 0,
+    };
+    let mut answer = db.with_conn_mut(|conn| answer(conn, token, call))?;
+    if let Some(later) = answer.later.take() {
+        later(&mut answer.body)?;
+    }
+    if unread > 0 {
+        answer.body["not_searched_yet"] = json!(unread);
+    }
+    Ok(answer)
+}
+
 /// Every route of the API.
-pub fn answer(
-    conn: &mut Connection,
-    token: &Token,
-    own: &OwnEdits,
-    call: &Call,
-) -> AppResult<Answer> {
+fn answer(conn: &mut Connection, token: &Token, call: &Call) -> AppResult<Answer> {
     use Permission::{Read, Trash, Write};
     let path: Vec<&str> = call.uri.path().trim_matches('/').split('/').collect();
-    let needs = |permissions: &[Permission]| {
-        for permission in permissions {
-            if !token.may(*permission) {
-                return refused(
-                    REASON_PERMISSION,
-                    format!("this token lacks the permission {}", json!(permission)),
-                );
-            }
-        }
-        Ok(())
+    let needs = |permissions: &[Permission]| match permissions.iter().find(|it| !token.may(**it)) {
+        Some(missing) => refused(
+            REASON_PERMISSION,
+            format!("this token lacks the permission {}", json!(missing)),
+        ),
+        None => Ok(()),
     };
-    match (call.method, &path[..]) {
+    let reach = Reach::of(conn, token.folders.as_deref())?;
+    match (&call.method, &path[..]) {
         (&Method::GET, ["v1"]) => {
-            let reach = Reach::of(conn, token)?;
             let tops = reach.folders.iter().filter(|f| reach.parent(f).is_none());
             Ok(Answer::read(json!({
                 "token": {
@@ -237,25 +238,23 @@ pub fn answer(
         }
         (&Method::GET, ["v1", "folders"]) => {
             needs(&[Read])?;
-            let reach = Reach::of(conn, token)?;
             let folders: Vec<_> = reach.folders.iter().map(|f| reach.folder(f)).collect();
             Ok(Answer::read(json!({ "folders": folders })))
         }
         (&Method::POST, ["v1", "folders"]) => {
             needs(&[Write])?;
-            create_folder(conn, &Reach::of(conn, token)?, parse(call.body)?)
+            create_folder(conn, &reach, token, parse(&call.body)?)
         }
         (&Method::GET, ["v1", "notes"]) => {
             needs(&[Read])?;
-            list(conn, &Reach::of(conn, token)?, query(call.uri)?)
+            list(conn, &reach, query(&call.uri)?)
         }
         (&Method::POST, ["v1", "notes"]) => {
             needs(&[Write])?;
-            create(conn, &Reach::of(conn, token)?, parse(call.body)?)
+            create(conn, &reach, parse(&call.body)?)
         }
         (&Method::GET, ["v1", "notes", id]) => {
             needs(&[Read])?;
-            let reach = Reach::of(conn, token)?;
             reach.note(conn, id)?;
             let note = notes::load(conn, id)?;
             let mut body = reach.summary(&note.summary);
@@ -271,7 +270,7 @@ pub fn answer(
                 body["drawing"] = scene.outline(&files);
                 return Ok(Answer::read(body));
             }
-            let FromPage { from_page } = query(call.uri)?;
+            let FromPage { from_page } = query(&call.uri)?;
             if !paper::is_paper(note.summary.note_kind) {
                 return Ok(Answer::read(body));
             }
@@ -292,12 +291,10 @@ pub fn answer(
         }
         (&Method::PATCH, ["v1", "notes", id]) => {
             needs(&[Read, Write])?;
-            let reach = Reach::of(conn, token)?;
-            change(conn, &reach, own, id, parse(call.body)?)
+            change(conn, &reach, token, id, parse(&call.body)?)
         }
         (&Method::DELETE, ["v1", "notes", id]) => {
             needs(&[Trash])?;
-            let reach = Reach::of(conn, token)?;
             reach.writable(&reach.note(conn, id)?.space_id)?;
             notes::trash(conn, id)?;
             Ok(Answer::changed(
@@ -308,7 +305,7 @@ pub fn answer(
         }
         (&Method::GET, ["v1", "notes", id, "images", image]) => {
             needs(&[Read])?;
-            Reach::of(conn, token)?.note(conn, id)?;
+            reach.note(conn, id)?;
             // Any other note's image would load too if it is in the same space.
             if !assets::shown_by(conn, id)?.contains(*image) {
                 return Err(AppError::NotFound(format!(
@@ -316,7 +313,7 @@ pub fn answer(
                 )));
             }
             let image = assets::load_for_note(conn, id, image)?;
-            let size = query(call.uri)?;
+            let size = query(&call.uri)?;
             Ok(Answer::read_later(Value::Null, move |body| {
                 *body = files::picture(&image.bytes, &image.summary.mime_type, &size)?;
                 Ok(())
@@ -324,19 +321,18 @@ pub fn answer(
         }
         (&Method::POST, ["v1", "notes", id, "images"]) => {
             needs(&[Read, Write])?;
-            let reach = Reach::of(conn, token)?;
-            add_image(conn, &reach, own, id, query(call.uri)?, call.body)
+            add_image(conn, &reach, token, id, query(&call.uri)?, &call.body)
         }
         (&Method::GET, ["v1", "notes", id, "pages", page]) => {
             needs(&[Read])?;
-            let note = Reach::of(conn, token)?.note(conn, id)?;
+            let note = reach.note(conn, id)?;
             if note.note_kind == NoteKind::Freeform {
-                return draw(conn, id, page, query(call.uri)?);
+                return draw(conn, id, page, query(&call.uri)?);
             }
             if !paper::is_paper(note.note_kind) {
                 return invalid("only handwritten notes, PDFs and drawings have pages");
             }
-            let size = query(call.uri)?;
+            let size = query(&call.uri)?;
             let (paper, page) = (Paper::load(conn, id)?, page.to_string());
             Ok(Answer::read_later(Value::Null, move |body| {
                 *body = paper.picture(&page, &size)?;
@@ -345,20 +341,19 @@ pub fn answer(
         }
         (&Method::POST, ["v1", "pdfs"]) => {
             needs(&[Write])?;
-            add_pdf(conn, &Reach::of(conn, token)?, query(call.uri)?, call.body)
+            add_pdf(conn, &reach, query(&call.uri)?, &call.body)
         }
         (&Method::POST, ["v1", "drawings"]) => {
             needs(&[Write])?;
-            add_drawing(conn, &Reach::of(conn, token)?, parse(call.body)?)
+            add_drawing(conn, &reach, parse(&call.body)?)
         }
         (&Method::PATCH, ["v1", "drawings", id]) => {
             needs(&[Read, Write])?;
-            let reach = Reach::of(conn, token)?;
-            edit_drawing(conn, &reach, own, id, parse(call.body)?)
+            edit_drawing(conn, &reach, token, id, parse(&call.body)?)
         }
         (&Method::GET, ["v1", "search"]) => {
             needs(&[Read])?;
-            find(conn, &Reach::of(conn, token)?, query(call.uri)?)
+            find(conn, &reach, query(&call.uri)?)
         }
         _ => Err(AppError::NotFound(format!(
             "the API has no {} {}",
@@ -379,7 +374,7 @@ pub(super) fn invalid<T>(message: impl Into<String>) -> AppResult<T> {
     Err(AppError::InvalidArg(message.into()))
 }
 
-fn parse<T: DeserializeOwned>(body: &[u8]) -> AppResult<T> {
+pub(super) fn parse<T: DeserializeOwned>(body: &[u8]) -> AppResult<T> {
     if body.len() > MAX_JSON {
         return refused(REASON_TOO_LARGE, "a request can hold at most 5 MB of text");
     }
@@ -394,7 +389,7 @@ fn query<T: DeserializeOwned>(uri: &Uri) -> AppResult<T> {
 }
 
 /// The part of the vault a token reaches. What is in the trash is not in it.
-struct Reach {
+pub(crate) struct Reach {
     whole_vault: bool,
     /// A folder comes after the one it is in.
     folders: Vec<Collection>,
@@ -404,16 +399,15 @@ struct Reach {
 }
 
 impl Reach {
-    fn of(conn: &Connection, token: &Token) -> AppResult<Self> {
+    /// Of the whole vault, or of these folders in it.
+    pub(crate) fn of(conn: &Connection, only: Option<&[TokenFolder]>) -> AppResult<Self> {
         let mut inside: HashMap<Option<String>, Vec<Collection>> = HashMap::new();
         for folder in collections::list(conn)? {
             let parent = folder.parent_collection_id.clone();
             inside.entry(parent).or_default().push(folder);
         }
-        let named: Option<HashSet<&str>> = token
-            .folders
-            .as_ref()
-            .map(|folders| folders.iter().map(|folder| folder.id.as_str()).collect());
+        let named: Option<HashSet<&str>> =
+            only.map(|folders| folders.iter().map(|folder| folder.id.as_str()).collect());
         let sql = format!(
             "SELECT id FROM spaces WHERE {}",
             spaces::read_only_sql("spaces.id")
@@ -475,6 +469,20 @@ impl Reach {
     fn folder_by_id(&self, id: &str) -> AppResult<&Collection> {
         let found = self.folders.iter().find(|folder| folder.id == id);
         found.ok_or_else(|| AppError::NotFound(format!("there is no folder {id}")))
+    }
+
+    /// The one folder that `wanted` is the ID or the path of.
+    pub(crate) fn folder_named(&self, wanted: &str) -> AppResult<&Collection> {
+        let path = wanted.trim_matches('/');
+        let is_it = |folder: &&Collection| folder.id == wanted || self.paths[&folder.id] == path;
+        let mut found = self.folders.iter().filter(is_it);
+        match (found.next(), found.next()) {
+            (Some(folder), None) => Ok(folder),
+            (None, _) => Err(AppError::NotFound(format!("there is no folder {wanted:?}"))),
+            _ => invalid(format!(
+                "more than one folder is called {wanted:?}; use its ID"
+            )),
+        }
     }
 
     fn note(&self, conn: &Connection, id: &str) -> AppResult<NoteSummary> {
@@ -586,25 +594,19 @@ impl Reach {
     }
 }
 
-fn create_folder(conn: &Connection, reach: &Reach, new: NewFolder) -> AppResult<Answer> {
-    let name = title(&new.name)?;
-    let parent_collection_id = reach.target(new.parent_id.as_deref())?;
-    let above = parent_collection_id
-        .as_ref()
-        .and_then(|id| reach.paths.get(id));
-    let path = above.map_or_else(|| name.clone(), |above| format!("{above}/{name}"));
+fn create_folder(
+    conn: &Connection,
+    reach: &Reach,
+    token: &Token,
+    new: NewFolder,
+) -> AppResult<Answer> {
     let input = CreateCollection {
-        name,
-        parent_collection_id: parent_collection_id.clone(),
+        name: title(&new.name)?,
+        parent_collection_id: reach.target(new.parent_id.as_deref())?,
     };
-    let folder = collections::create(conn, input)?;
-    let body = json!({
-        "id": folder.id,
-        "name": folder.name,
-        "path": path,
-        "parent_id": parent_collection_id,
-        "can_write": true,
-    });
+    let id = collections::create(conn, input)?.id;
+    let now = Reach::of(conn, token.folders.as_deref())?;
+    let body = now.folder(now.folder_by_id(&id)?);
     Ok(Answer::changed(StatusCode::CREATED, body, vec![]))
 }
 
@@ -720,10 +722,9 @@ fn create(conn: &Connection, reach: &Reach, new: NewNote) -> AppResult<Answer> {
             title: new.title.as_deref().map(title).transpose()?,
             body: Some(body),
             parent_collection_id,
-            note_kind: None,
             tags: tags(&new.tags),
-            plugin_data: None,
             folio: true,
+            ..Default::default()
         },
     )?;
     changed_note(conn, reach, StatusCode::CREATED, &note.summary.id, false)
@@ -732,7 +733,7 @@ fn create(conn: &Connection, reach: &Reach, new: NewNote) -> AppResult<Answer> {
 fn change(
     conn: &mut Connection,
     reach: &Reach,
-    own: &OwnEdits,
+    token: &Token,
     id: &str,
     change: Change,
 ) -> AppResult<Answer> {
@@ -769,28 +770,17 @@ fn change(
         state = Some(edited);
     }
     let writes_text = state.is_some();
-    if writes_text {
-        keep_version(conn, own, id, note.revision)?;
-    }
-    let saved = notes::update(
-        conn,
-        UpdateNote {
-            id: id.into(),
-            title: change.title.as_deref().map(title).transpose()?,
-            body,
-            parent_collection_id: folder,
-            position: None,
-            tags: change.tags.as_deref().map(tags),
-            yrs_state: state,
-            base_revision: Some(note.revision),
-            payload_schema: None,
-        },
-    )?;
-    if let (true, Ok(mut own)) = (writes_text, own.0.lock()) {
-        if let Some((revision, _)) = own.get_mut(id) {
-            *revision = saved.revision;
-        }
-    }
+    let edit = UpdateNote {
+        id: id.into(),
+        title: change.title.as_deref().map(title).transpose()?,
+        body,
+        parent_collection_id: folder,
+        tags: change.tags.as_deref().map(tags),
+        yrs_state: state,
+        base_revision: Some(note.revision),
+        ..Default::default()
+    };
+    save(conn, token, edit)?;
     changed_note(conn, reach, StatusCode::OK, id, writes_text)
 }
 
@@ -827,23 +817,21 @@ fn add_drawing(conn: &mut Connection, reach: &Reach, new: NewDrawing) -> AppResu
         conn,
         CreateNote {
             title: Some(title(new.title.as_deref().unwrap_or("Drawing"))?),
-            body: None,
             parent_collection_id,
             note_kind: Some(NoteKind::Freeform),
             tags: tags(&new.tags),
-            plugin_data: None,
-            folio: false,
+            ..Default::default()
         },
     )?;
     let id = &note.summary.id;
-    save_drawing(conn, id, note.revision, scene.write(&[]))?;
+    notes::update(conn, drawn_over(&note, scene))?;
     changed_note(conn, reach, StatusCode::CREATED, id, false)
 }
 
 fn edit_drawing(
     conn: &mut Connection,
     reach: &Reach,
-    own: &OwnEdits,
+    token: &Token,
     id: &str,
     edit: Edit,
 ) -> AppResult<Answer> {
@@ -855,29 +843,17 @@ fn edit_drawing(
     let note = notes::load(conn, id)?;
     let mut scene = Scene::read(&note.yrs_state);
     scene.edit(edit)?;
-    keep_version(conn, own, id, note.revision)?;
-    let revision = save_drawing(conn, id, note.revision, scene.write(&note.yrs_state))?;
-    if let Ok(mut own) = own.0.lock() {
-        if let Some((last, _)) = own.get_mut(id) {
-            *last = revision;
-        }
-    }
+    save(conn, token, drawn_over(&note, scene))?;
     changed_note(conn, reach, StatusCode::OK, id, true)
 }
 
-fn save_drawing(conn: &mut Connection, id: &str, read: i64, state: Vec<u8>) -> AppResult<i64> {
-    let change = UpdateNote {
-        id: id.into(),
-        title: None,
-        body: None,
-        parent_collection_id: None,
-        position: None,
-        tags: None,
-        yrs_state: Some(state),
-        base_revision: Some(read),
-        payload_schema: None,
-    };
-    Ok(notes::update(conn, change)?.revision)
+fn drawn_over(note: &Note, scene: Scene) -> UpdateNote {
+    UpdateNote {
+        id: note.summary.id.clone(),
+        yrs_state: Some(scene.write(&note.yrs_state)),
+        base_revision: Some(note.revision),
+        ..Default::default()
+    }
 }
 
 /// A drawing is one page.
@@ -912,14 +888,14 @@ fn draw(conn: &Connection, id: &str, page: &str, size: files::Size) -> AppResult
 
 /// Before a search, have the text of the notes in reach that it cannot find
 /// by their text yet. Gives how many are still without it.
-pub fn index(db: &Db, token: &Token) -> AppResult<usize> {
+fn index(db: &Db, token: &Token) -> AppResult<usize> {
     if !token.may(Permission::Read) {
         return Ok(0);
     }
-    let missing = db.with_conn(|conn| -> AppResult<Vec<String>> {
+    let missing = db.with_conn(|conn| {
         let mut missing = pdf_text::notes_missing_text(conn)?;
         if !missing.is_empty() {
-            let reach = Reach::of(conn, token)?;
+            let reach = Reach::of(conn, token.folders.as_deref())?;
             missing.retain(|id| reach.note(conn, id).is_ok());
         }
         Ok(missing)
@@ -930,7 +906,7 @@ pub fn index(db: &Db, token: &Token) -> AppResult<usize> {
 fn add_image(
     conn: &mut Connection,
     reach: &Reach,
-    own: &OwnEdits,
+    token: &Token,
     id: &str,
     new: NewImage,
     body: &[u8],
@@ -941,12 +917,12 @@ fn add_image(
     }
     let note = notes::load(conn, id)?;
     let after = new.after.as_deref().map(str::trim);
-    let place = match after.filter(|after| !after.is_empty()) {
-        None => None,
+    let at = match after.filter(|after| !after.is_empty()) {
+        None => note.body.len(),
         Some(after) => {
             let end = passage(&note.body, after)? + after.len();
             let rest = note.body[end..].find("\n\n");
-            Some(rest.map_or(note.body.len(), |rest| end + rest))
+            rest.map_or(note.body.len(), |rest| end + rest)
         }
     };
     let file = files::sent(body)?;
@@ -960,18 +936,41 @@ fn add_image(
         .join(" ")
         .replace(['[', ']', '\\'], "");
     let markdown = format!("![{alt}](asset:mindstream/{image})");
-    let change = match place {
-        None => json!({ "append": markdown }),
-        Some(at) => {
-            let (above, below) = note.body.split_at(at);
-            let content = format!("{}\n\n{markdown}{below}", above.trim_end());
-            json!({ "content": content, "revision": note.revision })
-        }
+    let (above, below) = note.body.split_at(at);
+    let change = Change {
+        content: Some(format!("{}\n\n{markdown}{below}", above.trim_end())),
+        revision: Some(note.revision),
+        ..Default::default()
     };
-    let mut answer = self::change(conn, reach, own, id, parse(change.to_string().as_bytes())?)?;
+    let mut answer = self::change(conn, reach, token, id, change)?;
     answer.status = StatusCode::CREATED;
     answer.body["image_id"] = json!(image);
     Ok(answer)
+}
+
+/// Save a change. What it writes over stays in the note's history, if somebody
+/// else wrote that.
+fn save(conn: &mut Connection, token: &Token, change: UpdateNote) -> AppResult<()> {
+    if change.yrs_state.is_none() {
+        notes::update(conn, change)?;
+        return Ok(());
+    }
+    let writer = (change.id.clone(), token.is_owner());
+    let mut own = OWN_EDITS.lock().unwrap_or_else(PoisonError::into_inner);
+    own.retain(|_, (_, kept)| kept.elapsed() < VERSION_GAP);
+    let kept = match own.get(&writer) {
+        Some((last, kept)) if change.base_revision == Some(*last) => *kept,
+        _ => {
+            let (kind, text) = history::current_note_snapshot(conn, &change.id)?;
+            if !text.trim().is_empty() {
+                history::capture(conn, &change.id, kind, "edited", None, &text)?;
+            }
+            Instant::now()
+        }
+    };
+    let saved = notes::update(conn, change)?;
+    own.insert(writer, (saved.revision, kept));
+    Ok(())
 }
 
 /// Whole new content replaces what its writer has read, and nothing newer.
@@ -1022,24 +1021,6 @@ fn passage(text: &str, wanted: &str) -> AppResult<usize> {
             ),
         ),
     }
-}
-
-/// Keep the note as it is in its history, before the API writes over what
-/// somebody else wrote.
-fn keep_version(conn: &Connection, own: &OwnEdits, id: &str, revision: i64) -> AppResult<()> {
-    let Ok(mut own) = own.0.lock() else {
-        return invalid("the API's list of edits is broken; restart the program");
-    };
-    own.retain(|_, (_, kept)| kept.elapsed() < VERSION_GAP);
-    if own.get(id).is_some_and(|(last, _)| *last == revision) {
-        return Ok(());
-    }
-    let (kind, snapshot) = history::current_note_snapshot(conn, id)?;
-    if !snapshot.trim().is_empty() {
-        history::capture(conn, id, kind, "edited", None, &snapshot)?;
-    }
-    own.insert(id.into(), (revision, Instant::now()));
-    Ok(())
 }
 
 #[cfg(test)]

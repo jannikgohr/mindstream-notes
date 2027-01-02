@@ -22,6 +22,7 @@
       await navigator.clipboard.writeText(text);
       copied = text;
     } catch (err) {
+      // No clipboard access. The text is selectable, so nothing is lost.
       console.warn('[settings] copy failed', err);
     }
   }
