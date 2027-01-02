@@ -234,14 +234,43 @@ pub enum NoteCommand {
         #[arg(long, alias = "tag", value_delimiter = ',')]
         tags: Vec<String>,
     },
-    /// Save an image of a note as a file, or how a page of a PDF or a
-    /// handwritten note looks
+    /// Draw boxes and arrows as a new note
+    ///
+    /// The file is JSON: {"nodes": [{"id", "text", "shape", "color"}], "edges":
+    /// [{"from", "to", "text", "heads", "dashed"}], "direction"}. The program
+    /// places the boxes.
+    #[command(aliases = ["drawing", "draw"])]
+    CreateDrawing {
+        title: String,
+        /// The JSON, or `-` for standard input
+        #[arg(long, value_name = "PATH")]
+        file: PathBuf,
+        /// The folder it goes in, by path or ID
+        #[arg(long)]
+        folder: Option<String>,
+        /// As in `home,garden`
+        #[arg(long, alias = "tag", value_delimiter = ',')]
+        tags: Vec<String>,
+    },
+    /// Change a drawing
+    ///
+    /// The file is JSON with any of "add_nodes", "add_edges", "change":
+    /// [{"id", "text", "color"}], "remove": [IDs], "arrange" and "direction".
+    /// `read --json` shows the IDs.
+    EditDrawing {
+        note: String,
+        /// The JSON, or `-` for standard input
+        #[arg(long, value_name = "PATH")]
+        file: PathBuf,
+    },
+    /// Save an image of a note as a file, or how a drawing or a page of a PDF
+    /// or a handwritten note looks
     SaveImage {
         note: String,
         /// The image's ID, which the note's text has after `asset:mindstream/`
         #[arg(required_unless_present = "page")]
         image: Option<String>,
-        /// Which page of a PDF or a handwritten note
+        /// Which page of a PDF or a handwritten note. A drawing is page 1
         #[arg(long, conflicts_with = "image")]
         page: Option<usize>,
         /// Where to save it

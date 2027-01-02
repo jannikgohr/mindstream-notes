@@ -44,6 +44,9 @@ hayro = "0.7"
 kurbo = "0.13"
 tiny-skia = { version = "0.12", default-features = false, features = ["png-format"] }
 mindstream-ink = { path = "../ink" }
+# Draws drawings and SVG images, and measures text for the former.
+resvg = "0.47"
+ttf-parser = "0.25"
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

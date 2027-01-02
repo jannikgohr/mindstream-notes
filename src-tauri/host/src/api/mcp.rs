@@ -194,6 +194,9 @@ impl Server {
                 // As it is and not inside JSON, to be copied into an edit.
                 let content = note["content"].take();
                 note.as_object_mut().map(|note| note.remove("content"));
+                if note.get("drawing").is_some() {
+                    return Ok(vec![words(note.to_string())]);
+                }
                 return Ok(vec![
                     words(note.to_string()),
                     words(content.as_str().unwrap_or("")),
@@ -234,6 +237,14 @@ impl Server {
                     query.push(("tags", tags.join(",")));
                 }
                 return self.add_file(path(&["pdfs"], &query), data).await;
+            }
+            "create_drawing" | "edit_drawing" => {
+                let id = (tool == "edit_drawing").then(&mut id).transpose()?;
+                arguments.retain(|_, value| !value.is_null());
+                match id {
+                    Some(id) => self.ask("PATCH", &["drawings", &id], arguments).await?,
+                    None => self.ask("POST", &["drawings"], arguments).await?,
+                }
             }
             "edit_note" | "move_note" => {
                 let id = id()?;
@@ -393,7 +404,65 @@ const FILE_DATA: &str =
 const SEEN_SIDE: u32 = 1568;
 const WITH_TAG: &str = "Only notes with this tag or a tag below it, without the #";
 
-const TOOLS: [Tool; 14] = [
+fn listed(description: &str, item: Value, required: &[&str]) -> Value {
+    json!({
+        "type": "array",
+        "description": description,
+        "items": {
+            "type": "object",
+            "properties": item,
+            "required": required,
+            "additionalProperties": false,
+        },
+    })
+}
+
+fn one_of(description: &str, choices: &[&str]) -> Value {
+    json!({ "type": "string", "enum": choices, "description": description })
+}
+
+fn color() -> Value {
+    one_of(
+        "What fills the box, none if left out",
+        &[
+            "none", "red", "orange", "yellow", "green", "blue", "violet", "gray",
+        ],
+    )
+}
+
+fn nodes(description: &str) -> Value {
+    let node = json!({
+        "id": text("A short name of your own for it, such as login or db-1, for the edges to use"),
+        "text": text("The words in it, with line breaks where you want them"),
+        "shape": one_of(
+            "rectangle if left out. diamond suits a decision, ellipse a start, an end or a \
+                state, and text is words without a box",
+            &["rectangle", "ellipse", "diamond", "text"],
+        ),
+        "color": color(),
+    });
+    listed(description, node, &["id", "text"])
+}
+
+fn edges(description: &str) -> Value {
+    let edge = json!({
+        "from": text("The ID of the node it starts at"),
+        "to": text("The ID of the node it points to"),
+        "text": text("A few words on it"),
+        "heads": one_of("Which ends have an arrowhead, end if left out", &["end", "both", "none"]),
+        "dashed": { "type": "boolean" },
+    });
+    listed(description, edge, &["from", "to"])
+}
+
+fn direction() -> Value {
+    one_of(
+        "Where the arrows lead, down if left out",
+        &["down", "right"],
+    )
+}
+
+const TOOLS: [Tool; 16] = [
     Tool {
         name: "list_folders",
         title: "List folders",
@@ -447,7 +516,8 @@ const TOOLS: [Tool; 14] = [
             image in the text is ![description](asset:mindstream/ID); view_image shows it. Of a PDF \
             you get the text of its pages and what its readers marked on them. Of a handwritten \
             note you get the text that was read from it, which can have mistakes. For both, \
-            view_page shows how a page looks. If next_page is not null, there is more: pass it \
+            view_page shows how a page looks. Of a drawing you get its nodes, the edges between \
+            them and its other texts, and view_page shows it. If next_page is not null, there is more: pass it \
             as from_page.",
         needs: &["read"],
         replaces: false,
@@ -477,7 +547,7 @@ const TOOLS: [Tool; 14] = [
         name: "view_page",
         title: "See a page",
         description: "See a page of a handwritten note or a PDF as an image, with what its readers \
-            marked and wrote on it.",
+            marked and wrote on it. A drawing is one page.",
         needs: &["read"],
         replaces: false,
         required: &["id"],
@@ -585,6 +655,57 @@ const TOOLS: [Tool; 14] = [
                     only one"),
                 "tags": names("Tags, without the #"),
                 "data": text(FILE_DATA),
+            })
+        },
+    },
+    Tool {
+        name: "create_drawing",
+        title: "Create a drawing",
+        description: "Draw a diagram as a new note: a flowchart, a state machine, an entity \
+            diagram, an architecture or anything else made of boxes and arrows. You say what is \
+            in it, and the boxes are placed for you. People can change it by hand in the app. \
+            Look at it with view_page afterwards.",
+        needs: &["write"],
+        replaces: false,
+        required: &["title", "nodes"],
+        properties: || {
+            json!({
+                "title": text("The title"),
+                "nodes": nodes("The boxes, in the order they are read"),
+                "edges": edges("The arrows between them"),
+                "direction": direction(),
+                "folder_id": text("The folder it goes in, by ID. Can be left out if you have \
+                    only one"),
+                "tags": names("Tags, without the #"),
+            })
+        },
+    },
+    Tool {
+        name: "edit_drawing",
+        title: "Edit a drawing",
+        description: "Change a drawing. Read it first for the IDs. What you do not name stays \
+            where it is, also what people drew by hand.",
+        needs: &["read", "write"],
+        replaces: true,
+        required: &["id"],
+        properties: || {
+            let change = json!({
+                "id": text("The ID of a node, an edge or a text"),
+                "text": text("Its new words. Empty takes them away"),
+                "color": color(),
+            });
+            json!({
+                "id": text("The note's ID"),
+                "add_nodes": nodes("New boxes. They go near the ones they are joined to"),
+                "add_edges": edges("New arrows, between old or new nodes"),
+                "change": listed("New words or colors for what is there", change, &["id"]),
+                "remove": names("IDs of nodes, edges and texts to take away. The edges of a node \
+                    go with it"),
+                "arrange": {
+                    "type": "boolean",
+                    "description": "Place all boxes anew. Moves what people placed by hand",
+                },
+                "direction": direction(),
             })
         },
     },

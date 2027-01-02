@@ -4330,6 +4330,7 @@ dependencies = [
  "mindstream-storage-core",
  "mindstream-sync-core",
  "reqwest 0.12.28",
+ "resvg",
  "rmp-serde",
  "rusqlite",
  "serde",
@@ -4339,6 +4340,7 @@ dependencies = [
  "tiny-skia",
  "tokio",
  "tokio-tungstenite",
+ "ttf-parser",
  "uuid",
  "windows-native-keyring-store",
 ]

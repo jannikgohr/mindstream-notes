@@ -696,6 +696,76 @@ fn a_pdf_is_added_found_and_read_with_its_marks() {
 }
 
 #[test]
+fn a_drawing_is_made_shown_and_changed() {
+    let vault = Vault::new();
+    let (mine, shared) = (vault.folder("Mine", None), vault.folder("Shared", None));
+    let all = [Permission::Read, Permission::Write];
+    let agent = token(Some(&[&mine]), &all);
+    let new = json!({
+        "title": "Flow",
+        "tags": ["#work"],
+        "nodes": [{ "id": "a", "text": "Begin", "color": "red" }, { "id": "b", "text": "End" }],
+        "edges": [{ "from": "a", "to": "b", "text": "go" }],
+    });
+    let post =
+        |token: &Token, body: &Value| vault.call(token, Method::POST, "/v1/drawings", body.clone());
+    let made = post(&agent, &new).unwrap();
+    assert_eq!(made.status, StatusCode::CREATED);
+    let id = made.body["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        (
+            &made.body["kind"],
+            &made.body["folder_id"],
+            &made.body["tags"]
+        ),
+        (&json!("freeform"), &json!(mine), &json!(["work"]))
+    );
+    assert!(post(&agent, &json!({ "nodes": [] })).is_err());
+    assert_eq!(
+        reason(post(&token(Some(&[&mine]), &all[..1]), &new)),
+        REASON_PERMISSION
+    );
+
+    let note = format!("/v1/notes/{id}");
+    let read = vault.get(&agent, &note);
+    assert_eq!(read["content"], json!("Begin\nEnd\ngo"));
+    assert_eq!(read["drawing"]["edges"][0]["to"], json!("b"));
+    let page = vault.get(&agent, &format!("{note}/pages/1?max_size=400"));
+    assert_eq!(shown(&page).2, 400);
+    assert_eq!(pixel(&page, 2, 2), [255; 3]);
+
+    // A change keeps the drawing from before in the history.
+    let to = format!("/v1/drawings/{id}");
+    let change = json!({ "change": [{ "id": "a", "text": "Start" }], "remove": ["b"] });
+    let changed = vault.call(&agent, Method::PATCH, &to, change).unwrap();
+    assert_eq!(changed.edited, Some(vec![id.clone()]));
+    assert_eq!(vault.versions(&id).len(), 1);
+    let kept: Value = serde_json::from_str(&vault.versions(&id)[0]).unwrap();
+    let kept = files::from_base64(kept["data"].as_str().unwrap()).unwrap();
+    assert!(Scene::read(&kept).all_text().contains("Begin"));
+    let read = vault.get(&agent, &note);
+    assert_eq!(
+        read["drawing"]["nodes"],
+        json!([{ "id": "a", "text": "Start", "shape": "rectangle", "color": "red" }])
+    );
+    assert_eq!(read["drawing"]["edges"], json!([]));
+    vault
+        .call(&agent, Method::PATCH, &to, json!({ "remove": ["a"] }))
+        .unwrap();
+    assert_eq!(vault.versions(&id).len(), 1);
+    let blank = vault.call(&agent, Method::GET, &format!("{note}/pages/1"), Value::Null);
+    assert!(blank.is_err());
+
+    let other = token(Some(&[&shared]), &all);
+    let change = json!({ "arrange": true });
+    let refused = vault.call(&other, Method::PATCH, &to, change.clone());
+    assert!(matches!(refused, Err(AppError::NotFound(_))));
+    let words = vault.note("Words", Some(&mine), "x", true);
+    let to = format!("/v1/drawings/{words}");
+    assert!(vault.call(&agent, Method::PATCH, &to, change).is_err());
+}
+
+#[test]
 fn a_long_pdf_comes_in_parts() {
     let vault = Vault::new();
     let all = token(None, ALL);

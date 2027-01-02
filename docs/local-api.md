@@ -61,8 +61,10 @@ curl http://127.0.0.1:3736/v1/notes \
 | `DELETE /v1/notes/{id}`             | trash       | Moves a note to the trash                                                                    |
 | `POST /v1/notes/{id}/images`        | read, write | Puts an image into a note, see below                                                         |
 | `GET /v1/notes/{id}/images/{image}` | read        | An image in a note. Takes `max_size`                                                         |
-| `GET /v1/notes/{id}/pages/{number}` | read        | A page of a PDF or a handwritten note as an image, see below. Takes `max_size`               |
+| `GET /v1/notes/{id}/pages/{number}` | read        | A page of a PDF, a handwritten note or a drawing as an image. Takes `max_size`               |
 | `POST /v1/pdfs`                     | write       | Makes a note from a PDF file. Takes `title`, `folder_id` and `tags`                          |
+| `POST /v1/drawings`                 | write       | Draws a diagram as a new note, see below                                                     |
+| `PATCH /v1/drawings/{id}`           | read, write | Changes a drawing, see below                                                                 |
 | `POST /v1/uploads`                  | any token   | Makes an address that takes one file without the token                                       |
 | `GET /v1/search`                    | read        | Finds notes by the words in `q`. Takes `folder_id`, `tag` and `limit`                        |
 
@@ -91,9 +93,9 @@ says why in `not_editable_because`. The editable ones are Markdown notes
 for the Folio editor, as every note made through the API is. To let programs
 edit another Markdown note, turn on **Settings → Editor → Folio editor for new
 notes** in the app, then choose **Convert to Folio note** in the note's menu.
-Everything else, such as a drawing or a PDF, keeps its text, but its title, tags
-and folder can change. In a shared folder you can only view, nothing can be
-changed.
+A [drawing](#drawings) is `editable` too, but has requests of its own. Everything
+else, such as a PDF, keeps its text, but its title, tags and folder can change. In
+a shared folder you can only view, nothing can be changed.
 
 ### Images
 
@@ -141,6 +143,59 @@ and not in the picture. Nothing in the API marks or writes on a page.
 
 A search reads PDFs that it has not seen before, for up to 15 seconds. `not_searched_yet`
 says how many are left. Search again to go on with them.
+
+### Drawings
+
+Say which boxes a diagram has and which arrows join them, and the app places them:
+
+```json
+{
+  "title": "Orders",
+  "nodes": [
+    {
+      "id": "new",
+      "text": "Order comes in",
+      "shape": "ellipse",
+      "color": "green"
+    },
+    { "id": "stock", "text": "In stock?", "shape": "diamond" },
+    { "id": "ship", "text": "Ship it" }
+  ],
+  "edges": [
+    { "from": "new", "to": "stock" },
+    { "from": "stock", "to": "ship", "text": "yes" }
+  ],
+  "direction": "down"
+}
+```
+
+| Field       | What it can be                                                         |
+| ----------- | ---------------------------------------------------------------------- |
+| `id`        | Your own name for the box: letters, digits, `-` and `_`                |
+| `shape`     | `rectangle`, `ellipse`, `diamond`, or `text` for words without a box   |
+| `color`     | `none`, `red`, `orange`, `yellow`, `green`, `blue`, `violet` or `gray` |
+| `heads`     | Of an arrow, which ends have a head: `end`, `both` or `none`           |
+| `dashed`    | Of an arrow, `true` or `false`                                         |
+| `direction` | Where the arrows lead, `down` or `right`                               |
+
+`folder_id` and `tags` work as for any new note. In the app, the result is an ordinary
+drawing.
+
+Reading a drawing gives its words in `content`, and in `drawing` the `nodes` and `edges`,
+the `texts` that belong to no box, the IDs of its `images`, and under `other` how many
+strokes and other things it has. This works for drawings that people made by hand as well.
+`/pages/1` is a picture of it, in plain lines instead of hand-drawn ones.
+
+To change a drawing, send any of these:
+
+- `add_nodes` and `add_edges`, like the ones above. New boxes go near the ones they are
+  joined to.
+- `change`, as in `[{ "id": "ship", "text": "Ship it today", "color": "blue" }]`, for a box,
+  an arrow or a text.
+- `remove`, a list of IDs. The arrows of a box go with it.
+- `"arrange": true` places all boxes anew. Without it, everything stays where it is.
+
+The version history keeps the drawing as it was before.
 
 ### Errors
 

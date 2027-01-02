@@ -73,6 +73,16 @@ end. `save-image` saves an image by the ID that the note's text shows after
 note the text that was read from it. Long ones come in parts. `save-image --page` saves a
 page of either as it looks, with the marks and the writing on it.
 
+```sh
+mindstream create-drawing "Orders" --file orders.json --folder Projects
+mindstream edit-drawing "Orders" --file change.json
+mindstream save-image "Orders" --page 1 -o orders.png
+```
+
+These draw boxes and arrows from a JSON file, whose fields are
+[those of the local API](local-api.md#drawings) without the title, the folder and the tags.
+`read --json` shows the IDs of what is in a drawing.
+
 A change to a vault that nothing has open syncs with the next `mindstream sync`.
 
 With a [token](#tokens) in the environment variable `MINDSTREAM_TOKEN`, these
