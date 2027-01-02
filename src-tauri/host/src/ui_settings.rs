@@ -74,6 +74,13 @@ pub struct Snapshot {
     values: Values,
 }
 
+impl Snapshot {
+    /// The value of the setting `id`, unless it is at its default.
+    pub fn value(&self, id: &str) -> Option<&Value> {
+        self.values.get(id)
+    }
+}
+
 fn invalid() -> AppError {
     AppError::InvalidArg("invalid UI settings document; preserve it for recovery".into())
 }

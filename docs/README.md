@@ -10,6 +10,8 @@ What the app is and where to get it is in the [README](../README.md).
   Evernote, and what each becomes
 - [Backup and restore](backup-and-restore.md): what a backup holds, and
   restoring versus merging
+- [The command line program](command-line.md): running and syncing a vault
+  without the app's windows
 - [Custom themes](custom-themes.md): making your own theme preset
 - [Plugins](plugins.md): installing and approving plugins, and the plugins
   that come with the app

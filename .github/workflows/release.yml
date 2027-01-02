@@ -15,6 +15,7 @@
 #   - Desktop bundles for Windows (.msi + .exe), Linux (.deb + .AppImage),
 #     and macOS (universal .dmg + .app), all signed with the Tauri updater
 #     key so the in-app "Check for updates" flow accepts them.
+#   - The `mindstream` program for the command line, for Linux only.
 #   - latest.json (updater manifest), assembled by publish-updater-manifest
 #     from the bundles' signatures and compatibility.json. The checklist and
 #     what counts as a breaking release: docs/internal/releasing.md.
@@ -293,6 +294,29 @@ jobs:
           # from the .sig assets after all platforms finish.
           uploadUpdaterJson: false
 
+      # The program for the command line, `mindstream`, for machines without a
+      # window system. Those run Linux, so the other systems get no download.
+      - name: Build the command line program
+        if: runner.os == 'Linux'
+        env:
+          TAG: ${{ needs.create-release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/mindstream-cli-$TAG"
+          mkdir -p "$out" .output/cli
+          cp static/THIRD-PARTY-NOTICES.txt LICENSE-MIT LICENSE-APACHE docs/command-line.md "$out/"
+          cd src-tauri
+          cargo build --locked --release -p mindstream-cli
+          cp target/release/mindstream "$out/"
+          tar -C "$out" -czf "../.output/cli/mindstream-cli-$TAG-linux-x86_64.tar.gz" .
+
+      - name: Upload the command line program
+        if: runner.os == 'Linux' && env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.create-release.outputs.tag }}
+        run: gh release upload "$TAG" .output/cli/* --repo "$GITHUB_REPOSITORY"
+
       - name: Keep the dry run's bundles
         if: env.PUBLISH != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -305,6 +329,7 @@ jobs:
             src-tauri/target/release/bundle/*/*.msi
             src-tauri/target/release/bundle/*/*-setup.exe
             src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            .output/cli/*
           if-no-files-found: error
           compression-level: 0
           retention-days: 3

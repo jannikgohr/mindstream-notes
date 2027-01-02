@@ -1,0 +1,32 @@
+[package]
+name = "mindstream-cli"
+version.workspace = true
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Runs and controls Mindstream vaults without the app's windows"
+
+[[bin]]
+name = "mindstream"
+path = "src/main.rs"
+
+[features]
+# The same as the app's, see `mindstream_host::environment`.
+dev-environment = ["mindstream-host/dev-environment"]
+
+[dependencies]
+mindstream-host = { path = "../host" }
+etebase = { path = "../../vendor/etebase-rs", features = ["networking"] }
+clap = { version = "4", features = ["derive", "env"] }
+# Where the system keeps an app's data, by the crate Tauri asks too.
+dirs = "6"
+# Reads a password without showing it.
+rpassword = "7"
+serde_json = "1"
+log = { version = "0.4", features = ["std"] }
+tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "signal"] }
+
+[dev-dependencies]
+tempfile = "3"
+mindstream-storage-core = { path = "../storage-core" }
+mindstream-sync-core = { path = "../sync-core" }
+uuid = { version = "1", features = ["v4"] }

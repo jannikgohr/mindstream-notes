@@ -132,7 +132,7 @@ pub async fn etebase_login(args: LoginArgs, app: AppHandle) -> CommandResult<Ses
         let code = account::typed(args.code.as_deref());
         let account = Account::login_with_code(client, &args.username, &args.password, code)
             .map_err(|e| account::refusal("sign in", e))?;
-        Ok(store.store(&args.username, &server_url, &account)?)
+        Ok(store.store(&args.username, &server_url, &account, None)?)
     })
     .await
     .map_err(|e| CommandError::task(format!("login task: {e}")))?

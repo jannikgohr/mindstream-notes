@@ -96,6 +96,11 @@ const CRATES = {
       targets: [...DESKTOP, ...ANDROID]
     },
     {
+      title: 'The mindstream program for the command line',
+      manifest: 'src-tauri/cli/Cargo.toml',
+      targets: DESKTOP
+    },
+    {
       title: "The web app's storage engine, as WebAssembly [web]",
       manifest: 'src-tauri/browser-wasm/Cargo.toml',
       features: ['sync'],
