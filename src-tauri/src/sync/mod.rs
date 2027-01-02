@@ -4,17 +4,16 @@
 pub mod collab_room;
 pub mod quarantine;
 pub mod repair;
-pub mod scheduler;
 
 pub use mindstream_host::sync::*;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::app_events::AppEvent;
 use crate::auth;
 use crate::db::Db;
-use crate::error::{AppError, CommandError, CommandResult};
-use mindstream_host::error::AppResult as HostResult;
+use crate::error::{AppResult, CommandError, CommandResult};
+use scheduler::SyncScheduler;
 
 /// The vault this process has open.
 #[derive(Clone)]
@@ -27,16 +26,10 @@ impl AppVault {
             log::warn!("[sync] failed to emit {name}: {err}");
         }
     }
-
-    fn directories(&self) -> HostResult<(std::path::PathBuf, std::path::PathBuf)> {
-        let both = crate::paths::app_data_root(&self.0)
-            .and_then(|root| Ok((root, crate::paths::app_data_dir(&self.0)?)));
-        both.map_err(AppError::into_host)
-    }
 }
 
 impl Vault for AppVault {
-    fn db(&self) -> &mindstream_host::db::Db {
+    fn db(&self) -> &Db {
         self.0.state::<Db>().inner()
     }
 
@@ -44,12 +37,12 @@ impl Vault for AppVault {
         self.0.state::<crate::vault_jobs::Jobs>().inner()
     }
 
-    fn scheduler(&self) -> &mindstream_host::sync::scheduler::SyncScheduler {
-        self.0.state::<scheduler::SyncScheduler>().inner()
+    fn scheduler(&self) -> &SyncScheduler {
+        self.0.state::<SyncScheduler>().inner()
     }
 
-    fn session(&self) -> HostResult<auth::SessionStore> {
-        auth::store(&self.0).map_err(AppError::into_host)
+    fn session(&self) -> AppResult<auth::SessionStore> {
+        auth::store(&self.0)
     }
 
     fn tell(&self, news: News<'_>) {
@@ -57,10 +50,7 @@ impl Vault for AppVault {
             News::Running(running) => self.emit(AppEvent::SyncRunning, running),
             News::Pulled { settled } => self.emit(AppEvent::TreePulled, settled),
             News::Completed(event) => self.emit(AppEvent::SyncCompleted, event),
-            News::Failed(err) => self.emit(
-                AppEvent::SyncFailed,
-                CommandError::from(AppError::from(err)),
-            ),
+            News::Failed(err) => self.emit(AppEvent::SyncFailed, CommandError::from(err)),
             News::Unreachable(event) => self.emit(AppEvent::SyncUnreachable, &event),
             News::Incompatible(event) => self.emit(AppEvent::SyncIncompatible, &event),
             News::SessionEnded(info) => {
@@ -72,17 +62,11 @@ impl Vault for AppVault {
         }
     }
 
-    fn keep_ended_session(&self, server_url: &str) -> HostResult<()> {
-        let (root, vault) = self.directories()?;
-        crate::ui_settings::remember_ended_session(&root, &vault, server_url)
-    }
-
-    fn keep_lost_folders(
-        &self,
-        lost: Vec<mindstream_sync_core::sharing::LostFolder>,
-    ) -> HostResult<()> {
-        let (root, vault) = self.directories()?;
-        crate::ui_settings::remember_lost_folders(&root, &vault, lost)
+    fn directories(&self) -> AppResult<Directories> {
+        Ok(Directories {
+            root: crate::paths::app_data_root(&self.0)?,
+            vault: crate::paths::app_data_dir(&self.0)?,
+        })
     }
 
     fn is_importing(&self) -> bool {
@@ -96,4 +80,35 @@ impl Vault for AppVault {
 pub async fn sync_now(app: AppHandle) -> CommandResult<SyncReport> {
     let report = mindstream_host::sync::sync_now(&AppVault(app)).await?;
     Ok(report.ok_or("sync server unreachable")?)
+}
+
+/// The JS side drives the schedule: the settings UI calls this whenever
+/// `account.syncEnabled` / `account.syncInterval` change, and once at app start
+/// with the restored values.
+#[tauri::command]
+pub fn set_sync_schedule(
+    scheduler: State<'_, SyncScheduler>,
+    enabled: bool,
+    interval_secs: u64,
+    live: bool,
+) -> CommandResult<()> {
+    Ok(scheduler::apply_sync_schedule(
+        &scheduler,
+        enabled,
+        interval_secs,
+        live,
+    )?)
+}
+
+/// The user is back at one of the windows, or the network is back. The page
+/// says so, see `src/lib/sync/user-return.ts`.
+#[tauri::command]
+pub fn sync_on_return(scheduler: State<'_, SyncScheduler>) {
+    scheduler.user_returned();
+}
+
+/// The app or its window left the screen, and the editors have saved.
+#[tauri::command]
+pub fn sync_on_leave(scheduler: State<'_, SyncScheduler>) {
+    scheduler.user_left();
 }

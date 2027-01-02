@@ -13,7 +13,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use uuid::Uuid;
 
 use crate::coordinator_ipc::{self as ipc, Endpoint, Request, Running};
-use crate::error::{AppError, AppResult, CommandResult};
+use crate::error::{window_error, AppError, AppResult, CommandResult};
 use crate::vault_runtime::Role;
 use crate::worker_registration::RuntimeContract;
 
@@ -1441,7 +1441,7 @@ fn begin_host_startup(
     let job = match app.state::<Host>().jobs.enter() {
         Ok(job) => job,
         Err(error) => {
-            startup_failed(app, operation_id, error.into());
+            startup_failed(app, operation_id, error);
             return Ok(());
         }
     };
@@ -1689,7 +1689,10 @@ pub(crate) fn allows_host_invoke(label: &str, command: &str) -> bool {
 fn picker_caller(app: &AppHandle, window: &WebviewWindow) -> AppResult<()> {
     if app.try_state::<Host>().is_none()
         || window.label() != "vault-picker"
-        || !matches!(window.url()?.path(), "/vault-picker" | "/vault-picker/")
+        || !matches!(
+            window.url().map_err(window_error)?.path(),
+            "/vault-picker" | "/vault-picker/"
+        )
     {
         return Err(invalid());
     }
@@ -1753,10 +1756,11 @@ pub async fn open_picker_vault(
             request.id,
             Instant::now() + OPEN_TIMEOUT + Duration::from_secs(60),
         )?;
-        handle.run_on_main_thread(move || {
-            let _ = window.destroy();
-        })?;
-        Ok::<_, AppError>(())
+        handle
+            .run_on_main_thread(move || {
+                let _ = window.destroy();
+            })
+            .map_err(window_error)
     })
     .await
     .map_err(|_| invalid())??)
@@ -1793,7 +1797,9 @@ fn host_window(
     {
         builder = builder.additional_browser_args(args);
     }
-    Ok(configure(identity.apply(builder)).build()?)
+    configure(identity.apply(builder))
+        .build()
+        .map_err(window_error)
 }
 
 type HostWindowBuilder<'a> = tauri::WebviewWindowBuilder<'a, tauri::Wry, AppHandle>;
@@ -1805,9 +1811,10 @@ fn show_picker(app: &AppHandle) -> AppResult<()> {
             .lock()
             .map_err(|_| invalid())?
             .picker_open = true;
-        window.show()?;
-        window.set_focus()?;
-        return Ok(());
+        return window
+            .show()
+            .and_then(|()| window.set_focus())
+            .map_err(window_error);
     }
     let root = crate::paths::app_data_root(app)?;
     let (language_code, _) = picker_preferences(&root)?;
@@ -2288,7 +2295,7 @@ fn handle_host(app: &AppHandle, request: Request) -> AppResult<Value> {
                         if let Err(error) = scheduled {
                             if let Ok(mut book) = task_app.state::<Host>().book.lock() {
                                 book.bootstrap_started = false;
-                                book.complete_open(request_id, Err(error.into()));
+                                book.complete_open(request_id, Err(window_error(error)));
                             }
                         }
                         return;
@@ -2327,14 +2334,12 @@ fn handle_host(app: &AppHandle, request: Request) -> AppResult<Value> {
                         match last {
                             Some(id) => Ok(id),
                             None => crate::paths::app_data_root(&task_app)
-                                .and_then(|root| {
-                                    Ok(crate::profiles::prepare_coordinator_index(&root)?)
-                                })
+                                .and_then(|root| crate::profiles::prepare_coordinator_index(&root))
                                 .map(|index| index.active),
                         }
                     }
                     Action::ActivateLast => crate::paths::app_data_root(&task_app)
-                        .and_then(|root| Ok(crate::profiles::prepare_coordinator_index(&root)?))
+                        .and_then(|root| crate::profiles::prepare_coordinator_index(&root))
                         .map(|index| index.active),
                     Action::Remember { vault_id, revision } => {
                         let result = crate::paths::app_data_root(&task_app).and_then(|root| {
@@ -4436,33 +4441,17 @@ pub fn report_setup_failure(app: &AppHandle, error: &(dyn std::error::Error + 's
 /// The fixed word the picker translates. Anything else it shows as an
 /// unexpected error with the English message.
 fn setup_failure_reason(error: &(dyn std::error::Error + 'static)) -> Option<&'static str> {
-    use mindstream_host::error::AppError as HostError;
-
-    let damaged = |error: &rusqlite::Error| {
-        matches!(
-            error.sqlite_error_code(),
-            Some(rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt)
-        )
-        .then_some(REASON_DATABASE_DAMAGED)
-    };
-    if let Some(error) = error.downcast_ref::<HostError>() {
-        return match error {
-            HostError::Refused { reason, .. } => Some(reason),
-            HostError::Db(error) => damaged(error),
-            error if crate::storage_locks::VaultLock::is_busy_error(error) => {
-                Some(REASON_VAULT_BUSY)
-            }
-            _ => None,
-        };
-    }
     match error.downcast_ref::<AppError>()? {
         AppError::Refused { reason, .. } => Some(reason),
-        AppError::Db(error) => damaged(error),
-        AppError::InvalidArg(message)
-            if crate::storage_locks::VaultLock::is_busy_message(message) =>
+        AppError::Db(error)
+            if matches!(
+                error.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt)
+            ) =>
         {
-            Some(REASON_VAULT_BUSY)
+            Some(REASON_DATABASE_DAMAGED)
         }
+        error if crate::storage_locks::VaultLock::is_busy_error(error) => Some(REASON_VAULT_BUSY),
         _ => None,
     }
 }
@@ -6695,11 +6684,11 @@ mod tests {
     #[test]
     fn setup_errors_carry_the_word_the_picker_translates() {
         let root = std::env::temp_dir().join(format!("ms-setup-reason-{}", Uuid::new_v4()));
-        // The setup hook boxes each error with `?`.
-        fn reason(error: impl std::error::Error + 'static) -> Option<&'static str> {
+        let reason = |error: AppError| {
+            // The setup hook boxes each error with `?`.
             let boxed: Box<dyn std::error::Error> = error.into();
             setup_failure_reason(boxed.as_ref())
-        }
+        };
         let missing = crate::profiles::resolve_worker(&root, "unindexed")
             .err()
             .unwrap();
@@ -6707,10 +6696,6 @@ mod tests {
 
         let vault = root.join("vault");
         let owner = crate::storage_locks::VaultLock::acquire(&vault).unwrap();
-        let busy = crate::storage_locks::VaultLock::acquire(&vault)
-            .err()
-            .unwrap();
-        assert_eq!(reason(AppError::from(busy)), Some("vault_busy"));
         let busy = crate::storage_locks::VaultLock::acquire(&vault)
             .err()
             .unwrap();

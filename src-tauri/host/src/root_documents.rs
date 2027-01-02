@@ -24,46 +24,37 @@ pub fn read_optional(path: &Path) -> AppResult<Option<Vec<u8>>> {
 
 /// Preserve the valid current document before replacing it. Invalid current
 /// state cannot be overwritten by an ordinary save, even with valid new bytes.
-pub fn write<E: From<AppError>>(
-    path: &Path,
-    raw: &[u8],
-    validate: impl Fn(&[u8]) -> Result<(), E>,
-) -> Result<(), E> {
+pub fn write(path: &Path, raw: &[u8], validate: impl Fn(&[u8]) -> AppResult<()>) -> AppResult<()> {
     validate(raw)?;
-    let previous = previous_path(path)?;
     if let Some(current) = read_optional(path)? {
         validate(&current)?;
-        publish(&previous, &current)?;
-    } else if previous.try_exists().map_err(AppError::from)? {
+        crate::atomic_file::write(&previous_path(path)?, &current)?;
+    } else if previous_path(path)?.try_exists()? {
         return Err(AppError::InvalidArg(
             "root document missing; startup recovery required".into(),
-        )
-        .into());
+        ));
     }
-    Ok(publish(path, raw)?)
-}
-
-fn publish(path: &Path, raw: &[u8]) -> AppResult<()> {
-    Ok(crate::atomic_file::write(path, raw)?)
+    crate::atomic_file::write(path, raw)?;
+    Ok(())
 }
 
 /// The recovery validator may be stricter than the normal schema validator,
 /// for example refusing an old index that references a deleted vault.
-pub fn recover<E: From<AppError>>(
+pub fn recover(
     path: &Path,
-    validate_current: impl Fn(&[u8]) -> Result<(), E>,
-    validate_previous: impl Fn(&[u8]) -> Result<(), E>,
-) -> Result<(), E> {
+    validate_current: impl Fn(&[u8]) -> AppResult<()>,
+    validate_previous: impl Fn(&[u8]) -> AppResult<()>,
+) -> AppResult<()> {
     recover_and_parse(path, validate_current, validate_previous).map(|_| ())
 }
 
 /// Recover a root document if needed and return the parsed value from the same
 /// read, avoiding a second read and parse on the healthy path.
-pub fn recover_and_parse<T, E: From<AppError>>(
+pub fn recover_and_parse<T>(
     path: &Path,
-    parse_current: impl Fn(&[u8]) -> Result<T, E>,
-    parse_previous: impl Fn(&[u8]) -> Result<T, E>,
-) -> Result<Option<T>, E> {
+    parse_current: impl Fn(&[u8]) -> AppResult<T>,
+    parse_previous: impl Fn(&[u8]) -> AppResult<T>,
+) -> AppResult<Option<T>> {
     let current = read_optional(path)?;
     let current_error = match &current {
         Some(raw) => match parse_current(raw) {
@@ -82,9 +73,9 @@ pub fn recover_and_parse<T, E: From<AppError>>(
     if let Some(current) = current {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let quarantine = path.with_file_name(format!("{name}.corrupt-{}", uuid::Uuid::new_v4()));
-        publish(&quarantine, &current)?;
+        crate::atomic_file::write(&quarantine, &current)?;
     }
-    publish(path, &previous)?;
+    crate::atomic_file::write(path, &previous)?;
     log::warn!(
         "[recovery] restored validated previous document: {}",
         path.display()

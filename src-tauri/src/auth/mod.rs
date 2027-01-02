@@ -147,7 +147,7 @@ pub async fn etebase_logout(app: AppHandle) -> CommandResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
         let _job = job;
         let db = app.try_state::<Db>();
-        store.sign_out(db.as_ref().map(|db| &***db))
+        store.sign_out(db.as_deref())
     })
     .await
     .map_err(|e| CommandError::task(format!("logout task: {e}")))??;

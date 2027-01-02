@@ -19,6 +19,8 @@ use tauri::{AppHandle, Manager};
 
 use crate::error::{CommandError, CommandResult};
 
+pub(crate) use mindstream_host::session::check_server;
+
 use super::{
     client_for, compatible_server, end_session_locally, resolve_server_url, store,
     try_restore_signed_in, SessionInfo,

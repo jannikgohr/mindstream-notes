@@ -24,7 +24,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_shell::ShellExt;
 
 use crate::db::Db;
-use crate::error::{AppResult, CommandResult};
+use crate::error::{AppError, AppResult, CommandResult};
 
 /// Counts surfaced in the "Empty trash" confirmation dialog. Folders
 /// counts only count actual folders — the notes inside those folders are
@@ -190,7 +190,7 @@ pub fn spawn_retention_sweep(app: AppHandle) {
                 db.with_conn_mut(|c| sweep(c, own_days, signed_in))
             })
             .await
-            .unwrap_or_else(|err| Err(err.into()));
+            .unwrap_or_else(|err| Err(AppError::InvalidArg(err.to_string())));
             tokio::time::sleep(wait_after(result)).await;
         }
     });
