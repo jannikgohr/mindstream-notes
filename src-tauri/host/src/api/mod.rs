@@ -176,33 +176,23 @@ impl<V: Vault> Server<V> {
             _published: published,
         })
     }
-
-    fn shared(&self, port: u16) -> Door<V> {
-        Door {
-            shared: Some(port),
-            ..self.door.clone()
-        }
-    }
 }
 
 async fn serve(vault: &impl Vault, port: u16) -> AppResult<()> {
     let server = Server::open(vault).await?;
     tokio::select! {
         ended = server.door.clone().listen(server.listener) => ended,
-        ended = server.shared(port).keep_open(port) => ended,
+        ended = server.door.share(port) => ended,
     }
 }
 
 impl<V: Vault> Door<V> {
-    /// Listen on `port`, or wait for it while another process does.
-    async fn keep_open(self, port: u16) -> AppResult<()> {
+    /// Serve `port` for all vaults, or wait for it while another process does.
+    async fn share(self, port: u16) -> AppResult<()> {
         let mut told = false;
         loop {
             match TcpListener::bind(("127.0.0.1", port)).await {
-                Ok(listener) => {
-                    log::info!("[api] listening on http://127.0.0.1:{port}");
-                    return self.listen(listener).await;
-                }
+                Ok(listener) => return self.share_on(listener).await,
                 Err(err) if !told => {
                     log::info!("[api] port {port} is taken, by another vault or program: {err}");
                     told = true;
@@ -211,6 +201,16 @@ impl<V: Vault> Door<V> {
             }
             tokio::time::sleep(PORT_RETRY).await;
         }
+    }
+
+    async fn share_on(self, listener: TcpListener) -> AppResult<()> {
+        let at = listener.local_addr()?;
+        log::info!("[api] listening on http://{at}");
+        let shared = Door {
+            shared: Some(at.port()),
+            ..self
+        };
+        shared.listen(listener).await
     }
 
     async fn listen(self, listener: TcpListener) -> AppResult<()> {
