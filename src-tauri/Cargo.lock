@@ -3089,6 +3089,7 @@ version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06be914cba56425c59b792fcfbb8af6ffa1e9c75c8bdb0fbca56037459c182e3"
 dependencies = [
+ "brotli",
  "hayro-postscript",
 ]
 
@@ -4319,10 +4320,13 @@ dependencies = [
  "dbus-secret-service-keyring-store",
  "etebase",
  "futures-util",
+ "hayro",
  "hex",
  "image",
  "keyring-core",
+ "kurbo",
  "log",
+ "mindstream-ink",
  "mindstream-storage-core",
  "mindstream-sync-core",
  "reqwest 0.12.28",
@@ -4332,6 +4336,7 @@ dependencies = [
  "serde_bytes",
  "serde_json",
  "sha2 0.11.0",
+ "tiny-skia",
  "tokio",
  "tokio-tungstenite",
  "uuid",

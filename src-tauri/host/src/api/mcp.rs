@@ -189,7 +189,8 @@ impl Server {
         };
         let answer = match tool {
             "read_note" => {
-                let mut note = self.ask("GET", &["notes", &id()?], Map::new()).await?;
+                let id = id()?;
+                let mut note = self.ask("GET", &["notes", &id], arguments).await?;
                 // As it is and not inside JSON, to be copied into an edit.
                 let content = note["content"].take();
                 note.as_object_mut().map(|note| note.remove("content"));
@@ -214,17 +215,25 @@ impl Server {
             }
             "add_image" => {
                 let id = id()?;
-                let mut given = |name: &str| match arguments.remove(name) {
-                    Some(Value::String(text)) if !text.is_empty() => Some(text),
-                    _ => None,
-                };
-                let data = given("data");
-                let query: Vec<_> = [("alt", given("description")), ("after", given("after"))]
+                let data = taken(&mut arguments, "data");
+                let query: Vec<_> = [("alt", "description"), ("after", "after")]
                     .into_iter()
-                    .filter_map(|(name, value)| Some((name, value?)))
+                    .filter_map(|(name, given)| Some((name, taken(&mut arguments, given)?)))
                     .collect();
                 let path = path(&["notes", &id, "images"], &query);
                 return self.add_file(path, data).await;
+            }
+            "add_pdf" => {
+                let data = taken(&mut arguments, "data");
+                let mut query: Vec<_> = ["title", "folder_id"]
+                    .into_iter()
+                    .filter_map(|name| Some((name, taken(&mut arguments, name)?)))
+                    .collect();
+                if let Some(Value::Array(tags)) = arguments.get("tags") {
+                    let tags: Vec<_> = tags.iter().filter_map(Value::as_str).collect();
+                    query.push(("tags", tags.join(",")));
+                }
+                return self.add_file(path(&["pdfs"], &query), data).await;
             }
             "edit_note" | "move_note" => {
                 let id = id()?;
@@ -255,11 +264,15 @@ impl Server {
     async fn picture(&self, segments: &[&str]) -> Result<Vec<Value>, String> {
         let size = Map::from_iter([("max_size".into(), json!(SEEN_SIDE))]);
         let mut picture = self.ask("GET", segments, size).await?;
-        Ok(vec![json!({
+        let mut content = vec![json!({
             "type": "image",
             "data": picture["data"].take(),
             "mimeType": picture["mime_type"].take(),
-        })])
+        })];
+        if let Some(marked) = picture["marked"].as_str() {
+            content.push(words(format!("Marked on this page:\n{marked}")));
+        }
+        Ok(content)
     }
 
     /// Send the file, or say how to.
@@ -300,6 +313,13 @@ impl Server {
         let body = if sends { json!(arguments) } else { Value::Null };
         let answer = self.0.ask(method, &path, &body).await;
         answer.map_err(told)
+    }
+}
+
+fn taken(arguments: &mut Map<String, Value>, name: &str) -> Option<String> {
+    match arguments.remove(name) {
+        Some(Value::String(text)) if !text.is_empty() => Some(text),
+        _ => None,
     }
 }
 
@@ -367,11 +387,13 @@ fn names(description: &str) -> Value {
 }
 
 const IN_FOLDER: &str = "Only this folder and the folders in it, by ID";
+const FILE_DATA: &str =
+    "The whole file as base64, only if a program fills it in. Never write it yourself";
 /// The longest side of an image that a model still sees in full.
 const SEEN_SIDE: u32 = 1568;
 const WITH_TAG: &str = "Only notes with this tag or a tag below it, without the #";
 
-const TOOLS: [Tool; 13] = [
+const TOOLS: [Tool; 14] = [
     Tool {
         name: "list_folders",
         title: "List folders",
@@ -422,13 +444,20 @@ const TOOLS: [Tool; 13] = [
         title: "Read a note",
         description: "Read one note: first what it is, as JSON with the revision, then its text. \
             If editable is false, not_editable_because says why its text cannot be changed. An \
-            image in the text is ![description](asset:mindstream/ID); view_image shows it. Of a \
-            handwritten note you get the text that was read from it, which can have mistakes; \
-            view_page shows how it looks.",
+            image in the text is ![description](asset:mindstream/ID); view_image shows it. Of a PDF \
+            you get the text of its pages and what its readers marked on them. Of a handwritten \
+            note you get the text that was read from it, which can have mistakes. For both, \
+            view_page shows how a page looks. If next_page is not null, there is more: pass it \
+            as from_page.",
         needs: &["read"],
         replaces: false,
         required: &["id"],
-        properties: || json!({ "id": text("The note's ID") }),
+        properties: || {
+            json!({
+                "id": text("The note's ID"),
+                "from_page": number("Of a note with pages, the first one to read", 1),
+            })
+        },
     },
     Tool {
         name: "view_image",
@@ -447,7 +476,8 @@ const TOOLS: [Tool; 13] = [
     Tool {
         name: "view_page",
         title: "See a page",
-        description: "See a page of a handwritten note, as an image.",
+        description: "See a page of a handwritten note or a PDF as an image, with what its readers \
+            marked and wrote on it.",
         needs: &["read"],
         replaces: false,
         required: &["id"],
@@ -536,8 +566,25 @@ const TOOLS: [Tool; 13] = [
                 "description": text("What the image shows, in a few words"),
                 "after": text("Text exactly as it is in the note, and only once. The image goes \
                     below its paragraph, or at the end of the note if this is left out"),
-                "data": text("The whole file as base64, only if a program fills it in. Never \
-                    write it yourself"),
+                "data": text(FILE_DATA),
+            })
+        },
+    },
+    Tool {
+        name: "add_pdf",
+        title: "Add a PDF",
+        description: "Make a note from a PDF file. Call this without data to get a command that \
+            sends a file from this computer. The note is there once the command has run.",
+        needs: &["write"],
+        replaces: false,
+        required: &["title"],
+        properties: || {
+            json!({
+                "title": text("The title"),
+                "folder_id": text("The folder it goes in, by ID. Can be left out if you have \
+                    only one"),
+                "tags": names("Tags, without the #"),
+                "data": text(FILE_DATA),
             })
         },
     },

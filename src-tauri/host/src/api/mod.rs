@@ -9,6 +9,8 @@ pub mod endpoint;
 mod files;
 pub mod mcp;
 pub mod notes;
+mod paper;
+mod pdf;
 mod uploads;
 
 use std::path::Path;
@@ -377,8 +379,7 @@ async fn answer<V: Vault>(vault: &V, token: Token, call: Call) -> AppResult<(Sta
     let open = vault.clone();
     let answer = tokio::task::spawn_blocking(move || {
         let _held = (job, turn);
-        open.db()
-            .with_conn_mut(|conn| notes::answer(conn, &token, &call))
+        notes::run(open.db(), &token, &call)
     })
     .await
     .map_err(|err| AppError::InvalidArg(format!("API task: {err}")))??;

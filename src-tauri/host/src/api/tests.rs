@@ -402,7 +402,7 @@ async fn each_tool_does_its_work_within_the_token() {
     let parsed = |(text, _): (String, String)| serde_json::from_str::<Value>(&text).unwrap();
 
     let all = token_with(vec![Permission::Read, Permission::Write, Permission::Trash]).await;
-    assert_eq!(tools(&all).await.len(), 13);
+    assert_eq!(tools(&all).await.len(), 14);
     let folder = json!({ "name": "Ideas" });
     let ideas = parsed(call(&all, "create_folder", folder).await.unwrap())["id"].clone();
     let folders = parsed(call(&all, "list_folders", json!({})).await.unwrap());
@@ -474,6 +474,10 @@ async fn each_tool_does_its_work_within_the_token() {
         .bearer_auth(&all)
         .json(&json!({ "path": "/admin" }));
     assert_eq!(send(elsewhere).await.0, StatusCode::BAD_REQUEST);
+
+    let report = json!({ "title": "Report", "tags": ["work"], "folder_id": ideas });
+    let (told, _) = call(&all, "add_pdf", report).await.unwrap();
+    assert!(told.contains("curl --data-binary"), "{told}");
 
     let reader = token_with(vec![Permission::Read]).await;
     let for_reading = [

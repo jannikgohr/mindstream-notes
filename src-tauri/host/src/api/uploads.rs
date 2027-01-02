@@ -58,7 +58,10 @@ pub fn create(port: u16, token: &str, body: &[u8]) -> AppResult<Value> {
     let NewUpload { path } = parse(body)?;
     let takes_files = |uri: &Uri| {
         let parts: Vec<_> = uri.path().split('/').collect();
-        matches!(parts[..], ["", "v1", "notes", _, "images"])
+        matches!(
+            parts[..],
+            ["", "v1", "notes", _, "images"] | ["", "v1", "pdfs"]
+        )
     };
     let Some(path) = path.parse().ok().filter(takes_files) else {
         return invalid(format!("{path} takes no file"));

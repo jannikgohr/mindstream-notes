@@ -145,7 +145,12 @@ pub enum NoteCommand {
     },
     /// Print a note's text. With --json, also what else there is to it
     #[command(aliases = ["show", "view", "get", "cat"])]
-    Read { note: String },
+    Read {
+        note: String,
+        /// Of a PDF or a handwritten note, the first page to print
+        #[arg(long, value_name = "PAGE")]
+        from_page: Option<usize>,
+    },
     /// Create a note
     #[command(alias = "new")]
     Create {
@@ -214,13 +219,29 @@ pub enum NoteCommand {
         #[arg(long, allow_hyphen_values = true)]
         after: Option<String>,
     },
-    /// Save an image of a note, or a page of a handwritten one, as a file
+    /// Make a note from a PDF file
+    #[command(aliases = ["import-pdf", "pdf"])]
+    AddPdf {
+        /// The PDF's path, or `-` for standard input
+        file: PathBuf,
+        /// The file's name if left out
+        #[arg(long)]
+        title: Option<String>,
+        /// The folder it goes in, by path or ID
+        #[arg(long)]
+        folder: Option<String>,
+        /// As in `home,garden`
+        #[arg(long, alias = "tag", value_delimiter = ',')]
+        tags: Vec<String>,
+    },
+    /// Save an image of a note as a file, or how a page of a PDF or a
+    /// handwritten note looks
     SaveImage {
         note: String,
         /// The image's ID, which the note's text has after `asset:mindstream/`
         #[arg(required_unless_present = "page")]
         image: Option<String>,
-        /// Which page of a handwritten note
+        /// Which page of a PDF or a handwritten note
         #[arg(long, conflicts_with = "image")]
         page: Option<usize>,
         /// Where to save it

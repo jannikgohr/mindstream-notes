@@ -144,11 +144,18 @@ pub fn render_png(strokes: &[Stroke]) -> Option<Vec<u8>> {
     pixmap.fill(Color::WHITE);
     let transform =
         Transform::from_translate(PADDING - min_x, PADDING - min_y).post_scale(scale, scale);
-    for stroke in strokes {
-        let points: Vec<_> = stroke.points.iter().filter(finite).collect();
-        draw_stroke(&mut pixmap, &points, stroke, scale, transform);
-    }
+    draw(&mut pixmap, strokes, scale, transform);
     pixmap.encode_png().ok()
+}
+
+/// Draw `strokes` onto `pixmap`. `scale` is the one in `transform`.
+#[cfg(feature = "render")]
+pub fn draw(pixmap: &mut Pixmap, strokes: &[Stroke], scale: f32, transform: Transform) {
+    for stroke in strokes {
+        let finite = |p: &&Point| p.x.is_finite() && p.y.is_finite();
+        let points: Vec<_> = stroke.points.iter().filter(finite).collect();
+        draw_stroke(pixmap, &points, stroke, scale, transform);
+    }
 }
 
 #[cfg(feature = "render")]

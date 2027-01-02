@@ -1,13 +1,10 @@
-//! What a note shows besides text: the images in it, and the pages of a
-//! handwritten one. A file comes as it is or as base64 in JSON.
+//! Files in requests and answers. One comes as it is or as base64 in JSON.
 
 use base64::alphabet::STANDARD;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use base64::Engine;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
-use mindstream_storage_core::handwriting::{self, PageStatus};
 use mindstream_storage_core::import::DEFAULT_MAX_ATTACHMENT_BYTES;
-use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::Cursor;
@@ -41,15 +38,9 @@ pub(super) fn sent(body: &[u8]) -> AppResult<Vec<u8>> {
     }
     // No image or PDF begins with a brace.
     let file = if body.first() == Some(&b'{') {
-        let Sent { mut data } = serde_json::from_slice(body)
+        let Sent { data } = serde_json::from_slice(body)
             .or_else(|err| invalid(format!("the request body: {err}")))?;
-        if let Some((_, rest)) = data.strip_prefix("data:").and_then(|d| d.split_once(',')) {
-            data = rest.into();
-        }
-        data.retain(|c| !c.is_whitespace());
-        BASE64
-            .decode(data)
-            .or_else(|err| invalid(format!("data is not base64: {err}")))?
+        from_base64(&data)?
     } else {
         body.to_vec()
     };
@@ -62,7 +53,17 @@ pub(super) fn sent(body: &[u8]) -> AppResult<Vec<u8>> {
     Ok(file)
 }
 
-fn decoded(file: &[u8]) -> Option<(ImageFormat, DynamicImage)> {
+/// Takes a `data:` address too.
+pub(super) fn from_base64(data: &str) -> AppResult<Vec<u8>> {
+    let inside = data.strip_prefix("data:").and_then(|d| d.split_once(','));
+    let mut data = inside.map_or(data, |(_, data)| data).to_string();
+    data.retain(|c| !c.is_whitespace());
+    BASE64
+        .decode(data)
+        .or_else(|err| invalid(format!("data is not base64: {err}")))
+}
+
+pub(super) fn decoded(file: &[u8]) -> Option<(ImageFormat, DynamicImage)> {
     let reader = ImageReader::new(Cursor::new(file))
         .with_guessed_format()
         .ok()?;
@@ -110,43 +111,4 @@ pub(super) fn picture(file: &[u8], kept_as: &str, size: &Size) -> AppResult<Valu
         .write_to(&mut bytes, format)
         .map_err(|err| AppError::InvalidArg(format!("the image cannot be made smaller: {err}")))?;
     Ok(answer(format.to_mime_type(), bytes.get_ref()))
-}
-
-/// The text read from a handwritten note, and how many pages it has.
-pub(super) fn handwriting(conn: &Connection, note: &str) -> AppResult<(String, usize)> {
-    let pages = handwriting::sheet(conn, note)?;
-    let count = pages.len();
-    let parts: Vec<_> = (1..)
-        .zip(pages)
-        .map(|(number, page)| {
-            let about = match page.status {
-                PageStatus::Current => "",
-                PageStatus::Outdated => " (written on since this text was read from it)",
-                PageStatus::NotRead => {
-                    " (its handwriting has not been turned into text; look at its picture)"
-                }
-                PageStatus::Blank => " (blank)",
-            };
-            let text = page.text.unwrap_or_default();
-            format!("Page {number}{about}\n\n{}", text.trim())
-        })
-        .collect();
-    Ok((parts.join("\n\n").trim_end().into(), count))
-}
-
-/// A picture of one page of a handwritten note, counted from 1.
-pub(super) fn page(conn: &Connection, note: &str, number: &str, size: &Size) -> AppResult<Value> {
-    let pages = handwriting::sheet(conn, note)?;
-    let wanted = number.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
-    let Some(page) = wanted.and_then(|at| pages.get(at)) else {
-        return Err(AppError::NotFound(format!(
-            "there is no page {number}; the note has {}",
-            pages.len()
-        )));
-    };
-    let drawn = handwriting::subject(conn, "", note, Some(&page.id))?.and_then(|s| s.render);
-    match drawn {
-        Some(drawn) => picture(&drawn.png, "image/png", size),
-        None => invalid(format!("page {number} is blank")),
-    }
 }

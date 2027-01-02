@@ -61,7 +61,8 @@ curl http://127.0.0.1:3736/v1/notes \
 | `DELETE /v1/notes/{id}`             | trash       | Moves a note to the trash                                                                    |
 | `POST /v1/notes/{id}/images`        | read, write | Puts an image into a note, see below                                                         |
 | `GET /v1/notes/{id}/images/{image}` | read        | An image in a note. Takes `max_size`                                                         |
-| `GET /v1/notes/{id}/pages/{number}` | read        | A page of a handwritten note as an image. Takes `max_size`                                   |
+| `GET /v1/notes/{id}/pages/{number}` | read        | A page of a PDF or a handwritten note as an image, see below. Takes `max_size`               |
+| `POST /v1/pdfs`                     | write       | Makes a note from a PDF file. Takes `title`, `folder_id` and `tags`                          |
 | `POST /v1/uploads`                  | any token   | Makes an address that takes one file without the token                                       |
 | `GET /v1/search`                    | read        | Finds notes by the words in `q`. Takes `folder_id`, `tag` and `limit`                        |
 
@@ -115,9 +116,31 @@ If something else should send the file and not get your token, post
 `{ "path": "/v1/notes/…/images?alt=The%20beds" }` to `/v1/uploads`. The `url` in the answer
 takes that one file within ten minutes.
 
-A handwritten note says in `pages` how many pages it has. Its `content` is the text that
-a handwriting plugin has read from them, and says for each page if that is missing or older
-than the writing.
+### PDFs and handwritten notes
+
+To add a PDF, send the file like an image, up to 25 MB, with commas between the tags:
+
+```sh
+curl "http://127.0.0.1:3736/v1/pdfs?title=Report&tags=work,2027" \
+  -H "Authorization: Bearer $MINDSTREAM_TOKEN" --data-binary @report.pdf
+```
+
+The `content` of a PDF is the text of its pages. Under each page it lists what was marked
+there in the app: the words under a highlight, comments, fields that were filled in. A
+scanned page without text says so.
+
+Of a handwritten note, `content` is the text that a handwriting plugin has read from it. It
+says for each page if that is missing or older than the writing.
+
+`pages` is the number of pages. If `next_page` is not null, the text goes on: ask again with
+`from_page` set to it.
+
+`/pages/{number}` gives a page as it looks in the app, with highlights, comments, drawings
+and handwriting on it. Fields filled in through the app are in `marked`, next to the image,
+and not in the picture. Nothing in the API marks or writes on a page.
+
+A search reads PDFs that it has not seen before, for up to 15 seconds. `not_searched_yet`
+says how many are left. Search again to go on with them.
 
 ### Errors
 
