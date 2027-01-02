@@ -15,6 +15,7 @@ dev-environment = ["mindstream-host/dev-environment"]
 
 [dependencies]
 mindstream-host = { path = "../host" }
+mindstream-storage-core = { path = "../storage-core" }
 etebase = { path = "../../vendor/etebase-rs", features = ["networking"] }
 clap = { version = "4", features = ["derive", "env"] }
 # Where the system keeps an app's data, by the crate Tauri asks too.
@@ -27,6 +28,6 @@ tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "signal"]
 
 [dev-dependencies]
 tempfile = "3"
-mindstream-storage-core = { path = "../storage-core" }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json"] }
 mindstream-sync-core = { path = "../sync-core" }
 uuid = { version = "1", features = ["v4"] }

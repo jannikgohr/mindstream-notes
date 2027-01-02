@@ -216,6 +216,8 @@ export const CUSTOM_COMPONENT_LOADERS: Record<string, CustomComponentLoader> = {
   'account-security': lazyComponent(
     () => import('./customs/AccountSecurity.svelte')
   ),
+  'api-address': lazyComponent(() => import('./customs/ApiAddress.svelte')),
+  'api-tokens': lazyComponent(() => import('./customs/ApiTokens.svelte')),
   'hotkeys-panel': lazyComponent(() => import('./customs/HotkeysPanel.svelte')),
   'spellcheck-dictionaries': lazyComponent(
     () => import('./customs/SpellcheckDictionaries.svelte')

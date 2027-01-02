@@ -40,7 +40,8 @@ const MAX_GAP_MS = 10_000;
 const QUIET_MS = 1_000;
 const INPUT = ['keydown', 'dragover', 'wheel', 'touchmove'] as const;
 
-/** Reloads the tree while a sync still brings notes. */
+/** Reloads the tree while a sync, or a program on the local API, still
+ *  changes it. */
 function pacedRefresh() {
   let more = false;
   let loading = false;
@@ -107,12 +108,16 @@ export function installSyncTreeRefreshBridge(): () => void {
     applyNoteChange(change);
   });
   const unlistenTree = listen(TauriEventName.TreeChanged, applyTreeChange);
+  const edited = pacedRefresh();
+  const unlistenApi = listen(TauriEventName.ApiChanged, edited.request);
   return () => {
     refresh.dispose();
     pulled.dispose();
+    edited.dispose();
     void unlistenPulled.then((off) => off());
     void unlisten.then((off) => off());
     void unlistenNotes.then((off) => off());
     void unlistenTree.then((off) => off());
+    void unlistenApi.then((off) => off());
   };
 }

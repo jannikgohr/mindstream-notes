@@ -1,9 +1,14 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 
-/// Mindstream Notes without its windows: open a vault, sync it, change its
-/// settings.
+/// Mindstream Notes without its windows: read and write notes, sync a vault,
+/// change its settings.
+///
+/// A note is named by its ID, its title or its path, as in `Work/Plan`. With a
+/// token for the local API in MINDSTREAM_TOKEN, the commands for notes and
+/// folders reach what the token allows, and no vault has to be named.
 #[derive(Parser)]
 #[command(name = "mindstream", version, propagate_version = true)]
 pub struct Cli {
@@ -13,6 +18,8 @@ pub struct Cli {
     /// Print JSON.
     #[arg(long, global = true)]
     pub json: bool,
+    #[arg(long, global = true, hide = true, value_name = "FORMAT")]
+    pub format: Option<Format>,
     /// Say what happens, on standard error.
     #[arg(short, long, global = true)]
     pub verbose: bool,
@@ -20,15 +27,50 @@ pub struct Cli {
     pub command: Command,
 }
 
+impl Cli {
+    pub fn json(&self) -> bool {
+        self.json || self.format == Some(Format::Json)
+    }
+}
+
+/// Other notes programs ask for JSON this way.
+#[derive(Clone, Copy, PartialEq, ValueEnum)]
+pub enum Format {
+    Json,
+    Text,
+}
+
 #[derive(Subcommand)]
 pub enum Command {
+    #[command(flatten)]
+    Notes(NoteCommand),
+    /// The commands for notes again, for those who expect them here
+    #[command(hide = true, alias = "notes")]
+    Note {
+        #[command(subcommand)]
+        command: NoteCommand,
+    },
+    /// List and create folders
+    #[command(alias = "folders")]
+    Folder {
+        #[command(subcommand)]
+        command: FolderCommand,
+    },
     /// Create, rename and delete vaults
+    #[command(alias = "vaults")]
     Vault {
         #[command(subcommand)]
         command: VaultCommand,
     },
-    /// Keep the vault open and in sync until stopped
-    Serve,
+    /// Keep the vault open and in sync until stopped, and serve the local API
+    Serve {
+        /// Do not serve the local API
+        #[arg(long)]
+        no_api: bool,
+        /// Instead of the port in the settings. 0 is any that is free
+        #[arg(long, conflicts_with = "no_api")]
+        port: Option<u16>,
+    },
     /// Show the vault's account and what waits to be sent
     Status,
     /// Sign the vault in to a sync server
@@ -37,6 +79,7 @@ pub enum Command {
         account: Account,
     },
     /// Create an account on a sync server and sign in to it
+    #[command(alias = "register")]
     Signup {
         #[command(flatten)]
         account: Account,
@@ -51,15 +94,161 @@ pub enum Command {
     /// Sync once
     Sync,
     /// Answer invitations to shared folders
+    #[command(alias = "shares")]
     Share {
         #[command(subcommand)]
         command: ShareCommand,
     },
+    /// Let other programs use a vault over the local API
+    #[command(alias = "tokens")]
+    Token {
+        #[command(subcommand)]
+        command: TokenCommand,
+    },
     /// Read and change settings, by the names in the app's settings schema
+    #[command(alias = "config")]
     Settings {
         #[command(subcommand)]
         command: SettingsCommand,
     },
+}
+
+#[derive(Subcommand)]
+pub enum NoteCommand {
+    /// List notes, the last changed first
+    #[command(alias = "ls")]
+    List {
+        #[command(flatten)]
+        within: Within,
+        /// How many to list, 50 if left out
+        #[arg(short = 'n', long)]
+        limit: Option<usize>,
+        /// How many to pass over
+        #[arg(long)]
+        offset: Option<usize>,
+    },
+    /// Find notes by words in their title and text, the best match first
+    #[command(alias = "find")]
+    Search {
+        query: String,
+        #[command(flatten)]
+        within: Within,
+        /// How many to list, 20 if left out
+        #[arg(short = 'n', long)]
+        limit: Option<usize>,
+    },
+    /// Print a note's text. With --json, also what else there is to it
+    #[command(aliases = ["show", "view", "get", "cat"])]
+    Read { note: String },
+    /// Create a note
+    #[command(alias = "new")]
+    Create {
+        #[arg(required_unless_present = "titled")]
+        title: Option<String>,
+        #[arg(long = "title", hide = true, conflicts_with = "title")]
+        titled: Option<String>,
+        #[command(flatten)]
+        text: Text,
+        /// The folder it goes in, by path or ID
+        #[arg(long)]
+        folder: Option<String>,
+        /// As in `home,garden`
+        #[arg(long, alias = "tag", value_delimiter = ',')]
+        tags: Vec<String>,
+    },
+    /// Add text at the end of a note, as a new paragraph
+    Append {
+        note: String,
+        #[command(flatten)]
+        text: Text,
+    },
+    /// Replace a passage in a note, or its whole text, title or tags
+    #[command(alias = "update")]
+    Edit {
+        note: String,
+        /// The passage to replace, exactly as it is in the note and only once
+        #[arg(
+            long,
+            value_name = "TEXT",
+            aliases = ["old-str", "old"],
+            requires = "replace",
+            conflicts_with_all = ["content", "file"]
+        )]
+        find: Option<String>,
+        /// What to put there. Empty removes the passage
+        #[arg(
+            long,
+            value_name = "TEXT",
+            aliases = ["new-str", "new"],
+            requires = "find",
+            allow_hyphen_values = true
+        )]
+        replace: Option<String>,
+        #[command(flatten)]
+        text: Text,
+        /// Refuse a whole new text if the note changed since this revision
+        #[arg(long)]
+        revision: Option<i64>,
+        #[arg(long)]
+        title: Option<String>,
+        /// All tags the note should have
+        #[arg(long, value_delimiter = ',')]
+        tags: Option<Vec<String>>,
+    },
+    /// Move a note to another folder, by path or ID. `/` is the top of the
+    /// vault
+    #[command(alias = "mv")]
+    Move {
+        note: String,
+        #[arg(required_unless_present = "to")]
+        folder: Option<String>,
+        #[arg(long, alias = "folder", hide = true, conflicts_with = "folder")]
+        to: Option<String>,
+    },
+    /// Give a note another title
+    Rename { note: String, title: String },
+    /// Move a note to the trash, where it can be restored in the app
+    #[command(aliases = ["trash", "rm"])]
+    Delete { note: String },
+}
+
+#[derive(Args)]
+pub struct Within {
+    /// Only in this folder and the folders in it, by path or ID
+    #[arg(long)]
+    pub folder: Option<String>,
+    /// Only with this tag or a tag below it
+    #[arg(long)]
+    pub tag: Option<String>,
+}
+
+#[derive(Args)]
+pub struct Text {
+    /// The text, in Markdown
+    #[arg(
+        long,
+        value_name = "MARKDOWN",
+        alias = "body",
+        allow_hyphen_values = true
+    )]
+    pub content: Option<String>,
+    /// Take the text from this file, or from standard input if it is `-`
+    #[arg(
+        long,
+        value_name = "PATH",
+        aliases = ["content-file", "body-file"],
+        conflicts_with = "content"
+    )]
+    pub file: Option<PathBuf>,
+}
+
+#[derive(Subcommand)]
+pub enum FolderCommand {
+    #[command(alias = "ls")]
+    List,
+    /// Create a folder, as in `Projects` or, in one there is, `Projects/Garden`
+    #[command(alias = "new")]
+    Create { path: String },
 }
 
 /// The password is asked for. From a script, pass it on standard input.
@@ -80,6 +269,7 @@ pub struct Account {
 
 #[derive(Subcommand)]
 pub enum VaultCommand {
+    #[command(alias = "ls")]
     List,
     Create {
         name: String,
@@ -118,6 +308,69 @@ pub enum ShareCommand {
         #[arg(allow_hyphen_values = true)]
         id: String,
     },
+}
+
+#[derive(Subcommand)]
+pub enum TokenCommand {
+    /// List the tokens of all vaults
+    List,
+    /// Make a token for the vault and print it, once
+    Create {
+        /// What will use it
+        name: String,
+        /// A folder it reaches with all in it, by path (`Projects/Agent`) or
+        /// ID. Can be given more than once
+        #[arg(
+            long = "folder",
+            value_name = "FOLDER",
+            required_unless_present = "whole_vault"
+        )]
+        folders: Vec<String>,
+        /// It reaches every note
+        #[arg(long, conflicts_with = "folders")]
+        whole_vault: bool,
+        /// What it may do
+        #[arg(long, value_delimiter = ',', default_value = "read,write")]
+        allow: Vec<Allow>,
+        /// How long it is good for, as in 90d or 12h, or never
+        #[arg(long, default_value = "365d", value_parser = lifetime)]
+        expires: Lifetime,
+    },
+    /// Make a token useless at once
+    Revoke { id: String },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum Allow {
+    /// Read and search notes
+    Read,
+    /// Create notes and folders, and with read also edit notes
+    Write,
+    /// Move notes to the trash
+    Trash,
+}
+
+/// `None` is forever.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lifetime(pub Option<Duration>);
+
+fn lifetime(text: &str) -> Result<Lifetime, String> {
+    const HOUR: u64 = 60 * 60;
+    if text == "never" {
+        return Ok(Lifetime(None));
+    }
+    let number = text.get(..text.len().saturating_sub(1)).unwrap_or_default();
+    let unit = match text.as_bytes().last() {
+        Some(b'h') => HOUR,
+        Some(b'd') => 24 * HOUR,
+        _ => return Err("use a number with d or h, as in 90d, or never".into()),
+    };
+    match number.parse::<u64>() {
+        Ok(count) if (1..=100_000).contains(&count) => {
+            Ok(Lifetime(Some(Duration::from_secs(count * unit))))
+        }
+        _ => Err("use a number with d or h, as in 90d, or never".into()),
+    }
 }
 
 #[derive(Subcommand)]
@@ -167,6 +420,27 @@ mod tests {
                 };
                 assert_eq!(given, id);
             }
+        }
+    }
+
+    #[test]
+    fn a_lifetime_is_a_number_of_days_or_hours() {
+        use super::{lifetime, Lifetime};
+        let hours = |text| lifetime(text).map(|Lifetime(time)| time.map(|t| t.as_secs() / 3600));
+        assert_eq!(hours("90d"), Ok(Some(90 * 24)));
+        assert_eq!(hours("12h"), Ok(Some(12)));
+        assert_eq!(hours("never"), Ok(None));
+        for wrong in [
+            "",
+            "d",
+            "0d",
+            "-1d",
+            "90",
+            "1y",
+            "9ä",
+            "99999999999999999999d",
+        ] {
+            assert!(hours(wrong).is_err(), "{wrong}");
         }
     }
 }

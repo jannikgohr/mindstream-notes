@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum AppEvent {
+    ApiChanged,
     CaptureFailed,
     CustomWindowDecorationsChanged,
     DesktopSettingsChanged,
@@ -33,6 +34,7 @@ pub enum AppEvent {
 impl AppEvent {
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::ApiChanged => "api-changed",
             Self::CaptureFailed => "capture-failed",
             Self::CustomWindowDecorationsChanged => "custom-window-decorations-changed",
             Self::DesktopSettingsChanged => "desktop-settings-changed",
@@ -69,6 +71,7 @@ mod tests {
     #[test]
     fn event_names_match_tauri_wire_names() {
         let cases = [
+            (AppEvent::ApiChanged, "api-changed"),
             (AppEvent::CaptureFailed, "capture-failed"),
             (
                 AppEvent::CustomWindowDecorationsChanged,

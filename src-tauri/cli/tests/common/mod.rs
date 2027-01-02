@@ -2,9 +2,10 @@
 // Each test file uses its own part of this.
 #![allow(dead_code)]
 
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
+use std::thread::JoinHandle;
 
 use mindstream_host::environment::{Environment, Kind};
 use mindstream_host::profiles;
@@ -32,7 +33,8 @@ impl Device {
         command
             .args(args)
             .env("MINDSTREAM_ROOT_DIR", self.path().join("root"))
-            .env_remove("MINDSTREAM_VAULT");
+            .env_remove("MINDSTREAM_VAULT")
+            .env_remove("MINDSTREAM_TOKEN");
         command
     }
 
@@ -67,6 +69,72 @@ impl Device {
         let output = self.run_with(args, "");
         assert!(!output.status.success(), "{args:?} went through");
         String::from_utf8(output.stderr).unwrap()
+    }
+}
+
+/// `mindstream serve`, told to stop when dropped.
+pub struct Serving {
+    child: Child,
+    log: Option<JoinHandle<String>>,
+    pub url: String,
+}
+
+impl Device {
+    /// Serve the vault the commands work on, from when its API listens.
+    pub fn serve(&self) -> Serving {
+        let mut child = self
+            .command(&["serve", "--port", "0"])
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
+        let mut before = String::new();
+        let url = loop {
+            let line = lines.next().unwrap_or_else(|| panic!("{before}")).unwrap();
+            if let Some((_, url)) = line.split_once("listening on ") {
+                break url.to_string();
+            }
+            before += &format!("{line}\n");
+        };
+        // Read on, or the program stops at a full pipe.
+        let log = std::thread::spawn(move || {
+            lines
+                .map_while(Result::ok)
+                .fold(before, |log, line| log + &line + "\n")
+        });
+        Serving {
+            child,
+            log: Some(log),
+            url,
+        }
+    }
+}
+
+impl Serving {
+    pub fn call(&self, method: &str, path: &str, token: &str, body: Value) -> (u16, Value) {
+        let answer = reqwest::blocking::Client::new()
+            .request(method.parse().unwrap(), format!("{}{path}", self.url))
+            .bearer_auth(token)
+            .json(&body)
+            .send()
+            .unwrap();
+        (answer.status().as_u16(), answer.json().unwrap())
+    }
+
+    /// Stop it as a service manager does, and give what it logged.
+    #[cfg(unix)]
+    pub fn stop(mut self) -> String {
+        let id = self.child.id().to_string();
+        Command::new("kill").arg(id).status().unwrap();
+        assert!(self.child.wait().unwrap().success());
+        self.log.take().unwrap().join().unwrap()
+    }
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 

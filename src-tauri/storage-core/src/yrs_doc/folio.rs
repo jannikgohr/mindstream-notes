@@ -98,6 +98,15 @@ pub fn body(state: &[u8]) -> Option<String> {
     Some(syntax().export(&doc.tree().to_blocks()))
 }
 
+/// `state` with `markdown` as its content. Blocks that stay the same stay the
+/// blocks they are, so that an edit made elsewhere in them still merges.
+/// `None` for bytes that are not a state.
+pub fn edit(state: &[u8], markdown: &str) -> Option<Vec<u8>> {
+    let mut editor = folio_editor::Editor::with_syntax(load(state)?, syntax());
+    editor.sync_markdown(markdown).ok()?;
+    editor.into_doc().encode_update(None).ok()
+}
+
 /// Whether `state` holds at least one block.
 pub fn has_content(state: &[u8]) -> bool {
     load(state).is_some_and(|doc| !doc.tree().to_blocks().is_empty())
@@ -135,6 +144,23 @@ mod tests {
         let merged = crate::yrs_doc::merge_remote(&a, &b);
         let rendered = body(&merged).unwrap();
         assert!(rendered.contains("one") && rendered.contains("two"));
+    }
+
+    #[test]
+    fn an_edit_merges_with_one_made_elsewhere() {
+        let base = seed("one\n\ntwo\n\nthree\n");
+        let here = edit(&base, "one\n\ntwo\n\nthree, changed\n").unwrap();
+        assert_eq!(
+            body(&here).as_deref(),
+            Some("one\n\ntwo\n\nthree, changed\n")
+        );
+        let there = edit(&base, "one, changed\n\ntwo\n\nthree\n").unwrap();
+        let merged = crate::yrs_doc::merge_remote(&here, &there);
+        assert_eq!(
+            body(&merged).as_deref(),
+            Some("one, changed\n\ntwo\n\nthree, changed\n")
+        );
+        assert_eq!(edit(&[1, 2, 3], "text"), None);
     }
 
     #[test]

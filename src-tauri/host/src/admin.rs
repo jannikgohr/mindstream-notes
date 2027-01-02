@@ -9,9 +9,12 @@ use mindstream_sync_core::error::from_server;
 use mindstream_sync_core::session::Session;
 use mindstream_sync_core::sharing;
 use mindstream_sync_core::sync::is_auth_error;
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::api::{self, notes::Reach};
+use crate::api_tokens::{self, NewToken, Permission, TokenFolder};
 use crate::error::{AppError, AppResult};
 use crate::session::{check_server, client_for, compatible_server};
 use crate::settings_schema;
@@ -20,6 +23,8 @@ use crate::ui_settings;
 
 /// The vault already has an account.
 pub const REASON_SIGNED_IN: &str = "signed_in";
+/// Only the app itself signs in or out while its windows show the vault.
+pub const REASON_OPEN_IN_APP: &str = "open_in_app";
 
 /// Not `Debug`: a password must not reach a log.
 #[derive(Deserialize, Serialize)]
@@ -49,6 +54,22 @@ pub enum Request {
         /// `None` takes the setting back to its default.
         value: Option<Value>,
     },
+    CreateToken {
+        name: String,
+        /// By ID or by path, as in `Projects/Agent`. `None` is the whole
+        /// vault.
+        folders: Option<Vec<String>>,
+        permissions: Vec<Permission>,
+        /// Milliseconds since the Unix epoch.
+        expires: Option<i64>,
+    },
+    /// A call to the local API, for the whole vault.
+    Notes {
+        method: String,
+        /// With the query.
+        path: String,
+        body: Value,
+    },
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -62,6 +83,16 @@ pub struct SignIn {
 }
 
 pub async fn run<V: Vault>(vault: &V, request: Request) -> AppResult<Value> {
+    let signs = matches!(
+        request,
+        Request::SignIn(_) | Request::SignUp { .. } | Request::SignOut
+    );
+    if signs && vault.has_windows() {
+        return Err(AppError::Refused {
+            reason: REASON_OPEN_IN_APP,
+            message: "the app has this vault open; sign in or out there, or close it first".into(),
+        });
+    }
     match request {
         Request::Status => status(vault),
         Request::Sync => match sync_now(vault).await? {
@@ -139,7 +170,49 @@ pub async fn run<V: Vault>(vault: &V, request: Request) -> AppResult<Value> {
             vault.tell(News::Settings);
             settings(vault)
         }
+        Request::CreateToken {
+            name,
+            folders,
+            permissions,
+            expires,
+        } => {
+            let at = vault.directories()?;
+            let folders = match folders {
+                Some(wanted) => Some(vault.db().with_conn(|conn| token_folders(conn, &wanted))?),
+                None => None,
+            };
+            let new = NewToken {
+                name,
+                vault_id: at.vault_id,
+                folders,
+                permissions,
+                expires,
+            };
+            let (token, secret) = api_tokens::create(&at.root, new)?;
+            Ok(json!({ "token": token, "secret": secret }))
+        }
+        Request::Notes { method, path, body } => {
+            api::answer_owner(vault, &method, &path, &body).await
+        }
     }
+}
+
+/// The folders named by ID or by path, none of them in the trash.
+fn token_folders(conn: &Connection, wanted: &[String]) -> AppResult<Vec<TokenFolder>> {
+    if wanted.is_empty() {
+        return Err(AppError::InvalidArg(
+            "name the folders the token is for, or give it the whole vault".into(),
+        ));
+    }
+    let vault = Reach::of(conn, None)?;
+    let named = |wanted: &String| {
+        let folder = vault.folder_named(wanted)?;
+        Ok(TokenFolder {
+            id: folder.id.clone(),
+            name: folder.name.clone(),
+        })
+    };
+    wanted.iter().map(named).collect()
 }
 
 fn status(vault: &impl Vault) -> AppResult<Value> {

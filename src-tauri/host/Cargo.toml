@@ -25,8 +25,8 @@ uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 sha2 = "0.11"
 hex = "0.4"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
-tokio = { version = "1.52.3", features = ["time", "sync", "macros", "rt-multi-thread"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tokio = { version = "1.52.3", features = ["time", "sync", "macros", "rt-multi-thread", "net"] }
 # The change feed: one socket to the sync server, opened by the Rust side
 # because it carries the session token.
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
@@ -34,6 +34,10 @@ futures-util = { version = "0.3", default-features = false }
 # The API lives in keyring-core, and each system's store is its own crate.
 # `keyring::ensure` registers the right one.
 keyring-core = "1"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+# The local API, see `api`. Phones let no other app in.
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain", "protected"] }

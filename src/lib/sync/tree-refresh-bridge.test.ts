@@ -23,6 +23,7 @@ vi.mock('$lib/api/core', async (importOriginal) => {
 vi.mock('$lib/api/events', () => ({
   listen,
   TauriEventName: {
+    ApiChanged: 'api-changed',
     NoteSummaryChanged: 'note-summary-changed',
     SyncCompleted: 'sync-completed',
     TreeChanged: 'tree-changed',
@@ -83,6 +84,16 @@ describe('installSyncTreeRefreshBridge', () => {
       tree_changed: true
     });
 
+    expect(loadTree).toHaveBeenCalledTimes(1);
+  });
+
+  it('reloads once for what a program changes in a row, whatever a sync says', async () => {
+    vi.useFakeTimers();
+    install();
+    handlers['api-changed']?.(['note_1']);
+    handlers['api-changed']?.([]);
+    handlers['sync-completed']?.({ tree_changed: false });
+    await vi.runAllTimersAsync();
     expect(loadTree).toHaveBeenCalledTimes(1);
   });
 

@@ -1,0 +1,371 @@
+use super::*;
+use crate::api_tokens::TokenFolder;
+use crate::db::{open_memory_for_tests, Db};
+
+struct Vault {
+    db: Db,
+}
+
+impl Vault {
+    fn new() -> Self {
+        Self {
+            db: open_memory_for_tests(),
+        }
+    }
+
+    fn folder(&self, name: &str, parent: Option<&str>) -> String {
+        let input = CreateCollection {
+            name: name.into(),
+            parent_collection_id: parent.map(String::from),
+        };
+        self.db
+            .with_conn(|conn| collections::create(conn, input))
+            .unwrap()
+            .id
+    }
+
+    fn note(&self, title: &str, folder: Option<&str>, body: &str, folio: bool) -> String {
+        let input = serde_json::from_value(json!({
+            "title": title, "parent_collection_id": folder, "body": body, "folio": folio,
+        }));
+        self.db
+            .with_conn(|conn| notes::create(conn, input.unwrap()))
+            .unwrap()
+            .summary
+            .id
+    }
+
+    fn call(&self, token: &Token, method: Method, path: &str, body: Value) -> AppResult<Answer> {
+        let call = Call {
+            method,
+            uri: path.parse().unwrap(),
+            body: body.to_string().into(),
+        };
+        self.db.with_conn_mut(|conn| answer(conn, token, &call))
+    }
+
+    fn get(&self, token: &Token, path: &str) -> Value {
+        self.call(token, Method::GET, path, Value::Null)
+            .unwrap()
+            .body
+    }
+
+    fn patch(&self, token: &Token, note: &str, body: Value) -> AppResult<Answer> {
+        self.call(token, Method::PATCH, &format!("/v1/notes/{note}"), body)
+    }
+
+    fn versions(&self, note: &str) -> Vec<String> {
+        let load = |conn: &mut Connection| -> AppResult<Vec<String>> {
+            let versions = history::list(conn, note)?;
+            let bodies = versions.iter().map(|v| history::load(conn, &v.id));
+            Ok(bodies
+                .collect::<AppResult<Vec<_>>>()?
+                .into_iter()
+                .map(|v| v.body)
+                .collect())
+        };
+        self.db.with_conn_mut(load).unwrap()
+    }
+}
+
+fn token(folders: Option<&[&str]>, permissions: &[Permission]) -> Token {
+    Token {
+        id: "t".into(),
+        name: "Agent".into(),
+        vault_id: "v".into(),
+        folders: folders.map(|ids| {
+            let folder = |id: &&str| TokenFolder {
+                id: id.to_string(),
+                name: String::new(),
+            };
+            ids.iter().map(folder).collect()
+        }),
+        permissions: permissions.to_vec(),
+        created: 0,
+        expires: None,
+        last_used: None,
+    }
+}
+
+const ALL: &[Permission] = &[Permission::Read, Permission::Write, Permission::Trash];
+
+fn titles(found: &Value) -> Vec<&str> {
+    let notes = found["notes"].as_array().unwrap();
+    let mut titles: Vec<_> = notes.iter().map(|n| n["title"].as_str().unwrap()).collect();
+    titles.sort();
+    titles
+}
+
+fn reason<T>(result: AppResult<T>) -> &'static str {
+    match result {
+        Err(AppError::Refused { reason, .. }) => reason,
+        Err(AppError::NotFound(_)) => "not_found",
+        Err(AppError::InvalidArg(_)) => "invalid",
+        Err(err) => panic!("{err}"),
+        Ok(_) => "went through",
+    }
+}
+
+#[test]
+fn a_token_for_a_folder_sees_nothing_outside_it() {
+    let vault = Vault::new();
+    let private = vault.folder("Private", None);
+    let shared = vault.folder("Shared", Some(&private));
+    let inner = vault.folder("Inner", Some(&shared));
+    let bin = vault.folder("Bin", Some(&shared));
+    vault.note("Top", None, "needle", true);
+    let diary = vault.note("Diary", Some(&private), "needle", true);
+    vault.note("Plan", Some(&shared), "needle", true);
+    let deep = vault.note("Deep", Some(&inner), "needle", true);
+    let binned = vault.note("Binned", Some(&bin), "needle", true);
+    let gone = vault.note("Gone", Some(&shared), "needle", true);
+    vault
+        .db
+        .with_conn_mut(|conn| -> AppResult<()> {
+            notes::trash(conn, &gone)?;
+            mindstream_storage_core::tree_batch::trash_row(conn, "collections", &bin, 1)
+        })
+        .unwrap();
+
+    let agent = token(Some(&[&shared]), ALL);
+    let folders = vault.get(&agent, "/v1/folders");
+    let paths: Vec<_> = folders["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| (f["path"].as_str().unwrap(), f["parent_id"].as_str()))
+        .collect();
+    assert_eq!(paths, [("Shared", None), ("Shared/Inner", Some(&*shared))]);
+    assert_eq!(titles(&vault.get(&agent, "/v1/notes")), ["Deep", "Plan"]);
+    assert_eq!(
+        titles(&vault.get(&agent, "/v1/search?q=needle")),
+        ["Deep", "Plan"]
+    );
+    let within = format!("/v1/search?q=needle&folder_id={inner}");
+    assert_eq!(titles(&vault.get(&agent, &within)), ["Deep"]);
+
+    for hidden in [&diary, &binned, &gone] {
+        let path = format!("/v1/notes/{hidden}");
+        for method in [Method::GET, Method::PATCH, Method::DELETE] {
+            let answer = vault.call(&agent, method, &path, json!({ "title": "x" }));
+            assert_eq!(reason(answer), "not_found");
+        }
+    }
+    for folder in [&private, &bin] {
+        for path in ["notes?", "search?q=needle&"] {
+            let path = format!("/v1/{path}folder_id={folder}");
+            let answer = vault.call(&agent, Method::GET, &path, Value::Null);
+            assert_eq!(reason(answer), "not_found");
+        }
+        let new = json!({ "title": "x", "folder_id": folder });
+        let answer = vault.call(&agent, Method::POST, "/v1/notes", new);
+        assert_eq!(reason(answer), "not_found");
+        let moved = vault.patch(&agent, &deep, json!({ "folder_id": folder }));
+        assert_eq!(reason(moved), "not_found");
+    }
+    let to_top = vault.patch(&agent, &deep, json!({ "folder_id": null }));
+    assert_eq!(reason(to_top), "invalid");
+
+    let everything = token(None, ALL);
+    assert_eq!(
+        titles(&vault.get(&everything, "/v1/notes")),
+        ["Deep", "Diary", "Plan", "Top"]
+    );
+    assert_eq!(
+        titles(&vault.get(&everything, "/v1/search?q=needle")),
+        ["Deep", "Diary", "Plan", "Top"]
+    );
+}
+
+#[test]
+fn each_permission_lets_through_what_it_says() {
+    let vault = Vault::new();
+    let folder = vault.folder("Folder", None);
+    let id = vault.note("Note", Some(&folder), "text", true);
+    let note = format!("/v1/notes/{id}");
+    let calls = [
+        (Method::GET, "/v1/folders", Value::Null, "r"),
+        (Method::GET, "/v1/notes", Value::Null, "r"),
+        (Method::GET, "/v1/search?q=text", Value::Null, "r"),
+        (Method::GET, &*note, Value::Null, "r"),
+        (Method::POST, "/v1/folders", json!({ "name": "New" }), "w"),
+        (Method::POST, "/v1/notes", json!({ "title": "New" }), "w"),
+        (Method::PATCH, &*note, json!({ "append": "more" }), "rw"),
+        (Method::DELETE, &*note, Value::Null, "t"),
+    ];
+    for given in ["", "r", "w", "rw", "t"] {
+        let permissions: Vec<_> = given
+            .chars()
+            .map(|c| match c {
+                'r' => Permission::Read,
+                'w' => Permission::Write,
+                _ => Permission::Trash,
+            })
+            .collect();
+        let token = token(Some(&[&folder]), &permissions);
+        for (method, path, body, needed) in &calls {
+            let allowed = needed.chars().all(|c| given.contains(c));
+            let answer = vault.call(&token, method.clone(), path, body.clone());
+            assert_eq!(
+                reason(answer) != REASON_PERMISSION,
+                allowed,
+                "{method} {path} with {given:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_note_is_made_read_and_edited() {
+    let vault = Vault::new();
+    let folder = vault.folder("Folder", None);
+    let agent = token(Some(&[&folder]), ALL);
+    let new =
+        json!({ "title": " A\nplan ", "content": "one\n\ntwo", "tags": ["#todo", "todo", " "] });
+    let made = vault.call(&agent, Method::POST, "/v1/notes", new).unwrap();
+    assert_eq!(made.status, StatusCode::CREATED);
+    let id = made.body["id"].as_str().unwrap();
+    let path = format!("/v1/notes/{id}");
+    let note = vault.get(&agent, &path);
+    assert_eq!(note["title"], json!("A plan"));
+    assert_eq!(note["content"], json!("one\n\ntwo\n"));
+    assert_eq!(note["folder"], json!("Folder"));
+    assert_eq!(note["tags"], json!(["todo"]));
+    assert_eq!(note["editable"], json!(true));
+    assert_eq!(note["revision"], made.body["revision"]);
+
+    let edits =
+        json!({ "edits": [{ "old_str": "two", "new_str": "2" }], "append": "three", "tags": [] });
+    let edited = vault.patch(&agent, id, edits).unwrap();
+    assert_eq!(edited.edited.as_deref(), Some(&[id.to_string()][..]));
+    let now = vault.get(&agent, &path);
+    assert_eq!(now["content"], json!("one\n\n2\n\nthree\n"));
+    assert_eq!(now["tags"], json!([]));
+
+    let refuse = |change: Value| reason(vault.patch(&agent, id, change));
+    let edit = |old: &str| json!({ "edits": [{ "old_str": old, "new_str": "" }] });
+    assert_eq!(refuse(edit("two")), REASON_TEXT_NOT_FOUND);
+    assert_eq!(refuse(edit("e")), REASON_TEXT_REPEATED);
+    assert_eq!(refuse(edit("")), "invalid");
+    assert_eq!(refuse(json!({ "content": "new" })), "invalid");
+    assert_eq!(
+        refuse(json!({ "content": "new", "revision": note["revision"] })),
+        REASON_STALE
+    );
+    assert_eq!(refuse(json!({ "text": "a typo" })), "invalid");
+    assert_eq!(vault.get(&agent, &path)["content"], now["content"]);
+    vault
+        .patch(
+            &agent,
+            id,
+            json!({ "content": "new", "revision": now["revision"] }),
+        )
+        .unwrap();
+    assert_eq!(vault.get(&agent, &path)["content"], json!("new\n"));
+
+    vault
+        .call(&agent, Method::DELETE, &path, Value::Null)
+        .unwrap();
+    assert_eq!(titles(&vault.get(&agent, "/v1/notes")), [""; 0]);
+}
+
+#[test]
+fn what_others_wrote_is_in_the_history_before_it_is_written_over() {
+    let vault = Vault::new();
+    let id = vault.note("Note", None, "mine\n", true);
+    let agent = token(None, ALL);
+    let edit = |old: &str, new: &str| {
+        let edits = json!({ "edits": [{ "old_str": old, "new_str": new }] });
+        vault.patch(&agent, &id, edits).unwrap();
+    };
+    edit("mine", "first");
+    edit("first", "second");
+    edit("second", "third");
+    assert_eq!(vault.versions(&id), ["mine\n"]);
+
+    // Somebody else, then the program again.
+    let state = folio::seed("other\n");
+    let update = serde_json::from_value(json!({ "id": id, "body": "other\n", "yrs_state": state }));
+    vault
+        .db
+        .with_conn_mut(|conn| notes::update(conn, update.unwrap()))
+        .unwrap();
+    edit("other", "fourth");
+    assert_eq!(vault.versions(&id), ["other\n", "mine\n"]);
+}
+
+#[test]
+fn only_folio_notes_in_folders_to_edit_take_text() {
+    let vault = Vault::new();
+    let classic = vault.note("Classic", None, "text", false);
+    let agent = token(None, ALL);
+    let path = format!("/v1/notes/{classic}");
+    assert_eq!(vault.get(&agent, &path)["editable"], json!(false));
+    let why = vault.get(&agent, &path)["not_editable_because"].clone();
+    assert!(why.as_str().unwrap().contains("Convert to Folio note"));
+    let append = json!({ "append": "more" });
+    assert_eq!(
+        reason(vault.patch(&agent, &classic, append.clone())),
+        REASON_NOT_EDITABLE
+    );
+    vault
+        .patch(&agent, &classic, json!({ "title": "Renamed" }))
+        .unwrap();
+    assert_eq!(vault.get(&agent, &path)["title"], json!("Renamed"));
+
+    let folder = vault.folder("Received", None);
+    let note = vault.note("Theirs", Some(&folder), "text", true);
+    vault
+        .db
+        .with_conn(|conn| -> AppResult<()> {
+            spaces::share_for_tests(conn, "s", Some("read_only"), Some("them"), false)?;
+            conn.execute_batch(
+                "UPDATE collections SET space_id = 's', anchor = 1;
+                 UPDATE notes SET space_id = 's' WHERE title = 'Theirs';",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let folders = vault.get(&agent, "/v1/folders");
+    assert_eq!(folders["folders"][0]["can_write"], json!(false));
+    let theirs = vault.get(&agent, &format!("/v1/notes/{note}"));
+    assert_eq!(theirs["editable"], json!(false));
+    assert!(theirs["not_editable_because"]
+        .as_str()
+        .unwrap()
+        .contains("view only"));
+    for answer in [
+        vault.patch(&agent, &note, append),
+        vault.call(
+            &agent,
+            Method::POST,
+            "/v1/notes",
+            json!({ "folder_id": folder }),
+        ),
+        vault.call(
+            &agent,
+            Method::DELETE,
+            &format!("/v1/notes/{note}"),
+            Value::Null,
+        ),
+    ] {
+        assert_eq!(reason(answer), REASON_READ_ONLY);
+    }
+}
+
+#[test]
+fn a_long_list_comes_in_parts() {
+    let vault = Vault::new();
+    for n in 0..5 {
+        vault.note(&format!("Note {n}"), None, "", true);
+    }
+    let agent = token(None, ALL);
+    let first = vault.get(&agent, "/v1/notes?limit=3");
+    assert_eq!(first["next_offset"], json!(3));
+    let rest = vault.get(&agent, "/v1/notes?limit=3&offset=3");
+    assert_eq!(rest["next_offset"], Value::Null);
+    let mut all = titles(&first);
+    all.extend(titles(&rest));
+    all.sort();
+    assert_eq!(all, ["Note 0", "Note 1", "Note 2", "Note 3", "Note 4"]);
+}

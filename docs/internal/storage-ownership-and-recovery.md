@@ -14,6 +14,8 @@ contract are kept out of shared-document migration and restore.
 | root `theme-presets.json`                           | user theme presets, see [theming](theming.md)                                                                                                                          |
 | root `shortcut-recency.json`                        | which vault had focus last, for global shortcuts                                                                                                                       |
 | root `plugins/catalog.json`, `plugin-settings.json` | installed packages and device (`D`) plugin settings, see [plugin host internals](plugin-host.md)                                                                       |
+| root `api-tokens.json`                              | the local API's tokens, as hashes. It has no recovery copy: an older one would bring back a revoked token                                                              |
+| vault `api-endpoint.json`                           | where the process that has the vault open serves it. It means nothing without an owner of the vault's lock                                                             |
 | vault database                                      | notes and vault (`V`) plugin settings                                                                                                                                  |
 
 Each versioned document has a revision, a validated `.previous` copy and a

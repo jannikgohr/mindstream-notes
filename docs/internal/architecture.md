@@ -216,6 +216,15 @@ strings, converted in the row mappers (`storage-core/src/time.rs`).
   kinds of vault to the app and says so: one whose settings are still in the
   web view, and one with a backup waiting to be restored. What a command does
   to an open vault is a request in `admin.rs`.
+- **Local API — [`api/`](../../src-tauri/host/src/api).** The process that owns a
+  vault serves it on a free loopback port and writes that port, with a secret,
+  to the vault's `api-endpoint.json`. The secret admits `/admin`, which is how
+  the `mindstream` program controls a vault another process has open. Tokens
+  admit `/v1`, whose routes are all in `api/notes.rs`. Programs know only the
+  port in the settings. Whichever serving process gets it passes calls for
+  another vault on to the process that has that one open. When it ends, another
+  one takes the port. A new route belongs in the table in `answer()` and has to
+  go through `Reach`, which knows the folders of a token.
 - **Search.** Free-text matcher in `storage-core/src/search.rs`: AND token
   semantics, score `+10` per title hit / `+1` per body hit, with snippet +
   highlight ranges. [`api/search-matcher.ts`](../../src/lib/api/search-matcher.ts)

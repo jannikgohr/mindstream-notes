@@ -7610,6 +7610,8 @@ The desktop and Android apps:
   atk-sys 0.18.2 (MIT)
   atomic-waker 1.1.2 (MIT)
   auto-launch 0.5.0 (MIT)
+  axum 0.8.9 (MIT)
+  axum-core 0.5.6 (MIT)
   base64 0.21.7 (MIT)
   base64 0.22.1 (MIT)
   bit-set 0.8.0 (MIT)
@@ -7797,6 +7799,7 @@ The desktop and Android apps:
   http-body 1.0.1 (MIT)
   http-body-util 0.1.3 (MIT)
   httparse 1.10.1 (MIT)
+  httpdate 1.0.4 (MIT)
   hybrid-array 0.4.12 (MIT)
   hyper 1.9.0 (MIT)
   hyper-rustls 0.27.9 (MIT)
@@ -7856,6 +7859,7 @@ The desktop and Android apps:
   mach2 0.6.0 (MIT)
   markup5ever 0.38.0 (MIT)
   markup5ever_rcdom 0.38.0+unofficial (MIT)
+  matchit 0.8.4 (BSD-3-Clause AND MIT)
   maybe-async 0.2.11 (MIT)
   md-5 0.11.0 (MIT)
   memchr 2.8.0 (MIT)
@@ -7991,6 +7995,7 @@ The desktop and Android apps:
   serde_derive 1.0.228 (MIT)
   serde_derive_internals 0.29.1 (MIT)
   serde_json 1.0.149 (MIT)
+  serde_path_to_error 0.1.20 (MIT)
   serde_repr 0.1.20 (MIT)
   serde_spanned 1.1.1 (MIT)
   serde_urlencoded 0.7.1 (MIT)
@@ -8158,6 +8163,7 @@ The desktop and Android apps:
   windows-implement 0.60.2 (MIT)
   windows-interface 0.59.3 (MIT)
   windows-link 0.1.3 (MIT)
+  windows-link 0.101.0 (MIT)
   windows-link 0.2.1 (MIT)
   windows-native-keyring-store 1.0.0 (MIT)
   windows-numerics 0.2.0 (MIT)
@@ -8166,6 +8172,7 @@ The desktop and Android apps:
   windows-result 0.4.1 (MIT)
   windows-strings 0.4.2 (MIT)
   windows-strings 0.5.1 (MIT)
+  windows-sys 0.101.0 (MIT)
   windows-sys 0.45.0 (MIT)
   windows-sys 0.52.0 (MIT)
   windows-sys 0.59.0 (MIT)
@@ -8240,6 +8247,8 @@ The mindstream program for the command line:
   async-lock 3.4.2 (MIT)
   async-trait 0.1.89 (MIT)
   atomic-waker 1.1.2 (MIT)
+  axum 0.8.9 (MIT)
+  axum-core 0.5.6 (MIT)
   base64 0.21.7 (MIT)
   base64 0.22.1 (MIT)
   bitflags 2.11.1 (MIT)
@@ -8324,6 +8333,7 @@ The mindstream program for the command line:
   http-body 1.0.1 (MIT)
   http-body-util 0.1.3 (MIT)
   httparse 1.10.1 (MIT)
+  httpdate 1.0.4 (MIT)
   hybrid-array 0.4.12 (MIT)
   hyper 1.9.0 (MIT)
   hyper-rustls 0.27.9 (MIT)
@@ -8352,9 +8362,11 @@ The mindstream program for the command line:
   log 0.4.29 (MIT)
   markup5ever 0.38.0 (MIT)
   markup5ever_rcdom 0.38.0+unofficial (MIT)
+  matchit 0.8.4 (BSD-3-Clause AND MIT)
   maybe-async 0.2.11 (MIT)
   md-5 0.11.0 (MIT)
   memchr 2.8.0 (MIT)
+  mime 0.3.17 (MIT)
   miniz_oxide 0.8.9 (MIT)
   mio 1.2.0 (MIT)
   new_debug_unreachable 1.0.6 (MIT)
@@ -8419,6 +8431,7 @@ The mindstream program for the command line:
   serde_core 1.0.228 (MIT)
   serde_derive 1.0.228 (MIT)
   serde_json 1.0.149 (MIT)
+  serde_path_to_error 0.1.20 (MIT)
   serde_repr 0.1.20 (MIT)
   serde_urlencoded 0.7.1 (MIT)
   sha1 0.10.7 (MIT)
@@ -11048,6 +11061,7 @@ Crates:
       reserved.
   encoding_rs 0.8.35: Copyright © WHATWG (Apple, Google, Mozilla, Microsoft).
   etebase 0.6.1: Copyright (c) 2020, Tom Hacohen. All rights reserved.
+  matchit 0.8.4: Copyright (c) 2013, Julien Schmidt All rights reserved.
   subtle 2.6.1: Copyright (c) 2016-2017 Isis Agora Lovecruft, Henry de Valence.
       All rights reserved.; Copyright (c) 2016-2024 Isis Agora Lovecruft. All
       rights reserved.
@@ -11869,6 +11883,8 @@ Crates:
   atk-sys 0.18.2
   atomic-waker 1.1.2
   auto-launch 0.5.0: Copyright (c) 2022 zzzgydi
+  axum 0.8.9: Copyright (c) 2019 axum Contributors
+  axum-core 0.5.6: Copyright (c) 2019–2025 axum Contributors
   az 1.3.0: Copyright © 2019–2026 Trevor Spiteri
   base64 0.21.7: Copyright (c) 2015 Alice Maz
   base64 0.22.1: Copyright (c) 2015 Alice Maz
@@ -12095,6 +12111,7 @@ Crates:
   http-body-util 0.1.3: Copyright (c) 2019-2025 Sean McArthur & Hyper
       Contributors
   httparse 1.10.1: Copyright (c) 2015-2025 Sean McArthur
+  httpdate 1.0.4: Copyright (c) 2016 Pyfisch
   hybrid-array 0.4.12: Copyright (c) 2022-2026 The RustCrypto Project
       Developers
   hyper 1.9.0: Copyright (c) 2014-2026 Sean McArthur
@@ -12167,6 +12184,7 @@ Crates:
   markup5ever 0.38.0: Copyright (c) 2014 The html5ever Project Developers
   markup5ever_rcdom 0.38.0+unofficial: Copyright (c) 2014 The html5ever Project
       Developers
+  matchit 0.8.4: Copyright (c) 2022 Ibraheem Ahmed
   maybe-async 0.2.11: Copyright (c) 2020 Guoli Lyu
   md-5 0.11.0: Copyright (c) 2016-2026 The RustCrypto Project Developers;
       Copyright (c) 2016 Artyom Pavlov; Copyright (c) 2009-2013 Mozilla

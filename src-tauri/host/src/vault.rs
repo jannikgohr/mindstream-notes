@@ -160,8 +160,9 @@ impl Vault for OpenVault {
                     log::warn!("[sync] could not read the sync settings: {err}");
                 }
             }
-            // The sync that says so writes it to the log itself.
-            News::Running(_)
+            // What says so writes it to the log itself.
+            News::Edited(_)
+            | News::Running(_)
             | News::Pulled { .. }
             | News::Unreachable(_)
             | News::Incompatible(_) => {}
@@ -172,6 +173,7 @@ impl Vault for OpenVault {
         Ok(Directories {
             root: self.0.root.clone(),
             vault: self.0.directory.clone(),
+            vault_id: self.0.id.clone(),
         })
     }
 }

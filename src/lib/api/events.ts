@@ -10,6 +10,7 @@ import { isTauri, type CommandError } from './core';
 const browserEvents = new EventTarget();
 
 export enum TauriEventName {
+  ApiChanged = 'api-changed',
   CaptureFailed = 'capture-failed',
   CustomWindowDecorationsChanged = 'custom-window-decorations-changed',
   DesktopSettingsChanged = 'desktop-settings-changed',
@@ -119,6 +120,12 @@ export interface SyncLimitReached {
 }
 
 export type TauriEvents = {
+  /**
+   * A program changed the tree over the local API, and the content of these
+   * notes. Open editors merge them as after a sync. Mirrors
+   * `app_events::AppEvent::ApiChanged`.
+   */
+  'api-changed': string[];
   'capture-failed': { message: string };
   'environment-quit-failed': { message: string };
   'update-failed': { message: string };
