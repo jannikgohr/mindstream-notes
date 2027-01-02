@@ -9,18 +9,13 @@ use super::endpoint;
 use crate::error::{AppError, AppResult};
 
 pub struct Client {
-    http: reqwest::Client,
     port: u16,
     token: String,
 }
 
 impl Client {
-    pub fn new(port: u16, token: String) -> AppResult<Self> {
-        Ok(Self {
-            http: endpoint::client()?,
-            port,
-            token,
-        })
+    pub fn new(port: u16, token: String) -> Self {
+        Self { port, token }
     }
 
     /// `path` is one that [`path`] made.
@@ -28,8 +23,7 @@ impl Client {
         let method = reqwest::Method::from_bytes(method.as_bytes())
             .map_err(|err| AppError::InvalidArg(err.to_string()))?;
         let url = format!("http://127.0.0.1:{}{path}", self.port);
-        let mut call = self
-            .http
+        let mut call = endpoint::HTTP
             .request(method, url)
             .timeout(Duration::from_secs(60))
             .bearer_auth(&self.token);

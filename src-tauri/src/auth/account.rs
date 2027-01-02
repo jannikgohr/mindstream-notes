@@ -19,6 +19,8 @@ use tauri::{AppHandle, Manager};
 
 use crate::error::{CommandError, CommandResult};
 
+pub(crate) use mindstream_host::session::check_server;
+
 use super::{
     client_for, compatible_server, end_session_locally, resolve_server_url, store,
     try_restore_signed_in, SessionInfo,
@@ -137,7 +139,7 @@ pub async fn account_signup(args: SignupArgs, app: AppHandle) -> CommandResult<N
                 log::warn!("[account] signed up by an invite link but could not join by it: {e}");
             }
         }
-        let session = store.store(args.username.trim(), &server_url, &account)?;
+        let session = store.store(args.username.trim(), &server_url, &account, None)?;
         Ok(NewAccount {
             session,
             recovery_key: recovery_key.to_string(),
@@ -188,7 +190,7 @@ pub async fn account_recover(args: RecoverArgs, app: AppHandle) -> CommandResult
         let (account, new_key) = recovery
             .complete(&args.new_password)
             .map_err(|e| refusal("recover", e))?;
-        let session = store.store(username, &server_url, &account)?;
+        let session = store.store(username, &server_url, &account, None)?;
         Ok(NewAccount {
             session,
             recovery_key: new_key.to_string(),

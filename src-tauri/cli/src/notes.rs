@@ -12,29 +12,39 @@ use mindstream_host::error::{AppError, AppResult};
 use serde_json::{json, Value};
 
 use crate::args::{FolderCommand, NoteCommand, Text, Within};
-use crate::{print, prompt, Vault};
+use crate::{print, prompt, Answer, Vault};
 
 pub enum Api {
     Token(Client),
     Owner(Vault),
 }
 
-type Answer = (Value, fn(&Value) -> String);
+/// What calls the local API with a token, from this file or the environment.
+/// `None` without one.
+pub fn client(token_file: Option<&Path>, port: Option<u16>) -> AppResult<Option<Client>> {
+    let token = match token_file {
+        Some(file) => std::fs::read_to_string(file)
+            .map_err(|err| AppError::InvalidArg(format!("{}: {err}", file.display())))?,
+        None => std::env::var("MINDSTREAM_TOKEN").unwrap_or_default(),
+    };
+    let token = token.trim();
+    if token.is_empty() {
+        return Ok(None);
+    }
+    let port = match (port, std::env::var("MINDSTREAM_PORT")) {
+        (Some(port), _) => port,
+        (None, Ok(port)) => port
+            .parse()
+            .map_err(|_| AppError::InvalidArg(format!("MINDSTREAM_PORT is {port:?}")))?,
+        (None, Err(_)) => DEFAULT_PORT,
+    };
+    Ok(Some(Client::new(port, token.into())))
+}
 
 impl Api {
     /// With the token in the environment, if there is one.
     pub fn by_token() -> AppResult<Option<Self>> {
-        let token = match std::env::var("MINDSTREAM_TOKEN") {
-            Ok(token) if !token.trim().is_empty() => token.trim().to_string(),
-            _ => return Ok(None),
-        };
-        let port = match std::env::var("MINDSTREAM_PORT") {
-            Ok(port) => port
-                .parse()
-                .map_err(|_| AppError::InvalidArg(format!("MINDSTREAM_PORT is {port:?}")))?,
-            Err(_) => DEFAULT_PORT,
-        };
-        Ok(Some(Self::Token(Client::new(port, token)?)))
+        Ok(client(None, None)?.map(Self::Token))
     }
 
     async fn ask(&self, method: &str, path: String, body: Value) -> AppResult<Value> {

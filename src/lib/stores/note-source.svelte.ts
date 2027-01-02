@@ -359,6 +359,17 @@ function spaceTops(
   return tops;
 }
 
+/** The top of the share `folder` is inside of, which is the one to share:
+ *  a share is one space, so its parts have none of their own. Undefined for a
+ *  folder that is not shared and for the top itself. */
+export function shareAround(
+  folder: Collection,
+  collectionsById: Record<string, Collection>
+): Collection | undefined {
+  if (folder.share_id || !folder.space_id) return undefined;
+  return spaceTops(collectionsById).get(folder.space_id);
+}
+
 function trashRow(
   item: TreeItemRef,
   notesById: Record<string, NoteSummary>,

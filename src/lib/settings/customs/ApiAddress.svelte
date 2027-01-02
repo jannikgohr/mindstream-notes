@@ -1,9 +1,9 @@
 <script lang="ts">
   /** Where programs find the local API, and whether it answers there. */
+  import CopyButton from '$lib/account/CopyButton.svelte';
   import { localApiAnswers } from '$lib/api/local-api';
   import { tUi, tUiFormat } from '$lib/settings/i18n.svelte';
   import { getSettingValue } from '../store.svelte';
-  import CopyButton from './CopyButton.svelte';
 
   const CHECK_MS = 3_000;
 

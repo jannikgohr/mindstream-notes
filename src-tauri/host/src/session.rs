@@ -58,16 +58,7 @@ struct StoredSession {
 }
 
 /// Where the key of a session is.
-pub struct Key(KeyStore);
-
-impl Key {
-    /// Silent when there is none.
-    pub fn delete(&self) {
-        self.0.delete();
-    }
-}
-
-enum KeyStore {
+pub enum KeyStore {
     System(Entry),
     File(PathBuf),
 }
@@ -101,7 +92,7 @@ impl KeyStore {
     }
 
     /// Silent when there is none.
-    fn delete(&self) {
+    pub fn delete(&self) {
         match self {
             Self::System(entry) => drop(entry.delete_credential()),
             Self::File(path) => drop(fs::remove_file(path)),
@@ -243,8 +234,12 @@ impl SessionStore {
     }
 
     /// Where the key of the session in the session file is.
-    fn key_store(&self) -> AppResult<KeyStore> {
-        match read_stored(&self.path)?.and_then(|stored| stored.key_file) {
+    pub fn key_store(&self) -> AppResult<KeyStore> {
+        self.key_store_in(read_stored(&self.path)?.and_then(|stored| stored.key_file))
+    }
+
+    fn key_store_in(&self, key_file: Option<PathBuf>) -> AppResult<KeyStore> {
+        match key_file {
             Some(path) => Ok(KeyStore::File(path)),
             None => Ok(KeyStore::System(self.entry()?)),
         }
@@ -302,24 +297,14 @@ impl SessionStore {
     }
 
     /// Keep a freshly opened session: the account goes to disk encrypted under
-    /// a new random key, and the key goes to the system's keystore. Blocking,
-    /// like everything that touches an `Account`.
+    /// a new random key, and the key goes to `key_file`, or without one to the
+    /// system's keystore. Blocking, like everything that touches an `Account`.
     pub fn store(
         &self,
         username: &str,
         server_url: &str,
         account: &Account,
-    ) -> AppResult<SessionInfo> {
-        self.store_with(username, server_url, account, None)
-    }
-
-    /// [`Self::store`] with the key in `key_file` instead of the keystore.
-    pub fn store_with(
-        &self,
-        username: &str,
-        server_url: &str,
-        account: &Account,
-        key_file: Option<&Path>,
+        key_file: Option<PathBuf>,
     ) -> AppResult<SessionInfo> {
         let key = randombytes(32);
         let blob = account
@@ -331,12 +316,9 @@ impl SessionStore {
             username: username.to_string(),
             server_url: server_url.to_string(),
             blob,
-            key_file: key_file.map(std::path::absolute).transpose()?,
+            key_file,
         };
-        let key_store = match &stored.key_file {
-            Some(path) => KeyStore::File(path.clone()),
-            None => KeyStore::System(self.entry()?),
-        };
+        let key_store = self.key_store_in(stored.key_file.clone())?;
         write_session(&self.path, &key_store, &key_b64, &stored)?;
         Ok(SessionInfo {
             username: stored.username,
@@ -370,12 +352,6 @@ impl SessionStore {
     /// then no key is kept or read, and the server is asked as before.
     pub fn room_key_seal(&self) -> Option<Seal> {
         room_key_seal_of(&self.read_key().ok()?)
-    }
-
-    /// The session's key, to be deleted once the vault and with it the
-    /// session file, which says where the key is, is gone.
-    pub fn key(&self) -> AppResult<Key> {
-        Ok(Key(self.key_store()?))
     }
 
     /// Remove the key, without the file, silently: a vault that is being

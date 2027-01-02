@@ -570,6 +570,16 @@ fn folder_that_is_wholly_in_its_scope_has_nothing_to_move() {
         // A folder that has never been shared is outside any scope.
         assert!(subtree_outside_scope(conn, "elsewhere", "col_shared")?);
 
+        // Nor does a folder inside that has a share of its own.
+        insert_shared_root(conn, "inner", "col_inner", true);
+        conn.execute(
+            "UPDATE collections SET parent_collection_id = 'child' WHERE id = 'inner'",
+            [],
+        )?;
+        insert_folder(conn, "in_inner", Some("inner"), Some("col_inner"));
+        insert_note(conn, "n_inner", "inner", Some("col_inner"));
+        assert!(!subtree_outside_scope(conn, "root", "col_shared")?);
+
         // One row under the root that missed the stamp is enough.
         insert_note(conn, "n_stray", "child", None);
         assert!(subtree_outside_scope(conn, "root", "col_shared")?);
