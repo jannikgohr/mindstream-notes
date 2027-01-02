@@ -306,6 +306,8 @@ fn only_folio_notes_in_folders_to_edit_take_text() {
     let agent = token(None, ALL);
     let path = format!("/v1/notes/{classic}");
     assert_eq!(vault.get(&agent, &path)["editable"], json!(false));
+    let why = vault.get(&agent, &path)["not_editable_because"].clone();
+    assert!(why.as_str().unwrap().contains("Convert to Folio note"));
     let append = json!({ "append": "more" });
     assert_eq!(
         reason(vault.patch(&agent, &classic, append.clone())),
@@ -331,6 +333,12 @@ fn only_folio_notes_in_folders_to_edit_take_text() {
         .unwrap();
     let folders = vault.get(&agent, "/v1/folders");
     assert_eq!(folders["folders"][0]["can_write"], json!(false));
+    let theirs = vault.get(&agent, &format!("/v1/notes/{note}"));
+    assert_eq!(theirs["editable"], json!(false));
+    assert!(theirs["not_editable_because"]
+        .as_str()
+        .unwrap()
+        .contains("view only"));
     for answer in [
         vault.patch(&agent, &note, append),
         vault.call(

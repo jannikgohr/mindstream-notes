@@ -78,10 +78,12 @@ The note's version history keeps the text as it was before.
 
 `title`, `tags` and `folder_id` change the rest. `tags` replaces all tags.
 
-Only notes with `editable` set to `true` take new text. Those are Markdown notes
+Only notes with `editable` set to `true` take new text, and reading one of the others
+says why in `not_editable_because`. The editable ones are Markdown notes
 for the Folio editor, as every note made through the API is. To let programs
-edit another Markdown note, choose **Convert to Folio note** in its menu in the
-app. Everything else, such as a drawing or a PDF, keeps its text, but its title, tags
+edit another Markdown note, turn on **Settings → Editor → Folio editor for new
+notes** in the app, then choose **Convert to Folio note** in the note's menu.
+Everything else, such as a drawing or a PDF, keeps its text, but its title, tags
 and folder can change. In a shared folder you can only view, nothing can be
 changed.
 

@@ -25,6 +25,7 @@ use crate::error::{AppError, AppResult};
 pub const REASON_PERMISSION: &str = "permission_missing";
 pub const REASON_READ_ONLY: &str = "read_only";
 pub const REASON_NOT_EDITABLE: &str = "not_editable";
+const VIEW_ONLY: &str = "the folder is shared with this account to view only";
 pub const REASON_STALE: &str = "stale_note";
 pub const REASON_TEXT_NOT_FOUND: &str = "text_not_found";
 pub const REASON_TEXT_REPEATED: &str = "text_repeated";
@@ -188,6 +189,9 @@ pub fn answer(
             let mut body = reach.summary(&note.summary);
             body["content"] = json!(note.body);
             body["revision"] = json!(note.revision);
+            if let Some((_, why)) = reach.text_is_fixed(&note.summary) {
+                body["not_editable_because"] = json!(why);
+            }
             Ok(Answer::read(body))
         }
         (&Method::PATCH, ["v1", "notes", id]) => {
@@ -347,16 +351,34 @@ impl Reach {
             "tags": note.tags,
             "created": note.created,
             "modified": note.modified,
-            "editable": note.folio && !self.read_only_spaces.contains(&note.space_id),
+            "editable": self.text_is_fixed(note).is_none(),
         })
+    }
+
+    /// The reason and the words for it if the note takes no new text.
+    fn text_is_fixed(&self, note: &NoteSummary) -> Option<(&'static str, &'static str)> {
+        if self.read_only_spaces.contains(&note.space_id) {
+            Some((REASON_READ_ONLY, VIEW_ONLY))
+        } else if note.folio {
+            None
+        } else if note.note_kind.is_markdown() {
+            Some((
+                REASON_NOT_EDITABLE,
+                "the note is kept for the classic editor. To let programs edit its text, its \
+                 owner turns on \"Folio editor for new notes\" in the app's settings and then \
+                 picks \"Convert to Folio note\" in the note's menu",
+            ))
+        } else {
+            Some((
+                REASON_NOT_EDITABLE,
+                "only the text of Markdown notes can be edited",
+            ))
+        }
     }
 
     fn writable(&self, space: &str) -> AppResult<()> {
         if self.read_only_spaces.contains(space) {
-            return refused(
-                REASON_READ_ONLY,
-                "the folder is shared with this account to view only",
-            );
+            return refused(REASON_READ_ONLY, VIEW_ONLY);
         }
         Ok(())
     }
@@ -569,16 +591,8 @@ fn change(
     let note = notes::load(conn, id)?;
     let (mut body, mut state) = (None, None);
     if change.content.is_some() || edits_text {
-        if !note.summary.folio {
-            return refused(
-                REASON_NOT_EDITABLE,
-                if note.summary.note_kind.is_markdown() {
-                    "the note is kept for the classic editor; \
-                     convert it to a Folio note in the app to edit it here"
-                } else {
-                    "only the text of Markdown notes can be edited"
-                },
-            );
+        if let Some((reason, why)) = reach.text_is_fixed(&note.summary) {
+            return refused(reason, why);
         }
         let text = match change.content {
             Some(text) => {
