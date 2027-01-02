@@ -608,9 +608,9 @@ fn a_pdf_is_added_found_and_read_with_its_marks() {
     let id = made.body["id"].as_str().unwrap().to_string();
     let path = format!("/v1/notes/{id}");
 
-    assert!(titles(&vault.get(&all, "/v1/search?q=fox")).is_empty());
-    assert_eq!(index(&vault.db, &all).unwrap(), 0);
-    assert_eq!(titles(&vault.get(&all, "/v1/search?q=fox")), ["Report"]);
+    let found = vault.get(&all, "/v1/search?q=fox");
+    assert_eq!(titles(&found), ["Report"]);
+    assert_eq!(found["not_searched_yet"], Value::Null);
 
     let read = vault.get(&all, &path);
     let plain = "Page 1\n\nThe quick brown fox\njumps over\n\nPage 2\n\nSecond page";

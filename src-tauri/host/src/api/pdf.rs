@@ -374,8 +374,8 @@ fn field_name(field: &Dict<'_>) -> Option<String> {
         let bytes = name.as_bytes();
         Some(match bytes.strip_prefix(&[0xfe, 0xff]) {
             Some(wide) => {
-                let units = wide.chunks_exact(2);
-                let units: Vec<_> = units.map(|u| u16::from_be_bytes([u[0], u[1]])).collect();
+                let (units, _) = wide.as_chunks();
+                let units: Vec<_> = units.iter().map(|unit| u16::from_be_bytes(*unit)).collect();
                 String::from_utf16_lossy(&units)
             }
             None => bytes.iter().map(|byte| char::from(*byte)).collect(),
