@@ -30,7 +30,7 @@ impl Device {
         let gate = Server::open(&open(&environment, "Gate")).await.unwrap();
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        tokio::spawn(gate.shared(port).listen(listener));
+        tokio::spawn(gate.door.clone().share_on(listener));
         Self {
             environment,
             port,
