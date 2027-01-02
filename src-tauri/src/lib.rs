@@ -89,7 +89,6 @@ mod update_recovery;
 mod update_windows;
 #[cfg(desktop)]
 mod vault_handoff;
-pub mod vault_jobs;
 #[cfg(desktop)]
 pub mod vault_runtime;
 mod vault_summary;
@@ -112,7 +111,9 @@ use tauri_plugin_window_state::{StateFlags, WindowExt};
 
 use crate::db::Db;
 
-pub use mindstream_host::{atomic_file, environment, file_lock, root_documents, storage_locks};
+pub use mindstream_host::{
+    atomic_file, environment, file_lock, root_documents, storage_locks, vault_jobs,
+};
 
 #[cfg(desktop)]
 const AUTOSTART_ARG: &str = "--mindstream-autostart";
@@ -826,9 +827,9 @@ pub fn run() {
                 sync::sync_now,
                 sync::collab_room::note_room_info,
                 sync::collab_room::note_room_ticket,
-                sync::scheduler::set_sync_schedule,
-                sync::scheduler::sync_on_return,
-                sync::scheduler::sync_on_leave,
+                sync::set_sync_schedule,
+                sync::sync_on_return,
+                sync::sync_on_leave,
                 // Sharing
                 sharing::list_incoming_shares,
                 sharing::accept_share,
@@ -996,7 +997,7 @@ pub fn run() {
         // Reap any long-lived plugin preview servers so they don't outlive the
         // app (e.g. a leftover `tinymist preview` holding a port).
         if matches!(event, tauri::RunEvent::Exit) {
-            vault_jobs::finish_saves(app);
+            db::finish_saves(app);
             if let Some(registry) =
                 app.try_state::<plugins::preview_service::PreviewServiceRegistry>()
             {

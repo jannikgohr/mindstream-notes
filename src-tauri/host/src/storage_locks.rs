@@ -121,11 +121,7 @@ impl VaultLock {
     /// process holds the vault. It stays an invalid argument at the IPC
     /// boundary; only startup tells it apart.
     pub fn is_busy_error(error: &AppError) -> bool {
-        matches!(error, AppError::InvalidArg(message) if Self::is_busy_message(message))
-    }
-
-    pub fn is_busy_message(message: &str) -> bool {
-        message.starts_with(BUSY)
+        matches!(error, AppError::InvalidArg(message) if message.starts_with(BUSY))
     }
 
     fn acquire_inner(directory: &Path, deleting: bool) -> AppResult<Option<Self>> {

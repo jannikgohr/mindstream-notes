@@ -33,7 +33,7 @@ async fn with_account<T: Send + 'static>(
             let account = auth::try_restore(&app)
                 .map_err(|e| format!("restore session: {e}"))?
                 .ok_or_else(|| "not signed in".to_string())?;
-            mindstream_host::session::check_server(&account).map_err(|e| e.to_string())?;
+            auth::account::check_server(&account).map_err(|e| e.to_string())?;
             let db = app.state::<Db>();
             task(&db, &account).map_err(|e| e.to_string())
         })

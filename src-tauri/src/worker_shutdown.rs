@@ -7,7 +7,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use uuid::Uuid;
 
-use crate::error::{AppError, AppResult, CommandResult};
+use crate::error::{window_error, AppError, AppResult, CommandResult};
 
 const CLOSE_EVENT: &str = "vault-worker-close";
 const CLOSE_PROTOCOL: u32 = 2;
@@ -682,7 +682,7 @@ pub(crate) fn queue_close(app: &AppHandle, request_id: Uuid) -> AppResult<()> {
         if let Ok(mut book) = state.book.lock() {
             book.fail_request(request_id);
         }
-        return Err(error.into());
+        return Err(window_error(error));
     }
     Ok(())
 }
@@ -712,7 +712,8 @@ pub(crate) fn cancel_close(app: &AppHandle, request_id: Uuid) -> AppResult<()> {
                 phase: "cancel",
                 reason: Some("recovery"),
             },
-        )?;
+        )
+        .map_err(window_error)?;
     }
     Ok(())
 }

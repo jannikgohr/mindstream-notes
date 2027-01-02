@@ -26,7 +26,7 @@ async fn space_to_manage(
     cm: &CollectionManager,
     collection_id: &str,
 ) -> AppResult<(String, Collection)> {
-    let Some(scope) = db.with_conn(|conn| collection_scope(conn, collection_id))? else {
+    let Some(scope) = db.with_conn(|conn| scope_to_change(conn, collection_id))? else {
         return Err(AppError::InvalidArg("this folder isn't shared".into()));
     };
     match open_space(cm, &scope).await? {

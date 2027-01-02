@@ -49,6 +49,7 @@ const SENTENCES: Record<string, UiKey> = {
   already_member: 'account.refusal.alreadyMember',
   too_many_links: 'account.refusal.tooManyLinks',
   key_changed: 'account.refusal.keyChanged',
+  inside_shared_folder: 'account.refusal.insideSharedFolder',
   // Limits of the plan that pays for a space. A sync that runs into one
   // has its own notice, see notifications/sync-status.ts. These are for
   // the dialogs: sharing a folder, inviting someone, accepting, joining.
