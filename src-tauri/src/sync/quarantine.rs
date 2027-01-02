@@ -13,7 +13,7 @@ use super::{catch_blocking_panic, scheduler};
 
 #[tauri::command]
 pub fn quarantine_list(db: tauri::State<'_, Db>) -> CommandResult<Vec<QuarantinedItem>> {
-    Ok(db.with_conn(|c| Ok(quarantine::list(c)?))?)
+    Ok(db.with_conn(quarantine::list)?)
 }
 
 /// Run `task` with the account, while no sync runs.

@@ -266,11 +266,11 @@ pub(super) fn session_identity(
     conn: &Connection,
     session: Option<&auth::SessionInfo>,
 ) -> AppResult<Option<AccountIdentity>> {
-    Ok(mindstream_storage_core::backup::read_account_identity(
+    mindstream_storage_core::backup::read_account_identity(
         conn,
         session.map(|s| s.server_url.clone()),
         session.map(|s| s.username.clone()),
-    )?)
+    )
 }
 
 #[cfg(test)]

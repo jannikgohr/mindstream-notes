@@ -205,7 +205,7 @@ fn delete_cascades_to_child_collections() {
 }
 
 fn scope_of(db: &Db, id: &str) -> Option<String> {
-    db.with_conn(|c| Ok(mindstream_storage_core::sharing::collection_scope(c, id)?))
+    db.with_conn(|c| mindstream_storage_core::sharing::collection_scope(c, id))
         .unwrap()
 }
 
