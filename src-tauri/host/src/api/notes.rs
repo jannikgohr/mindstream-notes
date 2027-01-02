@@ -695,8 +695,9 @@ fn add_image(
         .replace(['[', ']', '\\'], "");
     let markdown = format!("![{alt}](asset:mindstream/{image})");
     let (above, below) = note.body.split_at(at);
+    let above = above.trim_end_matches('\n');
     let change = Change {
-        content: Some(format!("{}\n\n{markdown}{below}", above.trim_end())),
+        content: Some(format!("{above}\n\n{markdown}{below}")),
         revision: Some(note.revision),
         ..Default::default()
     };
