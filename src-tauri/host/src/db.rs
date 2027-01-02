@@ -178,10 +178,7 @@ impl Db {
 
     /// A short read the user waits for, such as opening a note. It does not
     /// wait for a long write that holds the connection.
-    pub fn read<R, E: From<rusqlite::Error>>(
-        &self,
-        f: impl FnOnce(&Connection) -> Result<R, E>,
-    ) -> Result<R, E> {
+    pub fn read<R>(&self, f: impl FnOnce(&Connection) -> AppResult<R>) -> AppResult<R> {
         let Some(reader) = &self.reader else {
             return self.with_conn(f);
         };
@@ -192,9 +189,9 @@ impl Db {
     }
 
     /// Run a closure against the connection (read).
-    pub fn with_conn<F, R, E>(&self, f: F) -> Result<R, E>
+    pub fn with_conn<F, R>(&self, f: F) -> AppResult<R>
     where
-        F: FnOnce(&Connection) -> Result<R, E>,
+        F: FnOnce(&Connection) -> AppResult<R>,
     {
         let conn = self.conn.lock();
         f(&conn)
@@ -202,9 +199,9 @@ impl Db {
 
     /// Run a closure against the connection (write — borrowed mutably so
     /// transactions are possible).
-    pub fn with_conn_mut<F, R, E>(&self, f: F) -> Result<R, E>
+    pub fn with_conn_mut<F, R>(&self, f: F) -> AppResult<R>
     where
-        F: FnOnce(&mut Connection) -> Result<R, E>,
+        F: FnOnce(&mut Connection) -> AppResult<R>,
     {
         let mut conn = self.conn.lock();
         f(&mut conn)
@@ -272,7 +269,7 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(rules, 1);
-            Ok::<_, AppError>(())
+            Ok(())
         })
         .unwrap();
 
@@ -286,7 +283,7 @@ mod tests {
         let (dir, path) = temp_db();
         let cursors = |db: &Db| {
             db.with_conn(|c| {
-                Ok::<_, AppError>(c.query_row(
+                Ok(c.query_row(
                     "SELECT (SELECT stoken FROM account), (SELECT stoken FROM spaces
                       WHERE id = 'vault')",
                     [],
@@ -312,7 +309,7 @@ mod tests {
                     "UPDATE spaces SET stoken = 'st_vault' WHERE id = 'vault'",
                     [],
                 )?;
-                Ok::<_, AppError>(())
+                Ok(())
             })
             .unwrap();
         }
@@ -352,7 +349,7 @@ mod tests {
         let (dir, path) = temp_db();
         let db = Db::open(&path).unwrap();
         let folders = |conn: &Connection| {
-            Ok::<_, AppError>(conn.query_row("SELECT COUNT(*) FROM collections", [], |r| {
+            Ok(conn.query_row("SELECT COUNT(*) FROM collections", [], |r| {
                 r.get::<_, i64>(0)
             })?)
         };
@@ -370,13 +367,11 @@ mod tests {
             assert_eq!(db.read(folders)?, before + 1);
             assert_eq!(folders(&db.open_reader()?)?, before + 1);
             tx.commit()?;
-            Ok::<_, AppError>(())
+            Ok(())
         })
         .unwrap();
         assert_eq!(db.read(folders).unwrap(), before + 2);
-        assert!(db
-            .read(|conn| Ok::<_, AppError>(add(conn, "third")?))
-            .is_err());
+        assert!(db.read(|conn| Ok(add(conn, "third")?)).is_err());
         drop(db);
         assert_eq!(files(&dir), ["mindstream.db"], "the WAL was folded in");
         std::fs::remove_dir_all(&dir).ok();
@@ -430,7 +425,7 @@ mod tests {
             assert_eq!(lineage(c)?, Lineage::Current);
             let notes: i64 = c.query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0))?;
             assert_eq!(notes, 0);
-            Ok::<_, AppError>(())
+            Ok(())
         })
         .unwrap();
         drop(db);

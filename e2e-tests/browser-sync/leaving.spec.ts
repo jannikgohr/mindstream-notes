@@ -19,8 +19,15 @@ import {
 
 const COPY = 'Plan (unsynced, from Team)';
 
-/** Sign in, open the shared note and write in it, without a sync after. */
-async function writeInSharedNote(page: Page, username: string, text: string) {
+/** Sign in, open the shared note and write at its `place`, without a sync
+ *  after. The pages edit the note live, so two that write at the same place
+ *  can put their words inside each other's. */
+async function writeInSharedNote(
+  page: Page,
+  username: string,
+  place: 'Home' | 'End',
+  text: string
+) {
   await observeStorage(page);
   await openApp(page);
   const settings = await signIn(page, username);
@@ -35,7 +42,7 @@ async function writeInSharedNote(page: Page, username: string, text: string) {
     .click();
   const editor = page.locator('.ProseMirror').first();
   await expect(editor).toContainText('Written by the owner.');
-  await editor.press('End');
+  await editor.press(place);
   await editor.pressSequentially(text);
 }
 
@@ -52,6 +59,8 @@ test('leaving asks about unsynced changes, and the other device keeps its own in
   page: leaving,
   baseURL
 }) => {
+  // It takes over a minute and a half in Firefox, and CI can be slower.
+  test.setTimeout(240_000);
   const server = `${baseURL}/`;
   const owner = new NativeDevice(server, newUsername('owner'));
   const member = new NativeDevice(server, newUsername('member'));
@@ -65,8 +74,13 @@ test('leaving asks about unsynced changes, and the other device keeps its own in
   member.accept();
 
   const other = await (await browser.newContext()).newPage();
-  await writeInSharedNote(other, member.username, ' From the other device.');
-  await writeInSharedNote(leaving, member.username, ' From here.');
+  await writeInSharedNote(
+    other,
+    member.username,
+    'Home',
+    'From the other device. '
+  );
+  await writeInSharedNote(leaving, member.username, 'End', ' From here.');
 
   // The server takes no notes for now.
   await leaving.route(/\/item\/(transaction|batch)\//, (route) =>

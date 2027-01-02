@@ -8,14 +8,12 @@ use mindstream_host::error::{AppError, AppResult};
 use serde_json::{json, Value};
 
 use crate::args::{FolderCommand, NoteCommand, Text, Within};
-use crate::{print, prompt, Vault};
+use crate::{print, prompt, Answer, Vault};
 
 pub enum Api {
     Token(Client),
     Owner(Vault),
 }
-
-type Answer = (Value, fn(&Value) -> String);
 
 impl Api {
     /// With the token in the environment, if there is one.

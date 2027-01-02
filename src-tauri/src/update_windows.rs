@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
-use crate::error::{AppError, AppResult};
+use crate::error::{window_error, AppError, AppResult};
 use crate::update_recovery::{Vault, Window};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -37,7 +37,7 @@ pub(crate) fn snapshot(app: &AppHandle) -> AppResult<Vec<Window>> {
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
     let handle = app.clone();
     app.run_on_main_thread(move || {
-        let result = (|| -> AppResult<Vec<Window>> {
+        let result = (|| -> Result<Vec<Window>, Box<dyn std::error::Error>> {
             let mut windows = Vec::new();
             for (label, window) in handle.webview_windows() {
                 if label != "main" && !label.starts_with("note_") {
@@ -71,8 +71,9 @@ pub(crate) fn snapshot(app: &AppHandle) -> AppResult<Vec<Window>> {
             windows.sort_by(|a, b| a.label.cmp(&b.label));
             Ok(windows)
         })();
-        let _ = sender.send(result);
-    })?;
+        let _ = sender.send(result.map_err(window_error));
+    })
+    .map_err(window_error)?;
     receiver
         .recv_timeout(Duration::from_secs(5))
         .map_err(|_| invalid())?
@@ -187,15 +188,19 @@ fn settle_visible_positions(app: &AppHandle, vault: &Vault) -> AppResult<()> {
             continue;
         };
         loop {
-            let size = window.inner_size()?;
-            if (window.is_visible()? && size.width == saved.width && size.height == saved.height)
+            let size = window.inner_size().map_err(window_error)?;
+            if (window.is_visible().map_err(window_error)?
+                && size.width == saved.width
+                && size.height == saved.height)
                 || Instant::now() >= deadline
             {
                 break;
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        window.set_position(tauri::PhysicalPosition::new(saved.x, saved.y))?;
+        window
+            .set_position(tauri::PhysicalPosition::new(saved.x, saved.y))
+            .map_err(window_error)?;
     }
     Ok(())
 }
@@ -205,7 +210,7 @@ fn restore(app: &AppHandle, vault: &Vault) -> AppResult<()> {
     let handle = app.clone();
     let windows = vault.windows.clone();
     app.run_on_main_thread(move || {
-        let result = (|| -> AppResult<()> {
+        let result = (|| -> Result<(), Box<dyn std::error::Error>> {
             for saved in windows {
                 let window = if let Some(window) = handle.get_webview_window(&saved.label) {
                     window
@@ -297,8 +302,9 @@ fn restore(app: &AppHandle, vault: &Vault) -> AppResult<()> {
             crate::webview_memory::sync_to_visibility(&handle);
             Ok(())
         })();
-        let _ = sender.send(result);
-    })?;
+        let _ = sender.send(result.map_err(window_error));
+    })
+    .map_err(window_error)?;
     receiver
         .recv_timeout(Duration::from_secs(30))
         .map_err(|_| invalid())?

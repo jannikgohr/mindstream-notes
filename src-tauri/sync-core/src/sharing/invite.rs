@@ -44,7 +44,7 @@ pub async fn invite_collection(
         ));
     }
 
-    let existing_scope = db.with_conn(|conn| collection_scope(conn, &collection_id))?;
+    let existing_scope = db.with_conn(|conn| scope_to_change(conn, &collection_id))?;
 
     let invitations = account
         .invitation_manager()

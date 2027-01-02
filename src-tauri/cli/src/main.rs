@@ -11,7 +11,6 @@ mod serve;
 
 use std::path::Path;
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Parser;
 use mindstream_host::admin::{self, Request, SignIn};
@@ -25,6 +24,7 @@ use mindstream_host::session::{SessionStore, REASON_NO_KEYSTORE};
 use mindstream_host::settings_schema;
 use mindstream_host::storage_locks::VaultLock;
 use mindstream_host::vault::OpenVault;
+use mindstream_storage_core::time::now_ms;
 use serde_json::{json, Value};
 
 use notes::Api;
@@ -107,61 +107,63 @@ impl Vault {
     }
 }
 
+/// What a command has to say, as data and as the way to put it in words.
+/// `null` is nothing.
+type Answer = (Value, fn(&Value) -> String);
+
 async fn run(cli: Cli) -> AppResult<()> {
     let json = cli.json();
-    let show = |value: Value, text: fn(&Value) -> String| {
-        let text = if json {
-            serde_json::to_string_pretty(&value).unwrap_or_default()
-        } else {
-            text(&value)
-        };
-        if !text.is_empty() {
-            println!("{text}");
-        }
+    let (answer, text) = carry_out(cli).await?;
+    let text = match (&answer, json) {
+        (Value::Null, _) => return Ok(()),
+        (_, true) => format!("{answer:#}"),
+        (_, false) => text(&answer),
     };
-    if matches!(
-        cli.command,
-        Command::Notes(_) | Command::Note { .. } | Command::Folder { .. }
-    ) {
-        if let Some(api) = Api::by_token()? {
-            let (answer, text) = notes(&api, cli.command).await?;
-            show(answer, text);
-            return Ok(());
-        }
+    if !text.is_empty() {
+        println!("{text}");
     }
-    let data = dirs::data_dir()
-        .ok_or_else(|| AppError::NotFound("this system names no place for app data".into()))?;
-    let environment = Environment::resolve(data.join(IDENTIFIER))?;
-    if let Command::Vault { command } = cli.command {
-        show(vaults(&environment, command)?, print::vaults);
-        return Ok(());
-    }
+    Ok(())
+}
 
-    let index = profiles::prepare_coordinator_index(&environment.root)?;
-    let profile = choose(&index, cli.vault.as_deref())?;
-    let open = || Vault::reach(&environment, &profile.id);
-    match cli.command {
-        Command::Vault { .. } => unreachable!("handled above"),
-        command @ (Command::Notes(_) | Command::Note { .. } | Command::Folder { .. }) => {
-            let (answer, text) = notes(&Api::Owner(open()?), command).await?;
-            show(answer, text);
-        }
+async fn carry_out(cli: Cli) -> AppResult<Answer> {
+    let chosen = || -> AppResult<(Environment, Profile)> {
+        let environment = environment()?;
+        let index = profiles::prepare_coordinator_index(&environment.root)?;
+        let profile = choose(&index, cli.vault.as_deref())?.clone();
+        Ok((environment, profile))
+    };
+    let open = || -> AppResult<(Profile, Vault)> {
+        let (environment, profile) = chosen()?;
+        let vault = Vault::reach(&environment, &profile.id)?;
+        Ok((profile, vault))
+    };
+    let ask = async |request| open()?.1.run(request).await;
+    let api = || match Api::by_token()? {
+        Some(api) => Ok(api),
+        None => open().map(|(_, vault)| Api::Owner(vault)),
+    };
+    Ok(match cli.command {
+        Command::Notes(command) | Command::Note { command } => api()?.notes(command).await?,
+        Command::Folder { command } => api()?.folders(command).await?,
+        Command::Vault { command } => (vaults(&environment()?, command)?, print::vaults),
         Command::Serve { no_api, port } => {
+            let (environment, profile) = chosen()?;
             let vault = OpenVault::open(&environment, &profile.id)?;
             let api = (!no_api).then_some(Options { always: true, port });
-            serve::run(vault, &profile.name, api).await?
+            serve::run(vault, &profile.name, api).await?;
+            (Value::Null, print::plain)
         }
         Command::Status => {
-            let mut status = open()?.run(Request::Status).await?;
+            let (profile, vault) = open()?;
+            let mut status = vault.run(Request::Status).await?;
             status["vault"] = json!({ "id": profile.id, "name": profile.name });
-            show(status, print::status);
+            (status, print::status)
         }
         Command::Login { account } => {
-            let vault = open()?;
+            let (_, vault) = open()?;
             let mut form = sign_in(account)?;
             form.password = prompt::password("Password: ")?;
-            let signed_in = vault.run(Request::SignIn(copy(&form))).await;
-            let signed_in = match signed_in {
+            let signed_in = match vault.run(Request::SignIn(form.clone())).await {
                 Err(AppError::ServerRefused { reason, .. })
                     if reason == etebase::refusal::CODE_REQUIRED && prompt::possible() =>
                 {
@@ -170,14 +172,14 @@ async fn run(cli: Cli) -> AppResult<()> {
                 }
                 other => other,
             };
-            show(signed_in?, print::signed_in);
+            (signed_in?, print::signed_in)
         }
         Command::Signup {
             account,
             email,
             signup_code,
         } => {
-            let vault = open()?;
+            let (_, vault) = open()?;
             let mut account = sign_in(account)?;
             account.password = prompt::new_password()?;
             let request = Request::SignUp {
@@ -185,34 +187,30 @@ async fn run(cli: Cli) -> AppResult<()> {
                 email,
                 signup_code,
             };
-            show(vault.run(request).await?, print::signed_in);
+            (vault.run(request).await?, print::signed_in)
         }
-        Command::Logout => {
-            open()?.run(Request::SignOut).await?;
-        }
-        Command::Sync => show(open()?.run(Request::Sync).await?, print::synced),
-        Command::Share { command } => {
-            let vault = open()?;
-            match command {
-                ShareCommand::List => show(vault.run(Request::Shares).await?, print::shares),
-                ShareCommand::Accept {
+        Command::Logout => (ask(Request::SignOut).await?, print::plain),
+        Command::Sync => (ask(Request::Sync).await?, print::synced),
+        Command::Share { command } => match command {
+            ShareCommand::List => (ask(Request::Shares).await?, print::shares),
+            ShareCommand::Accept {
+                id,
+                trust_changed_key,
+            } => {
+                let (_, vault) = open()?;
+                let request = Request::AcceptShare {
                     id,
                     trust_changed_key,
-                } => {
-                    let request = Request::AcceptShare {
-                        id,
-                        trust_changed_key,
-                    };
-                    vault.run(request).await?;
-                    show(vault.run(Request::Sync).await?, print::synced);
-                }
-                ShareCommand::Decline { id } => {
-                    vault.run(Request::DeclineShare { id }).await?;
-                }
+                };
+                vault.run(request).await?;
+                (vault.run(Request::Sync).await?, print::synced)
             }
-        }
+            ShareCommand::Decline { id } => {
+                (ask(Request::DeclineShare { id }).await?, print::plain)
+            }
+        },
         Command::Token { command } => match command {
-            TokenCommand::List => show(tokens(&environment.root)?, print::tokens),
+            TokenCommand::List => (tokens(&environment()?.root)?, print::tokens),
             TokenCommand::Create {
                 name,
                 folders,
@@ -225,58 +223,51 @@ async fn run(cli: Cli) -> AppResult<()> {
                     Allow::Write => Permission::Write,
                     Allow::Trash => Permission::Trash,
                 };
-                let until = |time| SystemTime::now() + time;
-                let since_epoch = |time: SystemTime| time.duration_since(UNIX_EPOCH).ok();
                 let request = Request::CreateToken {
                     name,
                     folders: (!whole_vault).then_some(folders),
                     permissions: allow.iter().map(permission).collect(),
-                    expires: expires
-                        .0
-                        .map(until)
-                        .and_then(since_epoch)
-                        .map(|time| time.as_millis() as i64),
+                    expires: expires.0.map(|time| now_ms() + time.as_millis() as i64),
                 };
-                let mut made = open()?.run(request).await?;
+                let (profile, vault) = open()?;
+                let mut made = vault.run(request).await?;
                 made["token"]["vault"] = json!(profile.name);
-                show(made, print::new_token);
+                (made, print::new_token)
             }
-            TokenCommand::Revoke { id } => api_tokens::revoke(&environment.root, &id)?,
+            TokenCommand::Revoke { id } => {
+                api_tokens::revoke(&environment()?.root, &id)?;
+                (Value::Null, print::plain)
+            }
         },
         Command::Settings { command } => {
-            let vault = open()?;
-            let request = match &command {
-                SettingsCommand::List | SettingsCommand::Get { .. } => Request::Settings,
-                SettingsCommand::Set { id, value } => Request::Set {
-                    id: id.clone(),
-                    value: Some(settings_schema::find(id)?.parse(value)?),
-                },
-                SettingsCommand::Unset { id } => Request::Set {
-                    id: id.clone(),
-                    value: None,
-                },
-            };
-            let mut settings = vault.run(request).await?;
-            match command {
-                SettingsCommand::List => show(settings, print::settings),
-                SettingsCommand::Get { id }
-                | SettingsCommand::Set { id, .. }
-                | SettingsCommand::Unset { id } => {
-                    settings_schema::find(&id)?;
-                    show(settings[&id].take(), print::plain);
+            let (id, change) = match command {
+                SettingsCommand::List => {
+                    return Ok((ask(Request::Settings).await?, print::settings))
                 }
-            }
+                SettingsCommand::Get { id } => (id, None),
+                SettingsCommand::Set { id, value } => {
+                    let value = settings_schema::find(&id)?.parse(&value)?;
+                    (id, Some(Some(value)))
+                }
+                SettingsCommand::Unset { id } => (id, Some(None)),
+            };
+            settings_schema::find(&id)?;
+            let request = match change {
+                Some(value) => Request::Set {
+                    id: id.clone(),
+                    value,
+                },
+                None => Request::Settings,
+            };
+            (ask(request).await?[&id].take(), print::plain)
         }
-    }
-    Ok(())
+    })
 }
 
-async fn notes(api: &Api, command: Command) -> AppResult<(Value, fn(&Value) -> String)> {
-    match command {
-        Command::Notes(command) | Command::Note { command } => api.notes(command).await,
-        Command::Folder { command } => api.folders(command).await,
-        _ => unreachable!("not about notes"),
-    }
+fn environment() -> AppResult<Environment> {
+    let data = dirs::data_dir()
+        .ok_or_else(|| AppError::NotFound("this system names no place for app data".into()))?;
+    Environment::resolve(data.join(IDENTIFIER))
 }
 
 /// The tokens of every vault, each with its vault's name.
@@ -332,7 +323,8 @@ fn vaults(environment: &Environment, command: VaultCommand) -> AppResult<Value> 
             }
             let directory = profiles::profile_dir(root, &profile.id);
             let store = SessionStore::new(&directory, &profile.id, &environment.credential_service);
-            let key = store.key();
+            // The session file says where the key is, and goes with the vault.
+            let key = store.key_store();
             profiles::delete(root, &profile.id, &index.active)?;
             if let Ok(key) = key {
                 key.delete();
@@ -351,17 +343,6 @@ fn sign_in(account: Account) -> AppResult<SignIn> {
         code: account.code,
         key_file: account.key_file.map(std::path::absolute).transpose()?,
     })
-}
-
-/// A sign-in that is asked for a code is made again with one.
-fn copy(form: &SignIn) -> SignIn {
-    SignIn {
-        server_url: form.server_url.clone(),
-        username: form.username.clone(),
-        password: form.password.clone(),
-        code: form.code.clone(),
-        key_file: form.key_file.clone(),
-    }
 }
 
 #[cfg(test)]
