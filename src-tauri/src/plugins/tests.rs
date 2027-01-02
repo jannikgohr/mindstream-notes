@@ -657,7 +657,7 @@ fn a_plugin_keeps_data_on_a_note_until_it_is_removed_on_purpose() {
         report
     };
     let stored = || {
-        db.with_conn(|c| Ok(plugin_data::subject(c, "com.a.wasm", &note)?))
+        db.with_conn(|c| plugin_data::subject(c, "com.a.wasm", &note))
             .unwrap()
             .unwrap()
             .entries
@@ -675,17 +675,15 @@ fn a_plugin_keeps_data_on_a_note_until_it_is_removed_on_purpose() {
         remove(c, "com.a.wasm")
     })
     .unwrap();
-    let carried = db
-        .with_conn(|c| Ok(plugin_data::carried(c, &note)?))
-        .unwrap();
+    let carried = db.with_conn(|c| plugin_data::carried(c, &note)).unwrap();
     assert_eq!(carried.len(), 1);
     assert_eq!(carried[0].plugin_id, "com.a.wasm");
 
-    db.with_conn_mut(|c| Ok(plugin_data::remove(c, &note, "com.a.wasm")?))
+    db.with_conn_mut(|c| plugin_data::remove(c, &note, "com.a.wasm"))
         .unwrap();
     assert!(stored().is_empty());
     assert!(db
-        .with_conn(|c| Ok(plugin_data::carried(c, &note)?))
+        .with_conn(|c| plugin_data::carried(c, &note))
         .unwrap()
         .is_empty());
     std::fs::remove_dir_all(&dir).ok();

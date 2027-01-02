@@ -1,56 +1,13 @@
 //! Tauri adapters for shared attachment storage.
 use crate::db::Db;
-use crate::error::{AppResult, CommandResult};
+use crate::error::CommandResult;
 use crate::notes::Note;
 pub use mindstream_storage_core::assets::*;
-use rusqlite::Connection;
-use std::collections::HashMap;
 pub mod binary;
 #[cfg(test)]
-use crate::error::AppError;
+use crate::error::{AppError, AppResult};
 #[cfg(test)]
-use rusqlite::params;
-pub fn import_ink_pdf_note_inner(conn: &Connection, input: ImportInkPdfNote) -> AppResult<Note> {
-    mindstream_storage_core::assets::import_ink_pdf_note_inner(conn, input).map_err(Into::into)
-}
-
-pub fn store_deduped(
-    conn: &Connection,
-    note_id: &str,
-    mime_type: &str,
-    bytes: &[u8],
-) -> AppResult<StoredAsset> {
-    mindstream_storage_core::assets::store_deduped(conn, note_id, mime_type, bytes)
-        .map_err(Into::into)
-}
-
-pub fn upload(conn: &Connection, input: UploadAsset) -> AppResult<Asset> {
-    mindstream_storage_core::assets::upload(conn, input).map_err(Into::into)
-}
-
-pub fn upload_with_id(conn: &Connection, id: String, input: UploadAsset) -> AppResult<Asset> {
-    mindstream_storage_core::assets::upload_with_id(conn, id, input).map_err(Into::into)
-}
-
-pub fn add_ref(conn: &Connection, asset_id: &str, note_id: &str) -> AppResult<()> {
-    mindstream_storage_core::assets::add_ref(conn, asset_id, note_id).map_err(Into::into)
-}
-
-pub fn register_body_refs(conn: &Connection, note_id: &str, body: &str) -> AppResult<()> {
-    mindstream_storage_core::assets::register_body_refs(conn, note_id, body).map_err(Into::into)
-}
-
-pub fn release_note_assets(conn: &Connection, note_id: &str) -> AppResult<usize> {
-    mindstream_storage_core::assets::release_note_assets(conn, note_id).map_err(Into::into)
-}
-
-pub fn import_pdf_note_inner(conn: &Connection, input: ImportPdfNote) -> AppResult<Note> {
-    mindstream_storage_core::assets::import_pdf_note_inner(conn, input).map_err(Into::into)
-}
-
-pub fn load_for_note(conn: &Connection, note_id: &str, id: &str) -> AppResult<Asset> {
-    mindstream_storage_core::assets::load_for_note(conn, note_id, id).map_err(Into::into)
-}
+use rusqlite::{params, Connection};
 
 /// The attachment `id` of the one space that has it, for a test.
 #[cfg(test)]
@@ -60,32 +17,7 @@ pub fn load_only_for_tests(conn: &Connection, id: &str) -> AppResult<Asset> {
         params![id],
         |r| r.get(0),
     )?;
-    mindstream_storage_core::assets::load(conn, &space, id).map_err(Into::into)
-}
-
-pub fn load_summary_for_note(
-    conn: &Connection,
-    note_id: &str,
-    id: &str,
-) -> AppResult<AssetSummary> {
-    mindstream_storage_core::assets::load_summary_for_note(conn, note_id, id).map_err(Into::into)
-}
-
-pub fn asset_reference_counts(
-    conn: &Connection,
-    note_id: &str,
-) -> AppResult<HashMap<String, usize>> {
-    mindstream_storage_core::assets::asset_reference_counts(conn, note_id).map_err(Into::into)
-}
-
-pub fn purge_unreferenced_markdown_assets(conn: &Connection, note_id: &str) -> AppResult<usize> {
-    mindstream_storage_core::assets::purge_unreferenced_markdown_assets(conn, note_id)
-        .map_err(Into::into)
-}
-
-pub fn sweep_unreferenced_markdown_assets_inner(conn: &Connection) -> AppResult<usize> {
-    mindstream_storage_core::assets::sweep_unreferenced_markdown_assets_inner(conn)
-        .map_err(Into::into)
+    mindstream_storage_core::assets::load(conn, &space, id)
 }
 
 #[tauri::command]
@@ -135,7 +67,6 @@ pub async fn bring_inserted_assets<R: tauri::Runtime>(
                 &source_note_id,
                 &text,
             )
-            .map_err(Into::into)
         })
     })
     .await

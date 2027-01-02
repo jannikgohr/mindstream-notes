@@ -727,7 +727,7 @@ fn an_import_on_disk_leaves_the_app_connection_free_while_it_runs() {
         // reads the vault as it was, and a write fails at once.
         assert_eq!(note_count(&db), before);
         let found = db
-            .with_conn(|c| Ok(search::search(c, "quokka", &Default::default())?))
+            .with_conn(|c| search::search(c, "quokka", &Default::default()))
             .unwrap();
         assert_eq!(found.len(), 1);
         let write = db
