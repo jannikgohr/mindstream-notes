@@ -4226,7 +4226,7 @@ dependencies = [
 
 [[package]]
 name = "mindstream-cli"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "clap",
  "dirs 6.0.0",
@@ -4279,7 +4279,7 @@ dependencies = [
 
 [[package]]
 name = "mindstream-notes"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "android_logger 0.14.1",
  "base64 0.22.1",
