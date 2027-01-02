@@ -22,7 +22,7 @@ exclude = ["vendor/sqlite-wasm-vfs"]
 default-members = [".", "plugin-runtime", "storage-core", "sync-core", "host", "ink"]
 
 [workspace.package]
-version = "0.5.2"
+version = "0.5.3"
 
 [patch.crates-io]
 # Keep the compatible 0.2 ABI and repair single-connection hot-journal recovery.
