@@ -6,6 +6,7 @@
 
 pub mod client;
 pub mod endpoint;
+pub mod mcp;
 pub mod notes;
 
 use std::path::Path;
@@ -29,6 +30,7 @@ use crate::profiles;
 use crate::sync::{Directories, News, Vault};
 use crate::ui_settings::{self, API_SETTINGS};
 
+use client::Client;
 use notes::Call;
 
 pub const DEFAULT_PORT: u16 = 3736;
@@ -136,8 +138,8 @@ struct Door<V> {
     /// Gone once serving has stopped. A connection that stays open outlives
     /// the server it came to.
     open: Weak<()>,
-    /// The port is the one for the tokens of all vaults.
-    shared: bool,
+    /// The port, if it is the one for the tokens of all vaults.
+    shared: Option<u16>,
 }
 
 /// The vault's own port, and its record for the other programs of this device.
@@ -162,7 +164,7 @@ impl<V: Vault> Server<V> {
                     secret_hash: Sha256::digest(&published.endpoint.secret).into(),
                 }),
                 open: Arc::downgrade(&open),
-                shared: false,
+                shared: None,
             },
             listener,
             _open: open,
@@ -200,7 +202,7 @@ impl<V: Vault> Door<V> {
         let at = listener.local_addr()?;
         log::info!("[api] listening on http://{at}");
         let shared = Door {
-            shared: true,
+            shared: Some(at.port()),
             ..self
         };
         shared.listen(listener).await
@@ -225,16 +227,22 @@ impl<V: Vault> Door<V> {
             return Err(unavailable("the local API was turned off"));
         }
         from_this_machine(headers)?;
-        if self.shared && uri.path() == "/" {
+        if self.shared.is_some() && uri.path() == "/" {
             return Ok(Json(greeting()).into_response());
-        }
-        if self.shared && !uri.path().starts_with("/v1") {
-            return Err(AppError::NotFound(format!("there is no {}", uri.path())));
         }
         let secret = bearer(headers)?;
         let body = read_body(body)?;
-        if !self.shared && uri.path() == "/admin" {
-            return self.served.admin(secret, &body).await;
+        match (uri.path(), self.shared) {
+            ("/admin", None) => return self.served.admin(secret, &body).await,
+            (mcp::PATH, Some(port)) => {
+                find_token(&self.served.at.root, secret).await?;
+                let client = Client::new(port, secret.into());
+                return Ok(mcp::receive(client, &method, headers, &body).await);
+            }
+            (path, Some(_)) if !path.starts_with("/v1") => {
+                return Err(AppError::NotFound(format!("there is no {path}")));
+            }
+            _ => {}
         }
         self.call(secret, Call { method, uri, body }).await
     }
@@ -246,7 +254,7 @@ impl<V: Vault> Door<V> {
             let (status, body) = answer(&self.served.vault, token, call).await?;
             return Ok((status, Json(body)).into_response());
         }
-        if !self.shared {
+        if self.shared.is_none() {
             return Err(no_token());
         }
         hand_on(&at.root, &token, secret, call).await

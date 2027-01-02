@@ -56,7 +56,11 @@ fn programs_use_a_served_vault_and_so_do_the_commands() {
         .refusal(&[&create[..], &["--folder", "Inbox"]].concat())
         .contains("no folder \"Inbox\""));
     let all = device.json(&[&create[..], &["--whole-vault", "--expires", "1d"]].concat());
+    let server = &all["mcp_entry"]["mcpServers"]["mindstream"];
+    assert_eq!(server["url"], json!("http://127.0.0.1:3736/mcp"));
     let all = all["secret"].as_str().unwrap().to_string();
+    let bearer = json!(format!("Bearer {all}"));
+    assert_eq!(server["headers"]["Authorization"], bearer);
 
     let new = |parent: Value, name: &str| {
         let body = json!({ "name": name, "parent_id": parent });
@@ -191,4 +195,93 @@ fn a_token_in_the_environment_limits_the_note_commands() {
     assert!(run(&["read", "Secret"]).1.contains("there is no note"));
     let (deleted, why) = run(&["delete", "Ours/draft"]);
     assert!(!deleted && why.contains("permission_missing"), "{why}");
+}
+
+#[test]
+fn an_agent_works_with_notes_through_its_tools() {
+    let device = Device::new();
+    device.json(&["vault", "list"]);
+    let serving = device.serve();
+    let create = ["token", "create", "Agent", "--whole-vault", "--allow"];
+    let token = |allow: &str| {
+        let made = device.json(&[&create[..], &[allow]].concat());
+        made["secret"].as_str().unwrap().to_string()
+    };
+    let mut agent = device.mcp(&serving, &token("read,write"));
+
+    let opening = json!({ "protocolVersion": "2025-06-18", "capabilities": {} });
+    let opened = agent.ask("initialize", opening);
+    assert_eq!(opened["result"]["protocolVersion"], json!("2025-06-18"));
+    agent.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+    assert_eq!(agent.ask("ping", json!({}))["result"], json!({}));
+    let names = |answer: &Value| -> Vec<String> {
+        let tools = answer["result"]["tools"].as_array().unwrap().iter();
+        tools.map(|t| t["name"].as_str().unwrap().into()).collect()
+    };
+    let listed = names(&agent.ask("tools/list", json!({})));
+    assert!(listed.contains(&"edit_note".to_string()));
+    assert!(!listed.contains(&"delete_note".to_string()));
+
+    let parse = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+    let made = agent.tool("create_folder", json!({ "name": "Ideas" }));
+    let folder = parse(&made.unwrap()[0])["id"].clone();
+    let note = json!({ "title": "Garden", "content": "Say \"hi\".", "folder_id": folder });
+    let id = parse(&agent.tool("create_note", note).unwrap()[0])["id"].clone();
+    let change = json!({ "id": id, "edits": [{ "old_str": "\"hi\"", "new_str": "hello" }] });
+    agent.tool("edit_note", change.clone()).unwrap();
+    let read = agent.tool("read_note", json!({ "id": id })).unwrap();
+    assert_eq!(parse(&read[0])["title"], json!("Garden"));
+    assert_eq!(read[1].trim_end(), "Say hello.");
+    let again = agent.tool("edit_note", change).unwrap_err();
+    assert!(again.starts_with("text_not_found: "), "{again}");
+    let more = json!({ "id": id, "content": "And more." });
+    agent.tool("append_to_note", more).unwrap();
+    let read = agent.tool("read_note", json!({ "id": id })).unwrap();
+    assert_eq!(read[1].trim_end(), "Say hello.\n\nAnd more.");
+    let other = agent
+        .tool("create_folder", json!({ "name": "Old" }))
+        .unwrap();
+    let other = parse(&other[0])["id"].clone();
+    for to in [&other, &folder] {
+        let moved = json!({ "id": id, "folder_id": to });
+        let moved = agent.tool("move_note", moved).unwrap();
+        assert_eq!(parse(&moved[0])["folder_id"], *to);
+    }
+    let guessed = json!({ "id": id, "text": "x" });
+    let guessed = agent.tool("edit_note", guessed).unwrap_err();
+    assert!(guessed.contains("unknown field `text`"), "{guessed}");
+    let search = json!({ "query": "hello", "folder_id": folder, "tag": null });
+    let found = agent.tool("search_notes", search).unwrap();
+    assert_eq!(parse(&found[0])["notes"][0]["id"], id);
+    let refused = agent.tool("delete_note", json!({ "id": id })).unwrap_err();
+    assert!(refused.starts_with("permission_missing: "), "{refused}");
+
+    // A client that opens nothing and says with each request what it speaks.
+    let mut modern = device.mcp(&serving, &token("read"));
+    let meta = |version: &str| {
+        json!({
+            "io.modelcontextprotocol/protocolVersion": version,
+            "io.modelcontextprotocol/clientCapabilities": {},
+        })
+    };
+    let known = json!({ "_meta": meta("2026-07-28") });
+    let found = modern.ask("server/discover", known.clone());
+    assert_eq!(found["result"]["supportedVersions"][0], json!("2026-07-28"));
+    let list = modern.ask("tools/list", known.clone());
+    assert_eq!(list["result"]["resultType"], json!("complete"));
+    assert_eq!(
+        names(&list),
+        ["list_folders", "list_notes", "search_notes", "read_note"]
+    );
+    let later = modern.ask("tools/list", json!({ "_meta": meta("2099-01-01") }));
+    assert_eq!(later["error"]["code"], json!(-32022));
+    let gone = modern.ask("ping", known);
+    assert_eq!(gone["error"]["code"], json!(-32601));
+    modern.send("not JSON");
+    assert_eq!(modern.answer()["error"]["code"], json!(-32700));
+    modern.close();
+
+    drop(serving);
+    let silent = agent.tool("list_notes", json!({})).unwrap_err();
+    assert!(silent.contains("mindstream serve"), "{silent}");
 }

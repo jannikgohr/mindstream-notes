@@ -224,7 +224,10 @@ strings, converted in the row mappers (`storage-core/src/time.rs`).
   port in the settings. Whichever serving process gets it passes calls for
   another vault on to the process that has that one open. When it ends, another
   one takes the port. A new route belongs in the table in `answer()` and has to
-  go through `Reach`, which knows the folders of a token.
+  go through `Reach`, which knows the folders of a token. The tools for AI
+  agents (`api/mcp.rs`) are a client of this API like any other. They are at
+  `/mcp` on the same port, and `mindstream mcp` has them on standard input and
+  output.
 - **Search.** Free-text matcher in `storage-core/src/search.rs`: AND token
   semantics, score `+10` per title hit / `+1` per body hit, with snippet +
   highlight ranges. [`api/search-matcher.ts`](../../src/lib/api/search-matcher.ts)

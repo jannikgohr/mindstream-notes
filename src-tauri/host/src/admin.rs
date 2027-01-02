@@ -189,7 +189,19 @@ pub async fn run<V: Vault>(vault: &V, request: Request) -> AppResult<Value> {
                 expires,
             };
             let (token, secret) = api_tokens::create(&at.root, new)?;
-            Ok(json!({ "token": token, "secret": secret }))
+            let port = api::settings_port(&ui_settings::access(&at.root, &at.vault, None)?);
+            let mcp_url = format!("http://127.0.0.1:{port}{}", api::mcp::PATH);
+            // As most agent programs keep a server, for the user to paste there.
+            let server = json!({
+                "url": mcp_url,
+                "headers": { "Authorization": format!("Bearer {secret}") },
+            });
+            Ok(json!({
+                "token": token,
+                "secret": secret,
+                "mcp_url": mcp_url,
+                "mcp_entry": { "mcpServers": { "mindstream": server } },
+            }))
         }
         Request::Notes { method, path, body } => {
             api::answer_owner(vault, &method, &path, &body).await

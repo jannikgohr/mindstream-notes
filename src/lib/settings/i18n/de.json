@@ -1887,7 +1887,10 @@
     "api.tokens.revokeTitle": "Token „{name}“ widerrufen?",
     "api.tokens.revokeMessage": "Was es nutzt, verliert sofort den Zugriff. Das lässt sich nicht rückgängig machen.",
     "api.tokens.revealTitle": "Dein neues Token",
-    "api.tokens.revealExplanation": "Gib es dem Programm, das die API nutzen soll. Wer es hat, kann alles tun, was es erlaubt. Es wird nicht noch einmal angezeigt."
+    "api.tokens.revealExplanation": "Gib es dem Programm, das die API nutzen soll. Wer es hat, kann alles tun, was es erlaubt. Es wird nicht noch einmal angezeigt.",
+    "api.tokens.agent": "Für einen KI-Agenten",
+    "api.tokens.agentExplanation": "Füge im Programm des Agenten einen MCP-Server vom Typ HTTP mit dieser Adresse hinzu und das Token als Bearer-Token. Nimmt es einen eingefügten Eintrag an, kopiere stattdessen den. Darin steht beides.",
+    "api.tokens.copyEntry": "Eintrag kopieren"
   },
   "categories": {
     "account": {

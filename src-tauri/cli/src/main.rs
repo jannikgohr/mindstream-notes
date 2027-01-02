@@ -4,6 +4,7 @@
 
 mod args;
 mod logger;
+mod mcp;
 mod notes;
 mod print;
 mod prompt;
@@ -151,6 +152,10 @@ async fn carry_out(cli: Cli) -> AppResult<Answer> {
             let vault = OpenVault::open(&environment, &profile.id)?;
             let api = (!no_api).then_some(Options { always: true, port });
             serve::run(vault, &profile.name, api).await?;
+            (Value::Null, print::plain)
+        }
+        Command::Mcp(options) => {
+            mcp::run(options).await?;
             (Value::Null, print::plain)
         }
         Command::Status => {

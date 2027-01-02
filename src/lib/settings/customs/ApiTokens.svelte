@@ -4,6 +4,7 @@
    * last used and when it ends, and making and revoking them.
    */
   import { KeyRound, Plus, X } from '@lucide/svelte';
+  import CopyButton from '$lib/account/CopyButton.svelte';
   import { formatDeviceTime } from '$lib/account/devices';
   import { describeRefusal } from '$lib/account/refusal';
   import SecretReveal from '$lib/account/SecretReveal.svelte';
@@ -38,6 +39,8 @@
 
   let step = $state<'idle' | 'form' | 'reveal'>('idle');
   let secret = $state('');
+  let mcpUrl = $state('');
+  let mcpEntry = $state('');
   let name = $state('');
   let permissions = $state<ApiPermission[]>(['read', 'write']);
   let wholeVault = $state(false);
@@ -87,6 +90,8 @@
           lifetime === 'never' ? null : Date.now() + Number(lifetime) * DAY_MS
       });
       secret = made.secret;
+      mcpUrl = made.mcp_url;
+      mcpEntry = JSON.stringify(made.mcp_entry, null, 2);
       step = 'reveal';
       await load();
     } catch (err) {
@@ -337,9 +342,29 @@
       lines={[secret]}
       onDone={() => {
         secret = '';
+        mcpEntry = '';
         step = 'idle';
       }}
-    />
+    >
+      <div class="grid gap-1.5 border-t border-border pt-2">
+        <div class="text-sm font-medium">{tUi('api.tokens.agent')}</div>
+        <p class="text-xs text-muted-foreground">
+          {tUi('api.tokens.agentExplanation')}
+        </p>
+        <div class="flex flex-wrap items-center gap-2">
+          <code
+            class="select-all rounded-md border border-border bg-background px-2 py-1 font-mono text-xs"
+            data-testid="api-mcp-url">{mcpUrl}</code
+          >
+          <CopyButton text={mcpUrl} />
+          <CopyButton
+            text={mcpEntry}
+            label={tUi('api.tokens.copyEntry')}
+            variant="secondary"
+          />
+        </div>
+      </div>
+    </SecretReveal>
   {/if}
 
   {#if error}

@@ -24,7 +24,7 @@ dirs = "6"
 rpassword = "7"
 serde_json = "1"
 log = { version = "0.4", features = ["std"] }
-tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "signal"] }
+tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "signal", "io-std", "io-util"] }
 
 [dev-dependencies]
 tempfile = "3"

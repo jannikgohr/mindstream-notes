@@ -105,6 +105,12 @@ pub enum Command {
         #[command(subcommand)]
         command: TokenCommand,
     },
+    /// Give an AI agent tools for the notes, over the Model Context Protocol
+    ///
+    /// For the agent's program to start, with a token for the local API in
+    /// MINDSTREAM_TOKEN. Something has to serve the vault, as the app or
+    /// `mindstream serve` does.
+    Mcp(Mcp),
     /// Read and change settings, by the names in the app's settings schema
     #[command(alias = "config")]
     Settings {
@@ -265,6 +271,16 @@ pub struct Account {
     /// Keep the session's key in this file instead of the system's keystore
     #[arg(long, value_name = "PATH")]
     pub key_file: Option<PathBuf>,
+}
+
+#[derive(Args)]
+pub struct Mcp {
+    /// Read the token from this file instead of MINDSTREAM_TOKEN
+    #[arg(long, value_name = "PATH")]
+    pub token_file: Option<PathBuf>,
+    /// The port of the local API, if it is not 3736
+    #[arg(long)]
+    pub port: Option<u16>,
 }
 
 #[derive(Subcommand)]

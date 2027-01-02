@@ -14,6 +14,8 @@ What the app is and where to get it is in the [README](../README.md).
   without the app's windows
 - [The local API](local-api.md): letting other programs on your computer read
   and write notes, with tokens
+- [Giving an AI agent access](ai-agents.md): `mindstream mcp`, and an account
+  of its own for an agent
 - [Custom themes](custom-themes.md): making your own theme preset
 - [Plugins](plugins.md): installing and approving plugins, and the plugins
   that come with the app
