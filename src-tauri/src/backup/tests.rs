@@ -85,7 +85,7 @@ fn a_backup_from_a_browser_opens_here_and_merges_its_notes() {
         .join(DB_ENTRY_NAME);
     let backup_conn = Connection::open(staged).unwrap();
     let report = db
-        .with_conn_mut(|live| Ok(merge_into(live, &backup_conn)?))
+        .with_conn_mut(|live| merge_into(live, &backup_conn))
         .unwrap();
     assert_eq!(report.assets_added, 1);
     let body: String = db
@@ -127,7 +127,7 @@ fn a_backup_from_before_the_baseline_is_refused_and_says_so() {
     );
     assert!(err.to_string().contains("older version"), "{err}");
     // Nothing of it reached the vault, and nothing is left staged.
-    let counts = db.with_conn(|c| Ok(read_counts(c)?)).unwrap();
+    let counts = db.with_conn(read_counts).unwrap();
     assert_eq!((counts.notes, counts.folders), (2, 1));
     let staged = vault.path().join("imports/.staging");
     assert!(!staged.exists() || fs::read_dir(staged).unwrap().next().is_none());
@@ -137,7 +137,7 @@ fn a_backup_from_before_the_baseline_is_refused_and_says_so() {
 fn read_counts_counts_notes_and_folders() {
     let db = open_memory_for_tests();
     seed_notes_and_folders(&db);
-    let counts = db.with_conn(|c| Ok(read_counts(c)?)).unwrap();
+    let counts = db.with_conn(read_counts).unwrap();
     assert_eq!(counts.notes, 2);
     assert_eq!(counts.folders, 1);
     assert_eq!(counts.assets_bytes, 0, "no assets seeded");
@@ -906,7 +906,7 @@ fn merge_adds_missing_rows_and_strips_sync_metadata() {
     };
 
     let report = live_db
-        .with_conn_mut(|live| Ok(merge_into(live, &backup_conn)?))
+        .with_conn_mut(|live| merge_into(live, &backup_conn))
         .unwrap();
     assert_eq!(report.folders_added, 1);
     assert_eq!(report.notes_added, 1);
@@ -942,11 +942,7 @@ fn merge_adds_missing_rows_and_strips_sync_metadata() {
     // Plugin data carried over.
     let data = live_db
         .with_conn(|c| {
-            Ok(mindstream_storage_core::plugin_data::subject(
-                c,
-                "com.example.p",
-                "note_BACKUP",
-            )?)
+            mindstream_storage_core::plugin_data::subject(c, "com.example.p", "note_BACKUP")
         })
         .unwrap()
         .unwrap()
@@ -978,12 +974,12 @@ fn merge_skips_rows_whose_id_already_exists_locally() {
     };
     // First merge brings the row in.
     let r1 = live_db
-        .with_conn_mut(|live| Ok(merge_into(live, &backup_conn)?))
+        .with_conn_mut(|live| merge_into(live, &backup_conn))
         .unwrap();
     assert_eq!(r1.notes_added, 1);
     // Second merge against the same backup must be a no-op.
     let r2 = live_db
-        .with_conn_mut(|live| Ok(merge_into(live, &backup_conn)?))
+        .with_conn_mut(|live| merge_into(live, &backup_conn))
         .unwrap();
     assert_eq!(r2.notes_added, 0);
     assert_eq!(r2.folders_added, 0);
@@ -1017,7 +1013,7 @@ fn merge_reroutes_orphan_note_parents_to_root() {
     };
 
     let report = live_db
-        .with_conn_mut(|live| Ok(merge_into(live, &backup_conn)?))
+        .with_conn_mut(|live| merge_into(live, &backup_conn))
         .unwrap();
     assert_eq!(report.notes_added, 1);
     assert_eq!(report.notes_orphaned, 1);
@@ -1128,7 +1124,7 @@ fn merge_skips_assets_whose_owner_isnt_present() {
     };
 
     let report = live_db
-        .with_conn_mut(|live| Ok(merge_into(live, &backup_conn)?))
+        .with_conn_mut(|live| merge_into(live, &backup_conn))
         .unwrap();
     assert_eq!(report.assets_added, 0, "orphan blob must not be imported");
 }
@@ -1166,7 +1162,7 @@ fn merge_does_not_overwrite_existing_local_notes() {
     };
 
     let report = live_db
-        .with_conn_mut(|live| Ok(merge_into(live, &backup_conn)?))
+        .with_conn_mut(|live| merge_into(live, &backup_conn))
         .unwrap();
     assert_eq!(report.notes_added, 0, "id collision must skip insert");
     let title: String = live_db
@@ -1208,9 +1204,7 @@ fn merge_keeps_existing_root_parent_and_preserves_tag_crdt() {
             Ok(())
         })
         .unwrap();
-    live_db
-        .with_conn_mut(|c| Ok(merge_into(c, &backup)?))
-        .unwrap();
+    live_db.with_conn_mut(|c| merge_into(c, &backup)).unwrap();
     live_db
         .with_conn(|c| {
             let parent: Option<String> = c.query_row(

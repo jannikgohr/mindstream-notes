@@ -85,7 +85,7 @@ fn resolve_server_url(server_type: &str, server_url: Option<&str>) -> AppResult<
 
 /// The signed-in user and server, see [`SessionStore::info`].
 pub fn read_session_info(app: &AppHandle) -> AppResult<Option<SessionInfo>> {
-    Ok(store(app)?.info()?)
+    store(app)?.info()
 }
 
 /// The server ended the session `ended`: sign out here and tell the UI, see
@@ -101,7 +101,7 @@ pub fn try_restore(app: &AppHandle) -> AppResult<Option<Account>> {
 
 /// [`try_restore`], with the sign-in the account is of.
 pub fn try_restore_signed_in(app: &AppHandle) -> AppResult<Option<(Account, SignIn)>> {
-    Ok(store(app)?.restore()?)
+    store(app)?.restore()
 }
 
 /// See [`SessionStore::room_key_seal`].

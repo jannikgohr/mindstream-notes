@@ -53,7 +53,7 @@ pub use restore::*;
 pub use staging::*;
 
 #[cfg(test)]
-use crate::db::migrations;
+use mindstream_storage_core::migrations;
 #[cfg(test)]
 use rusqlite::params;
 
