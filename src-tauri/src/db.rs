@@ -7,8 +7,6 @@ use tauri::{AppHandle, Manager, Runtime};
 use crate::error::{AppResult, CommandError, CommandResult};
 use crate::vault_jobs::{Jobs, Saves};
 
-pub mod migrations;
-
 pub use mindstream_host::db::*;
 
 /// Runs work on the vault that can take a while, off the main thread, so that

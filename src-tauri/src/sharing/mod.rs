@@ -167,13 +167,8 @@ pub fn get_collection_share_state(
     db: tauri::State<'_, Db>,
     collection_id: String,
 ) -> CommandResult<CollectionShareState> {
-    db.read(|conn| {
-        Ok(mindstream_sync_core::sharing::get_collection_share_state(
-            conn,
-            &collection_id,
-        )?)
-    })
-    .map_err(Into::into)
+    db.read(|conn| mindstream_sync_core::sharing::get_collection_share_state(conn, &collection_id))
+        .map_err(Into::into)
 }
 
 #[tauri::command]

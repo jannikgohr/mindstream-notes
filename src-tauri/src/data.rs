@@ -18,6 +18,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
+use mindstream_storage_core::trash::{empty, sweep};
 use mindstream_storage_core::trash_retention::{self, Retention};
 use rusqlite::Connection;
 use tauri::{AppHandle, Manager};
@@ -105,10 +106,6 @@ fn counts(conn: &Connection, older_than_days: Option<u32>) -> AppResult<TrashCou
         None => mindstream_storage_core::trash::counts(conn)?,
     })
 }
-fn empty(conn: &mut Connection) -> AppResult<TrashCounts> {
-    mindstream_storage_core::trash::empty(conn).map_err(Into::into)
-}
-
 // ---------- Retention sweep ----------
 
 /// Tokio-driven scheduler that periodically purges trash items older
@@ -214,10 +211,6 @@ fn wait_after(result: AppResult<Option<u32>>) -> Duration {
     })
 }
 
-fn sweep(conn: &mut Connection, own_days: u32, signed_in: bool) -> AppResult<Option<u32>> {
-    mindstream_storage_core::trash::sweep(conn, own_days, signed_in).map_err(Into::into)
-}
-
 /// Whether the account's value decides. A session that cannot be read
 /// counts: purging by the device's own setting could go against it.
 fn signed_in(app: &AppHandle) -> bool {
@@ -258,7 +251,7 @@ pub fn settle_trash_retention(
     days: Option<u32>,
     signed_in: bool,
 ) -> CommandResult<Retention> {
-    db.with_conn(|c| Ok(trash_retention::settle(c, days, signed_in)?))
+    db.with_conn(|c| trash_retention::settle(c, days, signed_in))
         .map_err(Into::into)
 }
 
@@ -270,7 +263,7 @@ pub fn choose_trash_retention(
     days: u32,
     shown: Option<u32>,
 ) -> CommandResult<Retention> {
-    db.with_conn(|c| Ok(trash_retention::choose(c, days, shown)?))
+    db.with_conn(|c| trash_retention::choose(c, days, shown))
         .map_err(Into::into)
 }
 
