@@ -201,7 +201,7 @@ pub async fn create_share_link(
     let cm = account
         .collection_manager()
         .map_err(|e| AppError::InvalidArg(format!("collection_manager: {e}")))?;
-    let existing_scope = db.with_conn(|conn| collection_scope(conn, collection_id))?;
+    let existing_scope = db.with_conn(|conn| scope_to_change(conn, collection_id))?;
     let (collection, created) =
         resolve_or_create_space(&cm, &folder, existing_scope.as_deref()).await?;
 

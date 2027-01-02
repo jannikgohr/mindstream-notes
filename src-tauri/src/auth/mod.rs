@@ -132,7 +132,7 @@ pub async fn etebase_login(args: LoginArgs, app: AppHandle) -> CommandResult<Ses
         let code = account::typed(args.code.as_deref());
         let account = Account::login_with_code(client, &args.username, &args.password, code)
             .map_err(|e| account::refusal("sign in", e))?;
-        Ok(store.store(&args.username, &server_url, &account)?)
+        Ok(store.store(&args.username, &server_url, &account, None)?)
     })
     .await
     .map_err(|e| CommandError::task(format!("login task: {e}")))?
@@ -147,7 +147,7 @@ pub async fn etebase_logout(app: AppHandle) -> CommandResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
         let _job = job;
         let db = app.try_state::<Db>();
-        store.sign_out(db.as_ref().map(|db| &***db))
+        store.sign_out(db.as_deref())
     })
     .await
     .map_err(|e| CommandError::task(format!("logout task: {e}")))??;

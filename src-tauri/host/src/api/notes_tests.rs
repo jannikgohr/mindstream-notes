@@ -4,14 +4,12 @@ use crate::db::{open_memory_for_tests, Db};
 
 struct Vault {
     db: Db,
-    own: OwnEdits,
 }
 
 impl Vault {
     fn new() -> Self {
         Self {
             db: open_memory_for_tests(),
-            own: OwnEdits::default(),
         }
     }
 
@@ -42,14 +40,12 @@ impl Vault {
     }
 
     fn send(&self, token: &Token, method: Method, path: &str, body: &[u8]) -> AppResult<Answer> {
-        let uri: Uri = path.parse().unwrap();
         let call = Call {
-            method: &method,
-            uri: &uri,
-            body,
+            method,
+            uri: path.parse().unwrap(),
+            body: Bytes::copy_from_slice(body),
         };
-        self.db
-            .with_conn_mut(|conn| answer(conn, token, &self.own, &call))
+        self.db.with_conn_mut(|conn| answer(conn, token, &call))
     }
 
     fn get(&self, token: &Token, path: &str) -> Value {

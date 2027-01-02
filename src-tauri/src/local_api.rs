@@ -2,7 +2,7 @@
 //! [`mindstream_host::api`].
 
 use mindstream_host::admin::{self, Request};
-use mindstream_host::api::gateway;
+use mindstream_host::api;
 use mindstream_host::api_tokens::{self, Permission, Token};
 use mindstream_host::sync::Vault;
 use serde_json::Value;
@@ -48,5 +48,5 @@ pub async fn revoke_api_token(app: AppHandle, id: String) -> CommandResult<()> {
 /// does not go unnoticed.
 #[tauri::command]
 pub async fn local_api_answers(port: u16) -> bool {
-    gateway::answers(port).await
+    api::answers(port).await
 }

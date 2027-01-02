@@ -3,6 +3,7 @@
 //! the `mindstream` program in.
 
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use etebase::utils::{randombytes, to_base64};
@@ -65,19 +66,21 @@ pub fn of(vault: &Path) -> AppResult<Option<Endpoint>> {
     Ok(serde_json::from_slice(&raw).ok())
 }
 
-/// A client that talks to this machine and never through a proxy.
-pub(super) fn client() -> AppResult<reqwest::Client> {
+/// For calls to this machine, which never go through a proxy. It keeps no
+/// connection, as the async runtime of its first call may end before it does.
+pub(super) static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(5))
+        .pool_max_idle_per_host(0)
         .build()
-        .map_err(|err| AppError::InvalidArg(format!("local HTTP client: {err}")))
-}
+        .expect("none of these settings can fail")
+});
 
 /// Have the process that has the vault open carry out `request`.
 pub async fn ask(endpoint: &Endpoint, request: &Request) -> AppResult<Value> {
-    let call = client()?
+    let call = HTTP
         .post(format!("http://127.0.0.1:{}/admin", endpoint.port))
         .bearer_auth(&endpoint.secret)
         .json(request);

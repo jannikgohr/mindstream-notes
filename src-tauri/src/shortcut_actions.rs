@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
-use crate::error::{AppError, AppResult};
+use crate::error::{window_error, AppError, AppResult};
 use crate::hotkeys::GlobalShortcutCommandId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,7 +140,7 @@ fn perform(app: &AppHandle, input: Input) -> AppResult<Value> {
     // No root lock crosses main-thread scheduling or a database write.
     if let Err(error) = app.run_on_main_thread(move || crate::tray::focus_main_window(&focus)) {
         if note_id.is_none() {
-            return Err(error.into());
+            return Err(window_error(error));
         }
         log::warn!("[capture] note committed but focus failed: {error}");
     }

@@ -4,6 +4,7 @@
    * last used and when it ends, and making and revoking them.
    */
   import { KeyRound, Plus, X } from '@lucide/svelte';
+  import CopyButton from '$lib/account/CopyButton.svelte';
   import { formatDeviceTime } from '$lib/account/devices';
   import { describeRefusal } from '$lib/account/refusal';
   import SecretReveal from '$lib/account/SecretReveal.svelte';
@@ -26,7 +27,6 @@
   import { folderOptions } from '../pickers.svelte';
   import SettingSelect from '../SettingSelect.svelte';
   import { settingsDialog } from '../store.svelte';
-  import CopyButton from './CopyButton.svelte';
 
   const PERMISSIONS: ApiPermission[] = ['read', 'write', 'trash'];
   const LIFETIMES = ['30', '90', '365', 'never'] as const;

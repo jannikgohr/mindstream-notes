@@ -87,7 +87,7 @@ mod android {
 #[tauri::command]
 pub async fn restart_app(app: tauri::AppHandle) -> crate::error::CommandResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
-        crate::vault_jobs::finish_saves(&app);
+        crate::db::finish_saves(&app);
         Ok(android::restart()?)
     })
     .await

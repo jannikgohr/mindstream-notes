@@ -57,6 +57,8 @@ pub(super) fn move_into_space(
 /// something other than `scope`. Rows added to a shared folder inherit its
 /// scope as they are added, so this is false for a folder that has been
 /// shared all along, and inviting someone else then has nothing to move.
+/// A folder inside that is the top of a share of its own does not count, with
+/// what is in it: a move leaves it where it is.
 pub(super) fn subtree_outside_scope(
     conn: &Connection,
     root_folder_id: &str,
@@ -67,6 +69,7 @@ pub(super) fn subtree_outside_scope(
             SELECT ?1
             UNION ALL
             SELECT c.id FROM collections c JOIN subtree s ON c.parent_collection_id = s.id
+             WHERE c.anchor = 0
         )
         SELECT EXISTS(
             SELECT 1 FROM collections
@@ -141,6 +144,41 @@ pub fn rehome_note_subtree(
 
 pub fn collection_scope(conn: &Connection, id: &str) -> AppResult<Option<String>> {
     mindstream_storage_core::sharing::collection_scope(conn, id)
+}
+
+/// The folder is inside a shared one.
+const REASON_INSIDE_SHARE: &str = "inside_shared_folder";
+
+/// The space a command that changes a share acts on, `None` for a folder
+/// that is not shared. A share is changed at its top folder only: everything
+/// in it has the same space, so from a folder inside the command would act
+/// on the whole share while naming a part of it.
+pub(super) fn scope_to_change(conn: &Connection, id: &str) -> AppResult<Option<String>> {
+    let Some(scope) = collection_scope(conn, id)? else {
+        return Ok(None);
+    };
+    if mindstream_storage_core::sharing::is_share_anchor(conn, id)? {
+        return Ok(Some(scope));
+    }
+    let name = crate::collections::get(conn, id)?.name;
+    let top: Option<String> = conn
+        .query_row(
+            "SELECT name FROM collections WHERE space_id = ?1 AND anchor = 1",
+            params![scope],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let (inside, whole) = match top {
+        Some(top) => (format!("the shared folder \"{top}\""), format!("\"{top}\"")),
+        None => ("a shared folder".into(), "that folder".into()),
+    };
+    Err(AppError::Refused {
+        reason: REASON_INSIDE_SHARE,
+        message: format!(
+            "\"{name}\" is inside {inside}, which is shared as a whole. \
+             Choose {whole}, or move \"{name}\" out of it first."
+        ),
+    })
 }
 
 #[cfg(test)]
