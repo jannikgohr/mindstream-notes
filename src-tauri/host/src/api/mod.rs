@@ -6,8 +6,10 @@
 
 pub mod client;
 pub mod endpoint;
+mod files;
 pub mod mcp;
 pub mod notes;
+mod uploads;
 
 use std::path::Path;
 use std::sync::{Arc, Weak};
@@ -34,7 +36,8 @@ use client::Client;
 use notes::Call;
 
 pub const DEFAULT_PORT: u16 = 3736;
-const MAX_BODY: usize = 5 * 1024 * 1024;
+/// Holds the largest file as base64.
+const MAX_BODY: usize = 36 * 1024 * 1024;
 /// How soon serving is tried again after it failed.
 const RETRY: Duration = Duration::from_secs(30);
 /// How soon the shared port is tried again while another program has it.
@@ -227,24 +230,48 @@ impl<V: Vault> Door<V> {
             return Err(unavailable("the local API was turned off"));
         }
         from_this_machine(headers)?;
-        if self.shared.is_some() && uri.path() == "/" {
-            return Ok(Json(greeting()).into_response());
-        }
-        let secret = bearer(headers)?;
         let body = read_body(body)?;
-        match (uri.path(), self.shared) {
-            ("/admin", None) => return self.served.admin(secret, &body).await,
-            (mcp::PATH, Some(port)) => {
-                find_token(&self.served.at.root, secret).await?;
-                let client = Client::new(port, secret.into());
-                return Ok(mcp::receive(client, &method, headers, &body).await);
+        let call = Call { method, uri, body };
+        match (&call.method, call.uri.path(), self.shared) {
+            (_, "/", Some(_)) => return Ok(Json(greeting()).into_response()),
+            (_, "/admin", None) => {
+                return self.served.admin(bearer(headers)?, &call.body).await;
             }
-            (path, Some(_)) if !path.starts_with("/v1") => {
+            (_, mcp::PATH, Some(port)) => {
+                let secret = self.known(headers).await?;
+                let client = Client::new(port, secret.into());
+                return Ok(mcp::receive(client, &call.method, headers, &call.body).await);
+            }
+            (&Method::POST, uploads::PATH, Some(port)) => {
+                let secret = self.known(headers).await?;
+                let made = uploads::create(port, secret, &call.body)?;
+                return Ok(Json(made).into_response());
+            }
+            (&Method::POST, path, Some(_)) if path.starts_with(uploads::TAKES) => {
+                return self.upload(call).await;
+            }
+            (_, path, Some(_)) if !path.starts_with("/v1") => {
                 return Err(AppError::NotFound(format!("there is no {path}")));
             }
             _ => {}
         }
-        self.call(secret, Call { method, uri, body }).await
+        self.call(bearer(headers)?, call).await
+    }
+
+    /// The token in a request that no vault answers itself.
+    async fn known<'a>(&self, headers: &'a HeaderMap) -> AppResult<&'a str> {
+        let secret = bearer(headers)?;
+        find_token(&self.served.at.root, secret).await?;
+        Ok(secret)
+    }
+
+    async fn upload(&self, call: Call) -> AppResult<Response> {
+        let (id, upload) = uploads::take(&call.uri)?;
+        let sent = self.call(&upload.token, upload.call(call.body)).await;
+        if !sent.as_ref().is_ok_and(|sent| sent.status().is_success()) {
+            uploads::put_back(id, upload);
+        }
+        sent
     }
 
     async fn call(&self, secret: &str, call: Call) -> AppResult<Response> {
@@ -421,7 +448,7 @@ fn read_body(body: Result<Bytes, BytesRejection>) -> AppResult<Bytes> {
         if err.status() == StatusCode::PAYLOAD_TOO_LARGE {
             AppError::Refused {
                 reason: REASON_TOO_LARGE,
-                message: "a request can hold at most 5 MB".into(),
+                message: "a file can have at most 25 MB".into(),
             }
         } else {
             AppError::InvalidArg(err.body_text())

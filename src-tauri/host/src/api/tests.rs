@@ -402,7 +402,7 @@ async fn each_tool_does_its_work_within_the_token() {
     let parsed = |(text, _): (String, String)| serde_json::from_str::<Value>(&text).unwrap();
 
     let all = token_with(vec![Permission::Read, Permission::Write, Permission::Trash]).await;
-    assert_eq!(tools(&all).await.len(), 10);
+    assert_eq!(tools(&all).await.len(), 13);
     let folder = json!({ "name": "Ideas" });
     let ideas = parsed(call(&all, "create_folder", folder).await.unwrap())["id"].clone();
     let folders = parsed(call(&all, "list_folders", json!({})).await.unwrap());
@@ -434,14 +434,63 @@ async fn each_tool_does_its_work_within_the_token() {
         .unwrap();
     assert!(listed.contains("New plan"), "{listed}");
 
+    // The agent's program sends the file that the agent names.
+    let to_send = json!({ "id": id, "description": "A dot", "after": "Buy bread" });
+    let (told, _) = call(&all, "add_image", to_send).await.unwrap();
+    let upload = told
+        .split_whitespace()
+        .find(|word| word.starts_with("http"));
+    let upload = upload.unwrap().to_string();
+    let mut dot = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(1, 1)
+        .write_to(&mut dot, image::ImageFormat::Png)
+        .unwrap();
+    let dot = dot.into_inner();
+    let post = async |file: &[u8]| send(client.post(&upload).body(file.to_vec())).await;
+    assert_eq!(post(b"no image").await.0, StatusCode::BAD_REQUEST);
+    let (status, added) = post(&dot).await;
+    assert_eq!(status, StatusCode::CREATED, "{added}");
+    assert_eq!(post(&dot).await.0, StatusCode::NOT_FOUND);
+    let (_, content) = call(&all, "read_note", json!({ "id": id })).await.unwrap();
+    let image = added["image_id"].as_str().unwrap();
+    let link = format!("![A dot](asset:mindstream/{image})");
+    assert!(
+        content.starts_with(&format!("Buy bread\n\n{link}\n\nThen")),
+        "{content}"
+    );
+    let look = json!({
+        "name": "view_image",
+        "arguments": { "id": id, "image_id": format!("asset:mindstream/{image}") },
+    });
+    let seen = ask(&all, "tools/call", look).await["result"]["content"][0].take();
+    assert_eq!(
+        (&seen["type"], &seen["mimeType"]),
+        (&json!("image"), &json!("image/png"))
+    );
+    let made_up = json!({ "id": id, "data": "iVBORw0KGgo=" });
+    assert!(call(&all, "add_image", made_up).await.is_err());
+    let elsewhere = client
+        .post(format!("http://127.0.0.1:{}/v1/uploads", device.port))
+        .bearer_auth(&all)
+        .json(&json!({ "path": "/admin" }));
+    assert_eq!(send(elsewhere).await.0, StatusCode::BAD_REQUEST);
+
     let reader = token_with(vec![Permission::Read]).await;
-    let for_reading = ["list_folders", "list_notes", "search_notes", "read_note"];
+    let for_reading = [
+        "list_folders",
+        "list_notes",
+        "search_notes",
+        "read_note",
+        "view_image",
+        "view_page",
+    ];
     assert_eq!(tools(&reader).await, for_reading);
     for (secret, tool, arguments) in [
         (&all, "read_note", json!({ "id": private["id"] })),
         (&all, "delete_note", json!({ "id": private["id"] })),
         (&all, "read_note", json!({ "id": "../folders" })),
         (&all, "read_note", json!({})),
+        (&all, "view_image", json!({ "id": id })),
         (
             &reader,
             "append_to_note",

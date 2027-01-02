@@ -201,6 +201,32 @@ pub enum NoteCommand {
         #[arg(long, value_delimiter = ',')]
         tags: Option<Vec<String>>,
     },
+    /// Put an image into a note: PNG, JPEG, GIF or WebP
+    #[command(aliases = ["add-image", "image"])]
+    Attach {
+        note: String,
+        /// The image's path, or `-` for standard input
+        file: PathBuf,
+        /// What the image shows
+        #[arg(long, alias = "description", allow_hyphen_values = true)]
+        alt: Option<String>,
+        /// Text of the note that the image goes below, instead of at the end
+        #[arg(long, allow_hyphen_values = true)]
+        after: Option<String>,
+    },
+    /// Save an image of a note, or a page of a handwritten one, as a file
+    SaveImage {
+        note: String,
+        /// The image's ID, which the note's text has after `asset:mindstream/`
+        #[arg(required_unless_present = "page")]
+        image: Option<String>,
+        /// Which page of a handwritten note
+        #[arg(long, conflicts_with = "image")]
+        page: Option<usize>,
+        /// Where to save it
+        #[arg(short, long, value_name = "PATH")]
+        output: PathBuf,
+    },
     /// Move a note to another folder, by path or ID. `/` is the top of the
     /// vault
     #[command(alias = "mv")]

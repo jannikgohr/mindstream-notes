@@ -49,17 +49,21 @@ curl http://127.0.0.1:3736/v1/notes \
   -d '{ "title": "Shopping", "content": "- milk", "tags": ["home"] }'
 ```
 
-| Request                 | Needs       | What it does                                                                                 |
-| ----------------------- | ----------- | -------------------------------------------------------------------------------------------- |
-| `GET /v1`               | any token   | The token's name, permissions and topmost folders                                            |
-| `GET /v1/folders`       | read        | Every folder in reach, with its path                                                         |
-| `POST /v1/folders`      | write       | Creates a folder from `name` and `parent_id`                                                 |
-| `GET /v1/notes`         | read        | Lists notes, the last changed first. Takes `folder_id`, `tag`, `title`, `limit` and `offset` |
-| `POST /v1/notes`        | write       | Creates a note from `title`, `content`, `folder_id` and `tags`                               |
-| `GET /v1/notes/{id}`    | read        | One note with its text                                                                       |
-| `PATCH /v1/notes/{id}`  | read, write | Changes a note, see below                                                                    |
-| `DELETE /v1/notes/{id}` | trash       | Moves a note to the trash                                                                    |
-| `GET /v1/search`        | read        | Finds notes by the words in `q`. Takes `folder_id`, `tag` and `limit`                        |
+| Request                             | Needs       | What it does                                                                                 |
+| ----------------------------------- | ----------- | -------------------------------------------------------------------------------------------- |
+| `GET /v1`                           | any token   | The token's name, permissions and topmost folders                                            |
+| `GET /v1/folders`                   | read        | Every folder in reach, with its path                                                         |
+| `POST /v1/folders`                  | write       | Creates a folder from `name` and `parent_id`                                                 |
+| `GET /v1/notes`                     | read        | Lists notes, the last changed first. Takes `folder_id`, `tag`, `title`, `limit` and `offset` |
+| `POST /v1/notes`                    | write       | Creates a note from `title`, `content`, `folder_id` and `tags`                               |
+| `GET /v1/notes/{id}`                | read        | One note with its text                                                                       |
+| `PATCH /v1/notes/{id}`              | read, write | Changes a note, see below                                                                    |
+| `DELETE /v1/notes/{id}`             | trash       | Moves a note to the trash                                                                    |
+| `POST /v1/notes/{id}/images`        | read, write | Puts an image into a note, see below                                                         |
+| `GET /v1/notes/{id}/images/{image}` | read        | An image in a note. Takes `max_size`                                                         |
+| `GET /v1/notes/{id}/pages/{number}` | read        | A page of a handwritten note as an image. Takes `max_size`                                   |
+| `POST /v1/uploads`                  | any token   | Makes an address that takes one file without the token                                       |
+| `GET /v1/search`                    | read        | Finds notes by the words in `q`. Takes `folder_id`, `tag` and `limit`                        |
 
 `folder_id` includes the folders inside it, and `tag` the tags below it. When you
 create something, you can leave the folder out if the token is for one folder.
@@ -90,6 +94,31 @@ Everything else, such as a drawing or a PDF, keeps its text, but its title, tags
 and folder can change. In a shared folder you can only view, nothing can be
 changed.
 
+### Images
+
+An image in a note's text is `![description](asset:mindstream/asset_1f0c…)`. Ask for it by
+the ID at the end. The answer has its `mime_type` and the file as base64 in `data`. With
+`max_size`, an image with a longer side than that many pixels comes smaller.
+
+To add one, send the file as it is, or JSON with base64 in `data`:
+
+```sh
+curl "http://127.0.0.1:3736/v1/notes/$NOTE/images?alt=The%20beds&after=water%20the%20plants" \
+  -H "Authorization: Bearer $MINDSTREAM_TOKEN" --data-binary @beds.jpg
+```
+
+It can be a PNG, JPEG, GIF or WebP file of up to 25 MB. `after` is a passage that is in
+the note once. The image goes below its paragraph, or to the end of the note without
+`after`.
+
+If something else should send the file and not get your token, post
+`{ "path": "/v1/notes/…/images?alt=The%20beds" }` to `/v1/uploads`. The `url` in the answer
+takes that one file within ten minutes.
+
+A handwritten note says in `pages` how many pages it has. Its `content` is the text that
+a handwriting plugin has read from them, and says for each page if that is missing or older
+than the writing.
+
 ### Errors
 
 A refused request has a status that fits and a body like this. `reason` stays the
@@ -109,5 +138,5 @@ same between versions; `message` is for people.
 | 404    | `not_found`                                       | It does not exist, or the token does not reach it             |
 | 409    | `stale_note`, `text_not_found`, `text_repeated`   | Read the note again and make the change from that             |
 | 409    | `not_editable`                                    | The note's text cannot be changed here                        |
-| 413    | `too_large`                                       | Send less than 5 MB                                           |
+| 413    | `too_large`                                       | Send at most 25 MB in a file and 5 MB in any other request    |
 | 503    | `vault_not_open`, `vault_busy`                    | Open the vault, or try again shortly                          |

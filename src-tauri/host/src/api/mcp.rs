@@ -150,12 +150,8 @@ impl Server {
                 let arguments = params["arguments"].as_object().cloned().unwrap_or_default();
                 let (content, is_error) = match self.call(name, arguments).await {
                     Ok(content) => (content, false),
-                    Err(message) => (vec![message], true),
+                    Err(message) => (vec![words(message)], true),
                 };
-                let content: Vec<_> = content
-                    .iter()
-                    .map(|text| json!({ "type": "text", "text": text }))
-                    .collect();
                 json!({ "content": content, "isError": is_error })
             }
             _ => return failure(METHOD_NOT_FOUND, format!("Method not found: {method}")),
@@ -186,7 +182,7 @@ impl Server {
         &self,
         tool: &str,
         mut arguments: Map<String, Value>,
-    ) -> Result<Vec<String>, String> {
+    ) -> Result<Vec<Value>, String> {
         let mut id = || match arguments.remove("id") {
             Some(Value::String(id)) if !id.is_empty() && !id.starts_with('.') => Ok(id),
             _ => Err("name the note by its id".to_string()),
@@ -198,9 +194,37 @@ impl Server {
                 let content = note["content"].take();
                 note.as_object_mut().map(|note| note.remove("content"));
                 return Ok(vec![
-                    note.to_string(),
-                    content.as_str().unwrap_or("").into(),
+                    words(note.to_string()),
+                    words(content.as_str().unwrap_or("")),
                 ]);
+            }
+            "view_image" => {
+                let id = id()?;
+                let image = arguments.get("image_id").and_then(Value::as_str);
+                let image = image.ok_or("name the image by its ID")?;
+                // Given with the rest of the link by some models.
+                let image = image.rsplit('/').next().unwrap_or_default();
+                return self.picture(&["notes", &id, "images", image]).await;
+            }
+            "view_page" => {
+                let id = id()?;
+                let page = arguments.get("page").and_then(Value::as_u64).unwrap_or(1);
+                let page = page.to_string();
+                return self.picture(&["notes", &id, "pages", &page]).await;
+            }
+            "add_image" => {
+                let id = id()?;
+                let mut given = |name: &str| match arguments.remove(name) {
+                    Some(Value::String(text)) if !text.is_empty() => Some(text),
+                    _ => None,
+                };
+                let data = given("data");
+                let query: Vec<_> = [("alt", given("description")), ("after", given("after"))]
+                    .into_iter()
+                    .filter_map(|(name, value)| Some((name, value?)))
+                    .collect();
+                let path = path(&["notes", &id, "images"], &query);
+                return self.add_file(path, data).await;
             }
             "edit_note" | "move_note" => {
                 let id = id()?;
@@ -225,7 +249,35 @@ impl Server {
             }
             _ => return Err(format!("there is no tool {tool}")),
         };
-        Ok(vec![answer.to_string()])
+        Ok(vec![words(answer.to_string())])
+    }
+
+    async fn picture(&self, segments: &[&str]) -> Result<Vec<Value>, String> {
+        let size = Map::from_iter([("max_size".into(), json!(SEEN_SIDE))]);
+        let mut picture = self.ask("GET", segments, size).await?;
+        Ok(vec![json!({
+            "type": "image",
+            "data": picture["data"].take(),
+            "mimeType": picture["mime_type"].take(),
+        })])
+    }
+
+    /// Send the file, or say how to.
+    async fn add_file(&self, path: String, data: Option<String>) -> Result<Vec<Value>, String> {
+        if let Some(data) = data {
+            let sent = self.0.ask("POST", &path, &json!({ "data": data })).await;
+            return Ok(vec![words(sent.map_err(told)?.to_string())]);
+        }
+        let to = json!({ "path": path });
+        let upload = self.0.ask("POST", "/v1/uploads", &to).await.map_err(told)?;
+        Ok(vec![words(format!(
+            "Nothing is added yet. Run this with the file's path in place of FILE:\n\n\
+             curl --data-binary \"@FILE\" {}\n\n\
+             It works for one file in the next {} minutes, on the computer that the notes are on. \
+             If you cannot run commands, tell the user that you cannot add the file.",
+            upload["url"].as_str().unwrap_or_default(),
+            upload["expires_in"].as_u64().unwrap_or_default() / 60,
+        ))])
     }
 
     async fn ask(
@@ -247,11 +299,19 @@ impl Server {
         let path = path(segments, &query);
         let body = if sends { json!(arguments) } else { Value::Null };
         let answer = self.0.ask(method, &path, &body).await;
-        answer.map_err(|err| match err {
-            AppError::ServerRefused { reason, message } => format!("{reason}: {message}"),
-            other => other.to_string(),
-        })
+        answer.map_err(told)
     }
+}
+
+fn told(err: AppError) -> String {
+    match err {
+        AppError::ServerRefused { reason, message } => format!("{reason}: {message}"),
+        other => other.to_string(),
+    }
+}
+
+fn words(text: impl Into<String>) -> Value {
+    json!({ "type": "text", "text": text.into() })
 }
 
 fn this_program() -> Value {
@@ -307,9 +367,11 @@ fn names(description: &str) -> Value {
 }
 
 const IN_FOLDER: &str = "Only this folder and the folders in it, by ID";
+/// The longest side of an image that a model still sees in full.
+const SEEN_SIDE: u32 = 1568;
 const WITH_TAG: &str = "Only notes with this tag or a tag below it, without the #";
 
-const TOOLS: [Tool; 10] = [
+const TOOLS: [Tool; 13] = [
     Tool {
         name: "list_folders",
         title: "List folders",
@@ -359,11 +421,42 @@ const TOOLS: [Tool; 10] = [
         name: "read_note",
         title: "Read a note",
         description: "Read one note: first what it is, as JSON with the revision, then its text. \
-            If editable is false, not_editable_because says why its text cannot be changed.",
+            If editable is false, not_editable_because says why its text cannot be changed. An \
+            image in the text is ![description](asset:mindstream/ID); view_image shows it. Of a \
+            handwritten note you get the text that was read from it, which can have mistakes; \
+            view_page shows how it looks.",
         needs: &["read"],
         replaces: false,
         required: &["id"],
         properties: || json!({ "id": text("The note's ID") }),
+    },
+    Tool {
+        name: "view_image",
+        title: "See an image",
+        description: "See an image that is in a note.",
+        needs: &["read"],
+        replaces: false,
+        required: &["id", "image_id"],
+        properties: || {
+            json!({
+                "id": text("The note's ID"),
+                "image_id": text("The image's ID, from asset:mindstream/ID in the note's text"),
+            })
+        },
+    },
+    Tool {
+        name: "view_page",
+        title: "See a page",
+        description: "See a page of a handwritten note, as an image.",
+        needs: &["read"],
+        replaces: false,
+        required: &["id"],
+        properties: || {
+            json!({
+                "id": text("The note's ID"),
+                "page": number("Which page, 1 if left out", 1),
+            })
+        },
     },
     Tool {
         name: "create_note",
@@ -425,6 +518,26 @@ const TOOLS: [Tool; 10] = [
                 "revision": number("The revision that the new content was made from", 0),
                 "title": text("A new title"),
                 "tags": names("All tags the note should have, without the #"),
+            })
+        },
+    },
+    Tool {
+        name: "add_image",
+        title: "Add an image",
+        description: "Put an image file into a note: PNG, JPEG, GIF or WebP. Call this without \
+            data to get a command that sends a file from this computer. The image is in the note \
+            once the command has run.",
+        needs: &["read", "write"],
+        replaces: false,
+        required: &["id"],
+        properties: || {
+            json!({
+                "id": text("The note's ID"),
+                "description": text("What the image shows, in a few words"),
+                "after": text("Text exactly as it is in the note, and only once. The image goes \
+                    below its paragraph, or at the end of the note if this is left out"),
+                "data": text("The whole file as base64, only if a program fills it in. Never \
+                    write it yourself"),
             })
         },
     },
