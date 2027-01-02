@@ -4,18 +4,14 @@
 
 use std::collections::HashMap;
 
+use kurbo::{Point, Size};
+
 /// Between two things in a layer.
 const ASIDE: f64 = 40.0;
 /// Between two layers.
 const BETWEEN: f64 = 60.0;
 /// The room an arrow without a label takes in a layer it passes.
 const LANE: f64 = 24.0;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Size {
-    pub width: f64,
-    pub height: f64,
-}
 
 pub struct Arrow {
     pub from: usize,
@@ -26,10 +22,10 @@ pub struct Arrow {
 
 pub struct Layout {
     /// The middle of each box.
-    pub boxes: Vec<(f64, f64)>,
+    pub boxes: Vec<Point>,
     /// What each arrow passes between its ends. With a label, the middle one
     /// of these points has it.
-    pub bends: Vec<Vec<(f64, f64)>>,
+    pub bends: Vec<Vec<Point>>,
 }
 
 struct Item {
@@ -142,8 +138,8 @@ pub fn layered(boxes: &[Size], arrows: &[Arrow], sideways: bool) -> Layout {
     let middle = |at: &usize| {
         let item = &items[*at];
         match sideways {
-            true => (across[item.layer], item.at),
-            false => (item.at, across[item.layer]),
+            true => Point::new(across[item.layer], item.at),
+            false => Point::new(item.at, across[item.layer]),
         }
     };
     Layout {
@@ -156,7 +152,7 @@ pub fn layered(boxes: &[Size], arrows: &[Arrow], sideways: bool) -> Layout {
 }
 
 /// Boxes that no arrow joins, in rows about as wide as they are high.
-fn grid(boxes: &[Size]) -> Vec<(f64, f64)> {
+fn grid(boxes: &[Size]) -> Vec<Point> {
     let columns = (boxes.len() as f64).sqrt().ceil().max(1.0) as usize;
     let width = boxes.iter().map(|size| size.width).fold(0.0, f64::max) + ASIDE;
     let mut top = 0.0;
@@ -164,7 +160,7 @@ fn grid(boxes: &[Size]) -> Vec<(f64, f64)> {
     for row in boxes.chunks(columns) {
         let height = row.iter().map(|size| size.height).fold(0.0, f64::max);
         for column in 0..row.len() {
-            places.push((column as f64 * width, top + height / 2.0));
+            places.push(Point::new(column as f64 * width, top + height / 2.0));
         }
         top += height + ASIDE;
     }
@@ -389,25 +385,20 @@ fn settle(row: &[usize], items: &mut [Item], wanted: &[f64]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kurbo::Rect;
 
-    const BOX: Size = Size {
-        width: 100.0,
-        height: 50.0,
-    };
+    const BOX: Size = Size::new(100.0, 50.0);
 
     fn arrow(from: usize, to: usize, label: Option<f64>) -> Arrow {
         Arrow {
             from,
             to,
-            label: label.map(|width| Size {
-                width,
-                height: 25.0,
-            }),
+            label: label.map(|width| Size::new(width, 25.0)),
         }
     }
 
-    fn apart(a: (f64, f64), b: (f64, f64)) -> bool {
-        (a.0 - b.0).abs() >= BOX.width || (a.1 - b.1).abs() >= BOX.height
+    fn apart(a: Point, b: Point) -> bool {
+        (a.x - b.x).abs() >= BOX.width || (a.y - b.y).abs() >= BOX.height
     }
 
     #[test]
@@ -434,8 +425,8 @@ mod tests {
                 }
             }
             let along = |at: usize| match sideways {
-                true => layout.boxes[at].0,
-                false => layout.boxes[at].1,
+                true => layout.boxes[at].x,
+                false => layout.boxes[at].y,
             };
             for (from, to) in [(0, 1), (1, 2), (1, 3), (2, 4), (5, 4)] {
                 assert!(along(from) < along(to), "{from} {to}");
@@ -445,11 +436,9 @@ mod tests {
             for (arrow, bends) in arrows.iter().zip(&layout.bends) {
                 assert!(arrow.label.is_none() || bends.len() % 2 == 1);
                 for bend in bends {
-                    let inside = |middle: &&(f64, f64)| {
-                        (middle.0 - bend.0).abs() < BOX.width / 2.0
-                            && (middle.1 - bend.1).abs() < BOX.height / 2.0
-                    };
-                    assert_eq!(layout.boxes.iter().find(inside), None);
+                    let inside =
+                        |middle: &Point| Rect::from_center_size(*middle, BOX).contains(*bend);
+                    assert!(!layout.boxes.iter().any(inside));
                 }
             }
             assert_eq!(layout.bends[9].len(), 1);
@@ -459,9 +448,9 @@ mod tests {
     #[test]
     fn a_chain_is_straight_and_loose_boxes_fill_a_square() {
         let chain = layered(&[BOX; 3], &[arrow(0, 1, None), arrow(1, 2, None)], false);
-        assert!(chain.boxes.iter().all(|at| at.0 == chain.boxes[0].0));
+        assert!(chain.boxes.iter().all(|at| at.x == chain.boxes[0].x));
         let loose = layered(&[BOX; 4], &[], false).boxes;
-        assert_eq!((loose[0].0, loose[0].1), (loose[2].0, loose[1].1));
+        assert_eq!(loose[0], Point::new(loose[2].x, loose[1].y));
         assert!(layered(&[], &[], false).boxes.is_empty());
     }
 }

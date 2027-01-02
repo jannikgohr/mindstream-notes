@@ -6,7 +6,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-use layout::{Arrow, Size};
+use kurbo::{Line, Point, Rect, Size, Vec2};
+use layout::Arrow;
 use mindstream_storage_core::yrs_doc;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -214,16 +215,24 @@ impl Scene {
             .find(|element| element["containerId"] == json!(holder))
     }
 
+    fn words_id(&self, holder: &str) -> Option<String> {
+        self.words(holder).map(|words| text(words, "id").into())
+    }
+
+    /// The arrows that begin or end at a box, by ID.
+    fn arrows_at(&self, id: &str) -> Vec<String> {
+        let joined = |arrow: &&Value| ends(arrow).contains(&Some(id));
+        let arrows = self.shown().filter(joined);
+        arrows.map(|arrow| text(arrow, "id").into()).collect()
+    }
+
     /// The one text that stands over a box. Many people put it there and not
     /// into the box.
     fn over(&self, node: &Value) -> Option<&Value> {
-        let (left, top, right, bottom) = bounds(node);
         let mut inside = self.shown().filter(|words| {
-            let (x, y) = middle(words);
             text(words, "type") == "text"
                 && words["containerId"].is_null()
-                && (left..right).contains(&x)
-                && (top..bottom).contains(&y)
+                && bounds(node).contains(middle(words))
         });
         inside.next().filter(|_| inside.next().is_none())
     }
@@ -332,18 +341,7 @@ impl Scene {
         let background = scene
             .get("appState")
             .and_then(|app| app["viewBackgroundColor"].as_str());
-        let mut elements: Vec<Value> = self.shown().cloned().collect();
-        let arrows: HashSet<String> = elements
-            .iter()
-            .filter(|element| text(element, "type") == "arrow")
-            .map(|element| text(element, "id").into())
-            .collect();
-        for element in &mut elements {
-            if arrows.contains(text(element, "containerId")) {
-                element["onArrow"] = json!(true);
-            }
-        }
-        picture::scene(&elements, background, file)
+        picture::scene(&self.shown().collect::<Vec<_>>(), background, file)
     }
 
     pub fn edit(&mut self, edit: Edit) -> AppResult<()> {
@@ -417,30 +415,24 @@ impl Scene {
             return invalid(format!("the drawing has no {id:?} to remove"));
         };
         let mut gone = vec![id.to_string()];
-        if !ends(element).iter().any(Option::is_some) {
-            let joined = |arrow: &&Value| ends(arrow).contains(&Some(id));
-            let arrows = self.shown().filter(joined);
-            gone.extend(arrows.map(|arrow| text(arrow, "id").to_string()));
+        if ends(element) == [None, None] {
+            gone.extend(self.arrows_at(id));
         }
-        let words: Vec<_> = gone.iter().filter_map(|id| self.words(id)).collect();
-        let words: Vec<_> = words.iter().map(|words| text(words, "id").into()).collect();
+        let words: Vec<_> = gone.iter().filter_map(|id| self.words_id(id)).collect();
         gone.extend(words);
+        let is_gone = |bound: &Value| gone.iter().any(|id| bound["id"] == json!(id));
         let holders: Vec<String> = self
             .shown()
             .filter(|element| {
-                let bound = element["boundElements"].as_array().into_iter().flatten();
-                bound
-                    .clone()
-                    .any(|it| gone.iter().any(|id| it["id"] == json!(id)))
+                let bound = element["boundElements"].as_array();
+                bound.is_some_and(|all| all.iter().any(is_gone))
             })
             .map(|element| text(element, "id").into())
             .collect();
         for id in &holders {
-            let Some(element) = self.change(id) else {
-                continue;
-            };
-            if let Some(bound) = element["boundElements"].as_array_mut() {
-                bound.retain(|it| !gone.iter().any(|id| it["id"] == json!(id)));
+            let bound = self.change(id).map(|element| &mut element["boundElements"]);
+            if let Some(Value::Array(bound)) = bound {
+                bound.retain(|it| !is_gone(it));
             }
         }
         for id in &gone {
@@ -516,7 +508,7 @@ impl Scene {
         Ok(())
     }
 
-    fn set_words(&mut self, id: &str, lines: &str, whole: &str, size: Size, center: (f64, f64)) {
+    fn set_words(&mut self, id: &str, lines: &str, whole: &str, size: Size, center: Point) {
         if let Some(words) = self.change(id) {
             words["text"] = json!(lines);
             words["originalText"] = json!(whole);
@@ -529,30 +521,21 @@ impl Scene {
         let Some(element) = self.get(id) else { return };
         let center = middle(element);
         let need = around(text(element, "type"), words);
-        let (width, height) = (number(element, "width"), number(element, "height"));
+        let Size { width, height } = size(element);
         if need.width <= width + 20.0 && need.height <= height + 10.0 {
             return;
         }
-        let size = Size {
-            width: width.max(need.width),
-            height: height.max(need.height),
-        };
+        let size = Size::new(width.max(need.width), height.max(need.height));
         if let Some(element) = self.change(id) {
             resize(element, size, center);
         }
-        let joined = |arrow: &&Value| ends(arrow).contains(&Some(id));
-        let arrows: Vec<String> = self
-            .shown()
-            .filter(joined)
-            .map(|arrow| text(arrow, "id").into())
-            .collect();
-        for arrow in arrows {
+        for arrow in self.arrows_at(id) {
             self.attach(&arrow);
         }
     }
 
     /// Put words into a box or onto an arrow.
-    fn hold(&mut self, holder: &str, lines: &str, whole: &str, size: Size, center: (f64, f64)) {
+    fn hold(&mut self, holder: &str, lines: &str, whole: &str, size: Size, center: Point) {
         let id = new_id();
         let mut words = text_element(&id, lines, whole, size);
         words["containerId"] = json!(holder);
@@ -621,14 +604,9 @@ impl Scene {
     /// An arrow that has no place yet. Gives its ID.
     fn add_edge(&mut self, edge: &Edge) -> String {
         let id = new_id();
-        let nothing = Size {
-            width: 0.0,
-            height: 0.0,
-        };
-        let mut arrow = element(&id, "arrow", nothing);
         let heads = edge.heads.unwrap_or_default();
         let binding = |to: &str| json!({ "elementId": to, "focus": 0, "gap": GAP });
-        let more = json!({
+        let arrow = json!({
             "points": [[0, 0], [0, 0]],
             "lastCommittedPoint": null,
             "startBinding": binding(&edge.from),
@@ -639,10 +617,7 @@ impl Scene {
             "roundness": { "type": 2 },
             "strokeStyle": if edge.dashed == Some(true) { "dashed" } else { "solid" },
         });
-        for (key, value) in more.as_object().into_iter().flatten() {
-            arrow[key] = value.clone();
-        }
-        self.add(arrow);
+        self.add(with(element(&id, "arrow", Size::ZERO), arrow));
         self.bind(&edge.from, "arrow", &id);
         if edge.from != edge.to {
             self.bind(&edge.to, "arrow", &id);
@@ -652,14 +627,14 @@ impl Scene {
             let whole: String = whole.chars().take(LONGEST_TEXT).collect();
             let lines = wrapped(&whole, 200.0, FONT_SIZE);
             let size = measured(&lines, FONT_SIZE);
-            self.hold(&id, &lines, &whole, size, (0.0, 0.0));
+            self.hold(&id, &lines, &whole, size, Point::ZERO);
         }
         id
     }
 
     /// Move an element, and the words in it, to a new middle.
-    fn put(&mut self, id: &str, center: (f64, f64)) {
-        let words = self.words(id).map(|words| text(words, "id").to_string());
+    fn put(&mut self, id: &str, center: Point) {
+        let words = self.words_id(id);
         for id in words.iter().map(String::as_str).chain([id]) {
             if let Some(element) = self.change(id) {
                 resize(element, size(element), center);
@@ -668,11 +643,11 @@ impl Scene {
     }
 
     /// Lead an arrow through `bends` from the edge of one box to the other's.
-    fn lead(&mut self, id: &str, bends: &[(f64, f64)]) {
+    fn lead(&mut self, id: &str, bends: &[Point]) {
         let Some(arrow) = self.get(id) else { return };
         let [from, to] = ends(arrow).map(|id| id.and_then(|id| self.get(id)));
         let own = points(arrow);
-        let free = |at: Option<&(f64, f64)>| at.copied().unwrap_or_default();
+        let free = |at: Option<&Point>| at.copied().unwrap_or_default();
         let mut line = Vec::new();
         match (from, to) {
             (Some(one), Some(other)) if text(one, "id") == text(other, "id") => {
@@ -688,45 +663,36 @@ impl Scene {
                 line.push(to.map_or(end, |to| border(to, last)));
             }
         }
-        let (x, y) = line[0];
-        let all = |axis: fn(&(f64, f64)) -> f64| {
-            let least = line.iter().map(axis).fold(f64::INFINITY, f64::min);
-            line.iter().map(axis).fold(f64::NEG_INFINITY, f64::max) - least
-        };
-        let size = (all(|at| at.0), all(|at| at.1));
-        let points: Vec<_> = line.iter().map(|at| [at.0 - x, at.1 - y]).collect();
+        let start = line[0];
+        let all = Rect::from_points(start, start);
+        let all = line.iter().fold(all, |all, at| all.union_pt(*at));
+        let points: Vec<_> = line.iter().map(|at| *at - start).collect();
+        let points: Vec<_> = points.iter().map(|way| [way.x, way.y]).collect();
         // Where Excalidraw puts the words on an arrow.
         let half = line.len() / 2;
         let center = match line.len() % 2 {
             1 => line[half],
-            _ => (
-                (line[half - 1].0 + line[half].0) / 2.0,
-                (line[half - 1].1 + line[half].1) / 2.0,
-            ),
+            _ => line[half - 1].midpoint(line[half]),
         };
         if let Some(arrow) = self.change(id) {
-            arrow["x"] = json!(x);
-            arrow["y"] = json!(y);
-            arrow["width"] = json!(size.0);
-            arrow["height"] = json!(size.1);
+            arrow["x"] = json!(start.x);
+            arrow["y"] = json!(start.y);
+            arrow["width"] = json!(all.width());
+            arrow["height"] = json!(all.height());
             arrow["points"] = json!(points);
         }
-        if let Some(words) = self.words(id).map(|words| text(words, "id").to_string()) {
-            if let Some(words) = self.change(&words) {
-                resize(words, self::size(words), center);
-            }
+        let words = self.words_id(id);
+        if let Some(words) = words.and_then(|words| self.change(&words)) {
+            resize(words, size(words), center);
         }
     }
 
     /// Lead an arrow anew where its boxes are now, by the bends it has.
     fn attach(&mut self, id: &str) {
         let Some(arrow) = self.get(id) else { return };
-        let (x, y) = (number(arrow, "x"), number(arrow, "y"));
-        let points = points(arrow);
-        let inner = points.len().saturating_sub(1);
-        let bends = points.get(1..inner).unwrap_or_default();
-        let bends: Vec<_> = bends.iter().map(|at| (at.0 + x, at.1 + y)).collect();
-        self.lead(id, &bends);
+        if let [_, bends @ .., _] = &course(arrow)[..] {
+            self.lead(id, bends);
+        }
     }
 
     /// Place every box and arrow by what joins them.
@@ -786,24 +752,25 @@ impl Scene {
             }
             arrows.push(arrow);
         }
-        let corner = self.corner(&ids, added);
         let layout = layout::layered(&sizes, &arrows, sideways);
-        let halves = layout.boxes.iter().zip(&sizes);
-        let least = halves.fold((f64::INFINITY, f64::INFINITY), |least, (at, size)| {
-            (
-                least.0.min(at.0 - size.width / 2.0),
-                least.1.min(at.1 - size.height / 2.0),
-            )
-        });
-        let moved = |at: &(f64, f64)| (at.0 - least.0 + corner.0, at.1 - least.1 + corner.1);
+        let placed = layout.boxes.iter().zip(&sizes);
+        let placed = placed.map(|(at, size)| Rect::from_center_size(*at, *size));
+        let Some(all) = placed.reduce(|all, one| all.union(one)) else {
+            return;
+        };
+        let way = self.corner(&ids, added) - all.origin();
         for (id, at) in ids.iter().zip(&layout.boxes) {
-            self.put(id, moved(at));
+            self.put(id, *at + way);
         }
         for ((id, bends), arrow) in edges.iter().zip(&layout.bends).zip(&arrows) {
-            let mut bends: Vec<_> = bends.iter().map(moved).collect();
+            let mut bends: Vec<_> = bends.iter().map(|at| *at + way).collect();
             if arrow.from == arrow.to {
-                let (x, y) = moved(&layout.boxes[arrow.from]);
-                bends = vec![if sideways { (x, y + 1.0) } else { (x + 1.0, y) }];
+                let out = if sideways {
+                    Vec2::new(0.0, 1.0)
+                } else {
+                    Vec2::new(1.0, 0.0)
+                };
+                bends = vec![layout.boxes[arrow.from] + way + out];
             }
             self.lead(id, &bends);
         }
@@ -811,29 +778,22 @@ impl Scene {
 
     /// Where the top left of the boxes `ids` goes: where the old ones have it,
     /// or else below what is in the drawing besides them.
-    fn corner(&self, ids: &[String], added: &[String]) -> (f64, f64) {
+    fn corner(&self, ids: &[String], added: &[String]) -> Point {
         let old = ids.iter().filter(|id| !added.contains(id));
-        let old: Vec<_> = old.filter_map(|id| self.get(id)).map(bounds).collect();
-        let least = |all: &[Bounds]| {
-            let first = (f64::INFINITY, f64::INFINITY);
-            all.iter()
-                .fold(first, |least, it| (least.0.min(it.0), least.1.min(it.1)))
-        };
-        if !old.is_empty() {
-            return least(&old);
+        let old = old.filter_map(|id| self.get(id)).map(bounds);
+        if let Some(old) = old.reduce(|all, one| all.union(one)) {
+            return old.origin();
         }
-        let others: Vec<_> = self
-            .shown()
-            .filter(|element| {
-                let own = |key: &str| ids.iter().any(|id| id == text(element, key));
-                !own("id") && !own("containerId") && ends(element) == [None, None]
-            })
-            .filter(|element| !self.holds_an_arrows_words(element))
-            .map(bounds)
-            .collect();
-        match others.iter().map(|it| it.3).reduce(f64::max) {
-            Some(lowest) => (least(&others).0, lowest + APART),
-            None => (0.0, 0.0),
+        let others = self.shown().filter(|element| {
+            let own = |key: &str| ids.iter().any(|id| id == text(element, key));
+            !own("id")
+                && !own("containerId")
+                && ends(element) == [None, None]
+                && !self.holds_an_arrows_words(element)
+        });
+        match others.map(bounds).reduce(|all, one| all.union(one)) {
+            Some(others) => Point::new(others.x0, others.y1 + APART),
+            None => Point::ZERO,
         }
     }
 
@@ -887,7 +847,7 @@ impl Scene {
     }
 
     /// Where something is that a new box must not lie on.
-    fn taken(&self, id: &str, waiting: &[&str]) -> Vec<Bounds> {
+    fn taken(&self, id: &str, waiting: &[&str]) -> Vec<Rect> {
         let has_no_place = |it: &str| it == id || waiting.contains(&it);
         self.shown()
             .filter(|element| {
@@ -904,31 +864,23 @@ impl Scene {
     fn lines(&self, edit: &Edit, waiting: &[&str], id: &str) -> Vec<Line> {
         let mut lines = Vec::new();
         for arrow in self.shown() {
-            let (x, y) = (number(arrow, "x"), number(arrow, "y"));
-            let points: Vec<_> = points(arrow)
-                .iter()
-                .map(|at| (at.0 + x, at.1 + y))
-                .collect();
-            lines.extend(points.windows(2).map(|ends| (ends[0], ends[1])));
+            let course = course(arrow);
+            lines.extend(course.windows(2).map(|ends| Line::new(ends[0], ends[1])));
         }
         let place = |it: &str| {
             let placed = it != id && !waiting.contains(&it);
             self.get(it).filter(|_| placed).map(middle)
         };
         let new = edit.edges.iter();
-        lines.extend(new.filter_map(|edge| Some((place(&edge.from)?, place(&edge.to)?))));
+        lines.extend(new.filter_map(|edge| Some(Line::new(place(&edge.from)?, place(&edge.to)?))));
         lines
     }
 }
 
-/// Left, top, right and bottom.
-type Bounds = (f64, f64, f64, f64);
-type Line = ((f64, f64), (f64, f64));
-
 /// A box that a new one is joined to.
 struct Near {
     /// Its middle.
-    at: (f64, f64),
+    at: Point,
     size: Size,
     /// 1 if the new one comes after it and -1 if before.
     after: f64,
@@ -936,63 +888,41 @@ struct Near {
     words: Size,
 }
 
-fn below_all(taken: &[Bounds], own: Size) -> (f64, f64) {
-    let Some(lowest) = taken.iter().map(|it| it.3).reduce(f64::max) else {
-        return (0.0, 0.0);
-    };
-    let left = taken.iter().map(|it| it.0).fold(f64::INFINITY, f64::min);
-    (left + own.width / 2.0, lowest + APART + own.height / 2.0)
+fn below_all(taken: &[Rect], own: Size) -> Point {
+    let all = taken.iter().copied().reduce(|all, one| all.union(one));
+    all.map_or(Point::ZERO, |all| {
+        Point::new(all.x0, all.y1 + APART) + own.to_vec2() / 2.0
+    })
 }
 
 /// The free place closest to where the boxes `near` would have the new one.
 /// An arrow through a box counts like a long way, and so does an arrow that
 /// is too short for its words.
-fn best_place(
-    near: &[Near],
-    taken: &[Bounds],
-    lines: &[Line],
-    own: Size,
-    sideways: bool,
-) -> (f64, f64) {
+fn best_place(near: &[Near], taken: &[Rect], lines: &[Line], own: Size, sideways: bool) -> Point {
     const STEP: f64 = 40.0;
     const THROUGH: f64 = 800.0;
-    let wanted = |it: &Near| match sideways {
-        true => {
-            let way = (it.size.width + own.width) / 2.0 + it.words.width + APART;
-            (it.at.0 + way * it.after, it.at.1)
-        }
-        false => {
-            let way = (it.size.height + own.height) / 2.0 + it.words.height + APART;
-            (it.at.0, it.at.1 + way * it.after)
+    let wanted = |it: &Near| {
+        let way = (it.size + own) / 2.0 + it.words + Size::new(APART, APART);
+        match sideways {
+            true => it.at + Vec2::new(way.width * it.after, 0.0),
+            false => it.at + Vec2::new(0.0, way.height * it.after),
         }
     };
-    let free = |at: (f64, f64)| {
-        let half = (own.width / 2.0 + 20.0, own.height / 2.0 + 20.0);
-        !taken.iter().any(|(left, top, right, bottom)| {
-            at.0 + half.0 > *left
-                && at.0 - half.0 < *right
-                && at.1 + half.1 > *top
-                && at.1 - half.1 < *bottom
-        })
-    };
-    let cost = |at: (f64, f64)| -> f64 {
+    let cost = |at: Point| -> f64 {
         let cost = |it: &Near| {
-            let ideal = wanted(it);
-            let through = taken
-                .iter()
-                .filter(|other| passes((it.at, at), other))
-                .count();
-            let aside = (at.0 - it.at.0).abs() - (it.size.width + own.width) / 2.0;
-            let down = (at.1 - it.at.1).abs() - (it.size.height + own.height) / 2.0;
-            let short = (it.words.width + 50.0 - aside).min(it.words.height + 50.0 - down);
-            (at.0 - ideal.0).abs()
-                + (at.1 - ideal.1).abs()
-                + short.max(0.0) * 8.0
+            let (way, off) = (at - it.at, at - wanted(it));
+            let line = Line::new(it.at, at);
+            let through = taken.iter().filter(|other| passes(line, **other)).count();
+            let between = (it.size + own) / 2.0;
+            let aside = it.words.width + between.width - way.x.abs();
+            let down = it.words.height + between.height - way.y.abs();
+            off.x.abs()
+                + off.y.abs()
+                + (aside.min(down) + 50.0).max(0.0) * 8.0
                 + through as f64 * THROUGH
         };
-        let (x, y) = (own.width / 2.0, own.height / 2.0);
-        let it = (at.0 - x, at.1 - y, at.0 + x, at.1 + y);
-        let over = lines.iter().filter(|line| passes(**line, &it)).count();
+        let it = Rect::from_center_size(at, own);
+        let over = lines.iter().filter(|line| passes(**line, it)).count();
         near.iter().map(cost).sum::<f64>() + over as f64 * THROUGH
     };
     let mut best = (f64::INFINITY, wanted(&near[0]));
@@ -1002,15 +932,14 @@ fn best_place(
             for (across, down) in
                 (-reach..=reach).flat_map(|x| (-reach..=reach).map(move |y| (x, y)))
             {
-                let at = (
-                    start.0 + f64::from(across) * STEP,
-                    start.1 + f64::from(down) * STEP,
-                );
-                if free(at) {
-                    let cost = cost(at);
-                    if cost < best.0 {
-                        best = (cost, at);
-                    }
+                let at = start + Vec2::new(f64::from(across), f64::from(down)) * STEP;
+                let room = Rect::from_center_size(at, own).inflate(20.0, 20.0);
+                if taken.iter().any(|other| room.overlaps(*other)) {
+                    continue;
+                }
+                let cost = cost(at);
+                if cost < best.0 {
+                    best = (cost, at);
                 }
             }
         }
@@ -1022,19 +951,15 @@ fn best_place(
 }
 
 /// Whether the line goes through the box, other than to end in it.
-fn passes((from, to): Line, (left, top, right, bottom): &Bounds) -> bool {
-    let inside =
-        |at: (f64, f64)| (*left..=*right).contains(&at.0) && (*top..=*bottom).contains(&at.1);
-    if inside(from) || inside(to) {
+fn passes(line: Line, it: Rect) -> bool {
+    if it.contains(line.p0) || it.contains(line.p1) {
         return false;
     }
+    let (from, way) = (line.p0, line.p1 - line.p0);
     let (mut enters, mut leaves) = (0.0_f64, 1.0_f64);
-    for (start, way, low, high) in [
-        (from.0, to.0 - from.0, left, right),
-        (from.1, to.1 - from.1, top, bottom),
-    ] {
+    for (start, way, low, high) in [(from.x, way.x, it.x0, it.x1), (from.y, way.y, it.y0, it.y1)] {
         if way == 0.0 {
-            if start < *low || start > *high {
+            if start < low || start > high {
                 return false;
             }
             continue;
@@ -1057,59 +982,56 @@ fn said(words: &Value) -> String {
 }
 
 fn size(element: &Value) -> Size {
-    Size {
-        width: number(element, "width"),
-        height: number(element, "height"),
-    }
+    Size::new(number(element, "width"), number(element, "height"))
 }
 
-fn middle(element: &Value) -> (f64, f64) {
-    (
-        number(element, "x") + number(element, "width") / 2.0,
-        number(element, "y") + number(element, "height") / 2.0,
-    )
+fn bounds(element: &Value) -> Rect {
+    let corner = Point::new(number(element, "x"), number(element, "y"));
+    Rect::from_origin_size(corner, size(element))
 }
 
-fn bounds(element: &Value) -> Bounds {
-    let (x, y) = (number(element, "x"), number(element, "y"));
-    let size = size(element);
-    (x, y, x + size.width, y + size.height)
+fn middle(element: &Value) -> Point {
+    bounds(element).center()
 }
 
-fn points(arrow: &Value) -> Vec<(f64, f64)> {
+/// From the element's own corner.
+fn points(arrow: &Value) -> Vec<Point> {
     let points = arrow["points"].as_array().into_iter().flatten();
     points
-        .filter_map(|at| Some((at[0].as_f64()?, at[1].as_f64()?)))
+        .filter_map(|at| Some(Point::new(at[0].as_f64()?, at[1].as_f64()?)))
         .collect()
 }
 
-fn resize(element: &mut Value, size: Size, center: (f64, f64)) {
+/// The points of an arrow where the drawing has them.
+fn course(arrow: &Value) -> Vec<Point> {
+    let corner = bounds(arrow).origin().to_vec2();
+    points(arrow).into_iter().map(|at| at + corner).collect()
+}
+
+fn resize(element: &mut Value, size: Size, center: Point) {
+    let place = Rect::from_center_size(center, size);
     element["width"] = json!(size.width);
     element["height"] = json!(size.height);
-    element["x"] = json!(center.0 - size.width / 2.0);
-    element["y"] = json!(center.1 - size.height / 2.0);
+    element["x"] = json!(place.x0);
+    element["y"] = json!(place.y0);
 }
 
 /// Where a line from the middle of a box to `to` leaves it, a bit outside.
-fn border(element: &Value, to: (f64, f64)) -> (f64, f64) {
-    let (x, y) = middle(element);
-    let (dx, dy) = (to.0 - x, to.1 - y);
-    let long = dx.hypot(dy);
+fn border(element: &Value, to: Point) -> Point {
+    let (from, size) = (middle(element), size(element));
+    let way = to - from;
+    let long = way.hypot();
     if long == 0.0 {
-        return (x, y);
+        return from;
     }
-    let half = (
-        (number(element, "width") / 2.0).max(1.0),
-        (number(element, "height") / 2.0).max(1.0),
-    );
-    let (across, down) = (dx.abs() / half.0, dy.abs() / half.1);
+    let across = way.x.abs() / (size.width / 2.0).max(1.0);
+    let down = way.y.abs() / (size.height / 2.0).max(1.0);
     let part = match text(element, "type") {
         "ellipse" => 1.0 / across.hypot(down),
         "diamond" => 1.0 / (across + down),
         _ => 1.0 / across.max(down),
     };
-    let part = (part + GAP / long).min(1.0);
-    (x + dx * part, y + dy * part)
+    from + way * (part + GAP / long).min(1.0)
 }
 
 /// How wide a line of words in a box can be, as `getBoundTextMaxWidth` of
@@ -1134,15 +1056,13 @@ fn room(kind: &str) -> f64 {
 
 /// How large a box is that has room for `words`.
 fn around(kind: &str, words: Size) -> Size {
-    let (part, width, height) = match kind {
-        "ellipse" => (std::f64::consts::SQRT_2, 20.0, 20.0),
-        "diamond" => (2.0, 14.0, 14.0),
-        _ => (1.0, 40.0, 35.0),
+    let (part, more) = match kind {
+        "ellipse" => (std::f64::consts::SQRT_2, Size::new(20.0, 20.0)),
+        "diamond" => (2.0, Size::new(14.0, 14.0)),
+        _ => (1.0, Size::new(40.0, 35.0)),
     };
-    Size {
-        width: ((words.width + width) * part).max(80.0).ceil(),
-        height: ((words.height + height) * part).max(60.0).ceil(),
-    }
+    let need = (words + more) * part;
+    Size::new(need.width.max(80.0), need.height.max(60.0)).ceil()
 }
 
 fn font_size(words: &Value) -> f64 {
@@ -1172,10 +1092,10 @@ fn line_width(line: &str, size: f64) -> f64 {
 
 fn measured(text: &str, size: f64) -> Size {
     let widest = text.lines().map(|line| line_width(line, size));
-    Size {
-        width: widest.fold(0.0, f64::max).max(10.0),
-        height: text.lines().count().max(1) as f64 * size * LINE_HEIGHT,
-    }
+    Size::new(
+        widest.fold(10.0, f64::max),
+        text.lines().count().max(1) as f64 * size * LINE_HEIGHT,
+    )
 }
 
 fn wrapped(text: &str, room: f64, size: f64) -> String {
@@ -1241,8 +1161,7 @@ fn element(id: &str, kind: &str, size: Size) -> Value {
 }
 
 fn text_element(id: &str, lines: &str, whole: &str, size: Size) -> Value {
-    let mut words = element(id, "text", size);
-    let more = json!({
+    let words = json!({
         "text": lines,
         "originalText": whole,
         "fontSize": FONT_SIZE,
@@ -1253,38 +1172,38 @@ fn text_element(id: &str, lines: &str, whole: &str, size: Size) -> Value {
         "autoResize": true,
         "lineHeight": LINE_HEIGHT,
     });
-    for (key, value) in more.as_object().into_iter().flatten() {
-        words[key] = value.clone();
+    with(element(id, "text", size), words)
+}
+
+fn with(mut element: Value, more: Value) -> Value {
+    if let (Value::Object(element), Value::Object(more)) = (&mut element, more) {
+        element.extend(more);
     }
-    words
+    element
 }
 
 /// Whether an arrow from a box to itself goes below it, and not to its right.
-fn below(element: &Value, bends: &[(f64, f64)]) -> bool {
-    let (x, y) = middle(element);
-    bends.first().is_some_and(|at| at.1 - y > at.0 - x)
+fn below(element: &Value, bends: &[Point]) -> bool {
+    let way = bends.first().map(|at| *at - middle(element));
+    way.is_some_and(|way| way.y > way.x)
 }
 
 /// How far an arrow from a box to itself goes out from it, and half of how
 /// wide it is there, with room for the words on it.
 fn loop_size(words: Option<Size>, below: bool) -> (f64, f64) {
-    let words = words.unwrap_or(Size {
-        width: 0.0,
-        height: 0.0,
-    });
+    let words = words.unwrap_or_default();
     match below {
         true => (words.height / 2.0 + 30.0, words.width / 2.0 + 20.0),
         false => (words.width / 2.0 + 30.0, words.height / 2.0 + 15.0),
     }
 }
 
-fn around_itself(element: &Value, words: Option<Size>, below: bool) -> Vec<(f64, f64)> {
-    let (x, y) = middle(element);
+fn around_itself(element: &Value, words: Option<Size>, below: bool) -> Vec<Point> {
     let (out, half) = loop_size(words, below);
-    let size = size(element);
+    let (at, size) = (middle(element), size(element) / 2.0);
     let corner = |side: f64| match below {
-        true => (x - half * side, y + size.height / 2.0 + out),
-        false => (x + size.width / 2.0 + out, y + half * side),
+        true => at + Vec2::new(-half * side, size.height + out),
+        false => at + Vec2::new(size.width + out, half * side),
     };
     let (first, last) = (corner(-1.0), corner(1.0));
     vec![border(element, first), first, last, border(element, last)]

@@ -37,16 +37,14 @@ fn faults(scene: &Scene) -> Vec<String> {
     let mut faults = Vec::new();
     let nodes = scene.nodes();
     for (at, one) in nodes.iter().enumerate() {
-        let (left, top, right, bottom) = bounds(one);
+        let place = bounds(one);
         for other in &nodes[at + 1..] {
-            let it = bounds(other);
-            if it.0 < right && it.2 > left && it.1 < bottom && it.3 > top {
+            if place.overlaps(bounds(other)) {
                 faults.push(format!("{} is over {}", one["id"], other["id"]));
             }
         }
         if let Some(words) = scene.words(text(one, "id")) {
-            let it = bounds(words);
-            if it.0 < left || it.1 < top || it.2 > right || it.3 > bottom {
+            if !place.contains_rect(bounds(words)) {
                 faults.push(format!("the words leave {}", one["id"]));
             }
         }
@@ -82,8 +80,8 @@ fn a_diagram_reads_back_as_it_was_given() {
         .find(|it| text(it, "type") == "arrow")
         .unwrap();
     let (start, stock) = (scene.get("start").unwrap(), scene.get("stock").unwrap());
-    assert!(number(arrow, "y") > bounds(start).3);
-    assert!(number(arrow, "y") + number(arrow, "height") < bounds(stock).1);
+    assert!(number(arrow, "y") > bounds(start).y1);
+    assert!(number(arrow, "y") + number(arrow, "height") < bounds(stock).y0);
     let keys: Vec<_> = scene.elements.iter().map(|it| text(it, "index")).collect();
     assert!(keys.windows(2).all(|pair| pair[0] < pair[1]), "{keys:?}");
 }
@@ -179,7 +177,7 @@ fn a_step_between_two_others_has_arrows_that_cross_no_box() {
             ("ship", "watch"),
         ] {
             for other in scene.nodes() {
-                let crossed = passes((at(from), at(to)), &bounds(other));
+                let crossed = passes(Line::new(at(from), at(to)), bounds(other));
                 assert!(
                     !crossed,
                     "{direction}: {from} to {to} crosses {}",
@@ -265,12 +263,12 @@ fn a_wrong_edit_says_what_is_wrong() {
 #[test]
 fn arranging_places_all_boxes_anew() {
     let mut scene = flow();
-    scene.put("wait", (0.0, 0.0));
-    scene.put("ship", (0.0, 0.0));
+    scene.put("wait", Point::ZERO);
+    scene.put("ship", Point::ZERO);
     assert_ne!(faults(&scene), [""; 0]);
     change(&mut scene, json!({ "arrange": true, "direction": "right" })).unwrap();
     assert_eq!(faults(&scene), [""; 0]);
-    let left = |id: &str| bounds(scene.get(id).unwrap()).0;
+    let left = |id: &str| bounds(scene.get(id).unwrap()).x0;
     assert!(left("start") < left("stock") && left("stock") < left("ship"));
 }
 

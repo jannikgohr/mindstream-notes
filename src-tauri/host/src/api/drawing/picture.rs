@@ -1,14 +1,16 @@
 //! How a drawing looks, for a model to see. Plain lines stand for the ones
 //! that Excalidraw draws by hand.
 
+use std::collections::HashSet;
 use std::fmt::Write;
 use std::sync::{Arc, LazyLock};
 
+use kurbo::{Point, Rect, Size, Vec2};
 use resvg::usvg::{self, fontdb, ImageHrefResolver};
 use serde_json::Value;
 use tiny_skia::{Pixmap, Transform};
 
-use super::{number, points, text};
+use super::{bounds, number, points, text};
 
 /// The app's own for drawings, all its parts in one file.
 pub const FONT: &[u8] = include_bytes!("../../../fonts/Excalifont-Regular.ttf");
@@ -50,23 +52,15 @@ pub fn svg(file: &[u8], side: u32) -> Option<Pixmap> {
 
 /// The drawing as an SVG. `file` gives an image of it as a `data:` address.
 pub fn scene(
-    elements: &[Value],
+    elements: &[&Value],
     background: Option<&str>,
     file: impl Fn(&str) -> Option<String>,
 ) -> String {
-    let (mut left, mut top) = (f64::INFINITY, f64::INFINITY);
-    let (mut right, mut bottom) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for element in elements {
-        for (x, y) in corners(element) {
-            (left, top) = (left.min(x), top.min(y));
-            (right, bottom) = (right.max(x), bottom.max(y));
-        }
-    }
-    if left > right {
-        (left, top, right, bottom) = (0.0, 0.0, 100.0, 100.0);
-    }
-    (left, top) = (left - MARGIN, top - MARGIN);
-    let (width, height) = (right - left + MARGIN, bottom - top + MARGIN);
+    let all = elements.iter().map(|element| hull(element));
+    let all = all.reduce(|all, one| all.union(one));
+    let all = all.unwrap_or(Rect::new(0.0, 0.0, 100.0, 100.0));
+    let frame = all.inflate(MARGIN, MARGIN);
+    let (left, top, width, height) = (frame.x0, frame.y0, frame.width(), frame.height());
     let background = match background {
         None | Some("transparent") => "#ffffff",
         Some(color) => color,
@@ -77,18 +71,30 @@ pub fn scene(
          viewBox=\"{left} {top} {width} {height}\"><rect x=\"{left}\" y=\"{top}\" \
          width=\"{width}\" height=\"{height}\" fill=\"{background}\"/>"
     );
+    let arrows: HashSet<&str> = elements
+        .iter()
+        .filter(|element| text(element, "type") == "arrow")
+        .map(|element| text(element, "id"))
+        .collect();
     for element in elements {
-        let (x, y) = (number(element, "x"), number(element, "y"));
-        let (width, height) = (number(element, "width"), number(element, "height"));
+        let place = bounds(element);
+        let (Point { x, y }, size) = (place.origin(), place.size());
         let opacity = element["opacity"].as_f64().unwrap_or(100.0) / 100.0;
         let angle = number(element, "angle").to_degrees();
-        let (middle_x, middle_y) = (x + width / 2.0, y + height / 2.0);
+        let Point {
+            x: middle_x,
+            y: middle_y,
+        } = place.center();
+        // So that the line does not go through the words on it.
+        let behind = arrows
+            .contains(text(element, "containerId"))
+            .then_some(background.as_str());
         let _ = write!(
             svg,
             "<g opacity=\"{opacity}\" transform=\"rotate({angle} {middle_x} {middle_y}) \
              translate({x} {y})\">"
         );
-        draw(&mut svg, element, (width, height), &background, &file);
+        draw(&mut svg, element, size, behind, &file);
         svg.push_str("</g>");
     }
     svg.push_str("</svg>");
@@ -96,15 +102,14 @@ pub fn scene(
 }
 
 /// Without what turning it does, which the margin mostly holds.
-fn corners(element: &Value) -> Vec<(f64, f64)> {
-    let (x, y) = (number(element, "x"), number(element, "y"));
-    match points(element) {
-        points if !points.is_empty() => points.iter().map(|at| (x + at.0, y + at.1)).collect(),
-        _ => vec![
-            (x, y),
-            (x + number(element, "width"), y + number(element, "height")),
-        ],
-    }
+fn hull(element: &Value) -> Rect {
+    let own = bounds(element);
+    let points = points(element).into_iter();
+    let points = points.map(|at| at + own.origin().to_vec2());
+    points
+        .map(|at| Rect::from_points(at, at))
+        .reduce(|all, one| all.union(one))
+        .unwrap_or(own)
 }
 
 fn safe(text: &str) -> String {
@@ -118,10 +123,11 @@ fn safe(text: &str) -> String {
 fn draw(
     svg: &mut String,
     element: &Value,
-    (width, height): (f64, f64),
-    background: &str,
+    size: Size,
+    behind: Option<&str>,
     file: &impl Fn(&str) -> Option<String>,
 ) {
+    let Size { width, height } = size;
     let stroke = safe(element["strokeColor"].as_str().unwrap_or("#1e1e1e"));
     let thick = element["strokeWidth"].as_f64().unwrap_or(2.0);
     let dashes = match text(element, "strokeStyle") {
@@ -189,7 +195,7 @@ fn draw(
             thick * 2.5
         ),
         "text" => {
-            if element["onArrow"] == Value::Bool(true) {
+            if let Some(background) = behind {
                 let _ = write!(
                     svg,
                     "<rect x=\"-4\" width=\"{}\" height=\"{height}\" fill=\"{background}\"/>",
@@ -200,7 +206,7 @@ fn draw(
             Ok(())
         }
         "image" => match file(text(element, "fileId")) {
-            Some(data) => image(svg, element, (width, height), &data),
+            Some(data) => image(svg, element, size, &data),
             None => write!(
                 svg,
                 "<rect width=\"{width}\" height=\"{height}\" fill=\"#e9ecef\" stroke=\"#868e96\"/>"
@@ -245,7 +251,7 @@ fn words(svg: &mut String, element: &Value, width: f64, color: &str) {
 fn image(
     svg: &mut String,
     element: &Value,
-    (width, height): (f64, f64),
+    Size { width, height }: Size,
     data: &str,
 ) -> std::fmt::Result {
     let data = safe(data);
@@ -270,9 +276,9 @@ fn image(
     )
 }
 
-fn path(points: &[(f64, f64)], round: bool) -> String {
+fn path(points: &[Point], round: bool) -> String {
     let mut path = String::new();
-    for (at, (x, y)) in points.iter().enumerate() {
+    for (at, Point { x, y }) in points.iter().enumerate() {
         let _ = if at == 0 {
             write!(path, "M{x} {y}")
         } else if round && points.len() > 2 {
@@ -281,10 +287,10 @@ fn path(points: &[(f64, f64)], round: bool) -> String {
             write!(
                 path,
                 "C{} {} {} {} {x} {y}",
-                from.0 + (x - before.0) / 6.0,
-                from.1 + (y - before.1) / 6.0,
-                x - (after.0 - from.0) / 6.0,
-                y - (after.1 - from.1) / 6.0,
+                from.x + (x - before.x) / 6.0,
+                from.y + (y - before.y) / 6.0,
+                x - (after.x - from.x) / 6.0,
+                y - (after.y - from.y) / 6.0,
             )
         } else {
             write!(path, "L{x} {y}")
@@ -293,25 +299,22 @@ fn path(points: &[(f64, f64)], round: bool) -> String {
     path
 }
 
-fn arrowhead(svg: &mut String, kind: &str, points: &[(f64, f64)], line: &str, color: &str) {
+fn arrowhead(svg: &mut String, kind: &str, points: &[Point], line: &str, color: &str) {
     let [.., from, tip] = points else { return };
     if kind.is_empty() {
         return;
     }
-    let (dx, dy) = (tip.0 - from.0, tip.1 - from.1);
-    let long = dx.hypot(dy);
+    let way = *tip - *from;
+    let long = way.hypot();
     if long == 0.0 {
         return;
     }
-    let (dx, dy) = (dx / long, dy / long);
+    let way = way / long;
     let size = (long / 2.0).min(18.0);
     // `along` from the tip backwards, `aside` to its left.
     let at = |along: f64, aside: f64| {
-        let (x, y) = (
-            tip.0 - dx * along - dy * aside,
-            tip.1 - dy * along + dx * aside,
-        );
-        format!("{x} {y}")
+        let at = *tip - way * along + Vec2::new(-way.y, way.x) * aside;
+        format!("{} {}", at.x, at.y)
     };
     let half = size * 0.45;
     let lines = |path: String| format!("<path d=\"{path}\" fill=\"none\" {line}/>");
@@ -319,7 +322,7 @@ fn arrowhead(svg: &mut String, kind: &str, points: &[(f64, f64)], line: &str, co
         "bar" | "crowfoot_one" => lines(format!("M{}L{}", at(0.0, half), at(0.0, -half))),
         "dot" | "circle" | "circle_outline" => format!(
             "<circle cx=\"{}\" cy=\"{}\" r=\"{half}\" fill=\"{color}\"/>",
-            tip.0, tip.1
+            tip.x, tip.y
         ),
         "crowfoot_many" | "crowfoot_one_or_many" => {
             let foot = at(size, 0.0);
