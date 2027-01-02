@@ -19,6 +19,7 @@
 
 use similar::{ChangeTag, TextDiff};
 use yrs::types::AsPrelim;
+use yrs::types::ToJson;
 use yrs::updates::decoder::Decode;
 use yrs::{
     Any, Array, Doc, GetString, In, Map, MapRef, Out, ReadTxn, StateVector, Text, Transact, Update,
@@ -292,8 +293,55 @@ pub fn plugin_data_owners(state: &[u8]) -> Vec<String> {
 
 pub struct InkPage {
     pub id: String,
+    pub width: f64,
+    pub height: f64,
     /// In page coordinates.
     pub strokes: Vec<mindstream_ink::Stroke>,
+}
+
+/// What an ink page is written on: `background` of `InkPage` in `page.ts`. It
+/// fills the page.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InkBackground {
+    pub asset_id: String,
+    pub page_index: usize,
+    /// The PDF to take the text from, if the background is another one.
+    pub text_asset_id: Option<String>,
+    /// `image` for a picture of the page, and nothing for a page of a PDF.
+    pub kind: Option<String>,
+    /// The text of the page in the picture.
+    pub text: Option<String>,
+}
+
+impl InkBackground {
+    pub fn files(&self) -> Vec<String> {
+        let text = self.text_asset_id.iter();
+        text.chain([&self.asset_id]).cloned().collect()
+    }
+}
+
+/// The backgrounds of the pages that have one, by page id.
+pub fn ink_backgrounds(state: &[u8]) -> std::collections::HashMap<String, InkBackground> {
+    map_as_json(state, "ink:pages")
+        .into_iter()
+        .filter_map(|(id, page)| {
+            let background = serde_json::from_value(page.get("background")?.clone()).ok()?;
+            Some((id, background))
+        })
+        .collect()
+}
+
+/// A map at the top of the document, for a reader that takes a few fields
+/// and can do without the rest.
+pub fn map_as_json(state: &[u8], name: &str) -> serde_json::Map<String, serde_json::Value> {
+    let doc = load(state);
+    let map = doc.get_or_insert_map(name);
+    let json = map.to_json(&doc.transact());
+    match serde_json::to_value(json) {
+        Ok(serde_json::Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    }
 }
 
 const INK_PAGE_GAP: f64 = 72.0;
@@ -458,6 +506,8 @@ pub fn ink_pages(state: &[u8]) -> Vec<InkPage> {
                 .collect();
             InkPage {
                 id: id.clone(),
+                width: *width,
+                height: *height,
                 strokes,
             }
         })
@@ -938,6 +988,21 @@ mod ink_pages_tests;
 /// Page id and its strokes as point lists, for [`ink_note_for_tests`].
 #[cfg(any(test, feature = "test-support"))]
 pub type TestInkPage<'a> = (&'a str, Vec<Vec<(f32, f32)>>);
+
+/// A document with these maps at its top, filled from JSON objects.
+#[cfg(any(test, feature = "test-support"))]
+pub fn maps_for_tests(maps: &[(&str, serde_json::Value)]) -> Vec<u8> {
+    let doc = Doc::new();
+    for (name, values) in maps {
+        let map = doc.get_or_insert_map(*name);
+        let mut txn = doc.transact_mut();
+        for (key, value) in values.as_object().unwrap() {
+            let value = Any::from_json(&value.to_string()).unwrap();
+            map.insert(&mut txn, key.as_str(), value);
+        }
+    }
+    encode_state(&doc)
+}
 
 /// A paged ink note: `pages` in order, in the stroke encoding the editor
 /// writes.

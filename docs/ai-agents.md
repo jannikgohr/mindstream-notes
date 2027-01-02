@@ -105,26 +105,29 @@ syncs to the agent.
 
 ## What the agent can do
 
-| Tool                                             | Permission     |
-| ------------------------------------------------ | -------------- |
-| List folders and notes                           | read           |
-| Search and read notes                            | read           |
-| Look at images and at pages of handwritten notes | read           |
-| Create notes and folders                         | write          |
-| Change notes and move them                       | read and write |
-| Put images into notes                            | read and write |
-| Move notes to the trash                          | trash          |
+| Tool                                                      | Permission     |
+| --------------------------------------------------------- | -------------- |
+| List folders and notes                                    | read           |
+| Search and read notes                                     | read           |
+| Look at images and at pages of PDFs and handwritten notes | read           |
+| Create notes and folders                                  | write          |
+| Change notes and move them                                | read and write |
+| Put images into notes                                     | read and write |
+| Add PDFs                                                  | write          |
+| Move notes to the trash                                   | trash          |
 
 The agent sees only the tools its token allows. Before it changes a text that
 someone else wrote, the note's version history keeps the old text. It cannot
 delete anything for good, share folders or change settings.
 
-To add an image, the agent runs a command that Mindstream gives it, which sends the
-file from the disk. An agent that cannot run commands cannot add images. Seeing
-one takes a model that reads images.
+To add an image or a PDF, the agent runs a command that Mindstream gives it, which
+sends the file from the disk. An agent that cannot run commands cannot add files. To see
+an image or a page, its model has to be one that reads images.
 
-Of handwritten notes it gets the text that a handwriting plugin has read, and a picture of
-each page. It cannot write in them.
+Of a PDF the agent gets the text and your marks: what you highlighted, your comments and
+the fields you filled in. It can also look at a page as you see it in the app, with
+your handwriting on it. Of handwritten notes it gets the text that a handwriting plugin
+has read, and the same kind of picture. It cannot mark a PDF or write in a handwritten note.
 
 It can read every kind of note, but change the text only of
 [notes for the Folio editor](local-api.md#changing-a-note). The notes it creates

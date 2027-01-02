@@ -39,6 +39,11 @@ keyring-core = "1"
 # The local API, see `api`. Phones let no other app in.
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 base64 = "0.22"
+# Reads and draws PDFs.
+hayro = "0.7"
+kurbo = "0.13"
+tiny-skia = { version = "0.12", default-features = false, features = ["png-format"] }
+mindstream-ink = { path = "../ink" }
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

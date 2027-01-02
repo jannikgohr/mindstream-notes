@@ -127,7 +127,15 @@ impl Api {
                 query.extend(limit.map(|limit| ("limit", limit.to_string())));
                 Ok((self.get(&["search"], &query).await?, print::notes))
             }
-            NoteCommand::Read { note } => Ok((self.note(&note).await?, print::content)),
+            NoteCommand::Read { note, from_page } => {
+                let mut found = self.note(&note).await?;
+                if let Some(page) = from_page {
+                    let id = found["id"].as_str().unwrap_or_default();
+                    let query = [("from_page", page.to_string())];
+                    found = self.get(&["notes", id], &query).await?;
+                }
+                Ok((found, print::content))
+            }
             NoteCommand::Create {
                 title,
                 titled,
@@ -200,6 +208,28 @@ impl Api {
                 let to = path(&["notes", &id, "images"], &query);
                 let changed = self.ask("POST", to, json!({ "data": data })).await?;
                 Ok((changed, |note| print::note("Changed", note)))
+            }
+            NoteCommand::AddPdf {
+                file,
+                title,
+                folder,
+                tags,
+            } => {
+                let data = BASE64_STANDARD.encode(bytes(&file)?);
+                let name = file.file_stem().and_then(|name| name.to_str());
+                let title = title.or_else(|| name.filter(|name| *name != "-").map(String::from));
+                let folder = self.folder_if(folder).await?;
+                let query: Vec<_> = [
+                    ("title", title),
+                    ("folder_id", folder.as_str().map(String::from)),
+                    ("tags", Some(tags.join(","))),
+                ]
+                .into_iter()
+                .filter_map(|(name, value)| Some((name, value?)))
+                .collect();
+                let to = path(&["pdfs"], &query);
+                let made = self.ask("POST", to, json!({ "data": data })).await?;
+                Ok((made, |note| print::note("Created", note)))
             }
             NoteCommand::SaveImage {
                 note,

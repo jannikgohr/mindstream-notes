@@ -8,6 +8,8 @@ mod files;
 pub mod gateway;
 pub mod mcp;
 pub mod notes;
+mod paper;
+mod pdf;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -288,8 +290,18 @@ async fn answer<V: Vault>(
             uri: &call.uri,
             body: &call.body,
         };
-        open.db()
-            .with_conn_mut(|conn| notes::answer(conn, &token, &own, &call))
+        let unread = match call.uri.path() {
+            "/v1/search" => notes::index(open.db(), &token)?,
+            _ => 0,
+        };
+        let mut answer = open
+            .db()
+            .with_conn_mut(|conn| notes::answer(conn, &token, &own, &call))?
+            .finish()?;
+        if unread > 0 {
+            answer.body["not_searched_yet"] = json!(unread);
+        }
+        Ok::<_, AppError>(answer)
     })
     .await
     .map_err(|err| AppError::InvalidArg(format!("API task: {err}")))??;

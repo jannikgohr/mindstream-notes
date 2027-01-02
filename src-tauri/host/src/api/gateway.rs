@@ -159,7 +159,10 @@ impl Gateway {
             .map_err(|err| AppError::InvalidArg(format!("the request body: {err}")))?;
         let takes_files = path.parse::<Uri>().is_ok_and(|uri| {
             let parts: Vec<_> = uri.path().split('/').collect();
-            matches!(parts[..], ["", "v1", "notes", _, "images"])
+            matches!(
+                parts[..],
+                ["", "v1", "notes", _, "images"] | ["", "v1", "pdfs"]
+            )
         });
         if !takes_files {
             return Err(AppError::InvalidArg(format!("{path} takes no file")));

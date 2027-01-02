@@ -49,7 +49,8 @@ impl Vault {
             body,
         };
         self.db
-            .with_conn_mut(|conn| answer(conn, token, &self.own, &call))
+            .with_conn_mut(|conn| answer(conn, token, &self.own, &call))?
+            .finish()
     }
 
     fn get(&self, token: &Token, path: &str) -> Value {
@@ -534,4 +535,227 @@ fn a_handwritten_note_shows_its_text_and_its_pages() {
     }
     let typed = vault.note("Typed", None, "x", true);
     assert_eq!(look(format!("/v1/notes/{typed}/pages/1")), "invalid");
+}
+
+/// A PDF with a page for each of `pages`, whose lines it has, and on the
+/// first one a field to fill in.
+fn pdf(pages: &[&[&str]]) -> Vec<u8> {
+    let count = pages.len();
+    let kids: Vec<_> = (0..count).map(|at| format!("{} 0 R", 5 + at * 2)).collect();
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        format!(
+            "<< /Type /Pages /Count {count} /Kids [{}] >>",
+            kids.join(" ")
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Name) /Rect [72 100 200 120] >>".into(),
+    ];
+    for (at, lines) in pages.iter().enumerate() {
+        let drawn: Vec<_> = lines.iter().map(|line| format!("({line}) Tj T*")).collect();
+        let drawn = format!("BT /F 12 Tf 14 TL 72 700 Td {} ET", drawn.join(" "));
+        let fields = if at == 0 { "/Annots [4 0 R]" } else { "" };
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents {} 0 R \
+             /Resources << /Font << /F 3 0 R >> >> {fields} >>",
+            6 + at * 2
+        ));
+        objects.push(format!(
+            "<< /Length {} >> stream\n{drawn}\nendstream",
+            drawn.len()
+        ));
+    }
+    let mut file = b"%PDF-1.7\n".to_vec();
+    let mut places = Vec::new();
+    for (at, object) in objects.iter().enumerate() {
+        places.push(file.len());
+        file.extend(format!("{} 0 obj\n{object}\nendobj\n", at + 1).into_bytes());
+    }
+    let table = file.len();
+    let size = objects.len() + 1;
+    file.extend(format!("xref\n0 {size}\n0000000000 65535 f \n").into_bytes());
+    for place in places {
+        file.extend(format!("{place:010} 00000 n \n").into_bytes());
+    }
+    file.extend(
+        format!("trailer << /Size {size} /Root 1 0 R >>\nstartxref\n{table}\n%%EOF").into_bytes(),
+    );
+    file
+}
+
+fn pixel(answer: &Value, x: u32, y: u32) -> [u8; 3] {
+    let file = files::from_base64(answer["data"].as_str().unwrap()).unwrap();
+    image::load_from_memory(&file)
+        .unwrap()
+        .into_rgb8()
+        .get_pixel(x, y)
+        .0
+}
+
+#[test]
+fn a_pdf_is_added_found_and_read_with_its_marks() {
+    let vault = Vault::new();
+    let all = token(None, ALL);
+    let file = pdf(&[&["The quick brown fox", "jumps over"], &["Second page"]]);
+    let made = vault
+        .send(
+            &all,
+            Method::POST,
+            "/v1/pdfs?title=Report&tags=work,%23home",
+            &file,
+        )
+        .unwrap();
+    assert_eq!(made.status, StatusCode::CREATED);
+    assert_eq!(
+        (&made.body["kind"], &made.body["tags"]),
+        (&json!("pdf"), &json!(["home", "work"]))
+    );
+    let id = made.body["id"].as_str().unwrap().to_string();
+    let path = format!("/v1/notes/{id}");
+
+    assert!(titles(&vault.get(&all, "/v1/search?q=fox")).is_empty());
+    assert_eq!(index(&vault.db, &all).unwrap(), 0);
+    assert_eq!(titles(&vault.get(&all, "/v1/search?q=fox")), ["Report"]);
+
+    let read = vault.get(&all, &path);
+    let plain = "Page 1\n\nThe quick brown fox\njumps over\n\nPage 2\n\nSecond page";
+    assert_eq!(read["content"], json!(plain));
+    assert_eq!(
+        (&read["pages"], &read["next_page"]),
+        (&json!(2), &Value::Null)
+    );
+    let rest = vault.get(&all, &format!("{path}?from_page=2"));
+    assert_eq!(rest["content"], json!("Page 2\n\nSecond page"));
+
+    // Yellow over "quick", a comment that is done, one that was deleted.
+    let marks = json!({
+        "a": { "type": "highlight", "pageIndex": 0, "color": "#ffff00", "opacity": 0.5,
+               "rects": [{ "x": 94.0, "y": 697.0, "width": 32.0, "height": 12.0 }] },
+        "b": { "type": "comment", "pageIndex": 0, "color": "#ff0000", "opacity": 0.2,
+               "rects": [{ "x": 300.0, "y": 300.0, "width": 50.0, "height": 50.0 }],
+               "body": "Why?", "resolved": true },
+        "c": { "type": "comment", "pageIndex": 0, "color": "#ff0000", "opacity": 0.2,
+               "rects": [], "body": "Gone", "deletedAt": "2027-01-01" },
+        "d": { "type": "ink", "pageIndex": 1, "color": "#0000ff", "opacity": 1.0, "rects": [],
+               "strokes": [{ "width": 20.0, "color": "#0000ff",
+                             "points": [{ "x": 100.0, "y": 400.0 }, { "x": 500.0, "y": 400.0 }] }] },
+    });
+    let form = json!({ "4R": { "value": "Ada" } });
+    let state = mindstream_storage_core::yrs_doc::maps_for_tests(&[
+        ("pdf_annotations", marks),
+        ("pdf_form_values", form),
+    ]);
+    let sql = "UPDATE notes SET yrs_state = ?2 WHERE id = ?1";
+    vault
+        .db
+        .with_conn(|conn| conn.execute(sql, rusqlite::params![id, state]))
+        .unwrap();
+    let read = vault.get(&all, &path);
+    let marked = "- Highlight on \"quick\"\n- Comment (resolved): Why?\n\
+                  - The field \"Name\" is filled in with \"Ada\"";
+    assert_eq!(
+        read["content"],
+        json!(format!(
+            "Page 1\n\nThe quick brown fox\njumps over\n\nMarked on this page:\n{marked}\n\n\
+             Page 2\n\nSecond page\n\nMarked on this page:\n\
+             - Drawn or written by hand; see the picture of the page"
+        ))
+    );
+
+    let first = vault.get(&all, &format!("{path}/pages/1?max_size=800"));
+    assert_eq!(shown(&first), ("image/png", 600, 800));
+    assert_eq!(first["marked"], json!(marked));
+    assert_eq!(pixel(&first, 125, 92), [255, 255, 128]);
+    assert_eq!(pixel(&first, 20, 20), [255; 3]);
+    assert_eq!(pixel(&first, 325, 475), [255, 204, 204]);
+    let second = vault.get(&all, &format!("{path}/pages/2?max_size=400"));
+    assert_eq!(shown(&second).1, 300);
+    assert_eq!(pixel(&second, 150, 200), [0, 0, 255]);
+
+    let no_pdf = vault.send(&all, Method::POST, "/v1/pdfs", b"%PDF-1.7 and then nothing");
+    assert_eq!(reason(no_pdf), "invalid");
+    let past = vault.call(
+        &all,
+        Method::GET,
+        &format!("{path}?from_page=3"),
+        Value::Null,
+    );
+    assert_eq!(reason(past), "not_found");
+
+    vault
+        .db
+        .with_conn(|conn| conn.execute("DELETE FROM assets", []))
+        .unwrap();
+    let read = vault.get(&all, &path)["content"].take();
+    assert!(read.as_str().unwrap().contains("not come to this device"));
+}
+
+#[test]
+fn a_long_pdf_comes_in_parts() {
+    let vault = Vault::new();
+    let all = token(None, ALL);
+    let page = vec!["A line of the book, which goes on and on like this"; 300];
+    let file = pdf(&[&page, &page, &page, &page]);
+    let made = vault.send(&all, Method::POST, "/v1/pdfs", &file).unwrap();
+    let path = format!("/v1/notes/{}", made.body["id"].as_str().unwrap());
+    let part = vault.get(&all, &path);
+    assert_eq!((&part["pages"], &part["next_page"]), (&json!(4), &json!(3)));
+    let rest = vault.get(&all, &format!("{path}?from_page=3"));
+    assert_eq!(rest["next_page"], Value::Null);
+    assert!(rest["content"].as_str().unwrap().starts_with("Page 3\n"));
+}
+
+#[test]
+fn handwriting_over_a_pdf_or_a_picture_is_shown_on_it() {
+    let vault = Vault::new();
+    let all = token(None, ALL);
+    let note = vault.note("Worksheet", None, "", false);
+    let red = image::RgbImage::from_pixel(50, 100, image::Rgb([250, 0, 0]));
+    let mut picture = std::io::Cursor::new(Vec::new());
+    red.write_to(&mut picture, image::ImageFormat::Png).unwrap();
+    let fill = |conn: &mut Connection| -> AppResult<()> {
+        let keep = |mime: &str, file: &[u8]| assets::store_deduped(conn, &note, mime, file);
+        let printed = keep("application/pdf", &pdf(&[&["Front"], &["Solve this"]]))?.id;
+        let red = keep("image/png", picture.get_ref())?.id;
+        let page = |id: &str, background: Value| json!({ "id": id, "width": 1200, "height": 1600, "background": background });
+        let scan = json!({ "kind": "image", "assetId": red, "pageIndex": 0, "text": "A scan" });
+        let pages = json!({
+            "a": page("a", json!({ "assetId": printed, "pageIndex": 1 })),
+            "b": page("b", scan),
+            "c": page("c", json!({ "assetId": "asset_gone", "pageIndex": 0 })),
+        });
+        let state = mindstream_storage_core::yrs_doc::maps_for_tests(&[
+            ("ink:pages", pages),
+            ("ink:pageOrder", json!({ "a": 1, "b": 2, "c": 3 })),
+        ]);
+        conn.execute(
+            "UPDATE notes SET note_kind = 'ink', yrs_state = ?2 WHERE id = ?1",
+            rusqlite::params![note, state],
+        )?;
+        Ok(())
+    };
+    vault.db.with_conn_mut(fill).unwrap();
+    assert_eq!(index(&vault.db, &all).unwrap(), 0);
+    assert_eq!(
+        titles(&vault.get(&all, "/v1/search?q=solve")),
+        ["Worksheet"]
+    );
+
+    let path = format!("/v1/notes/{note}");
+    let content = vault.get(&all, &path)["content"].take();
+    let content = content.as_str().unwrap();
+    assert!(
+        content.starts_with(
+            "Page 1\n\nSolve this\n\nHandwriting (none)\n\n\
+             Page 2\n\nA scan\n\nHandwriting (none)\n\nPage 3"
+        ),
+        "{content}"
+    );
+    let first = vault.get(&all, &format!("{path}/pages/1?max_size=800"));
+    assert_eq!(shown(&first), ("image/png", 600, 800));
+    let second = vault.get(&all, &format!("{path}/pages/2?max_size=400"));
+    assert_eq!(shown(&second).1, 300);
+    assert_eq!(pixel(&second, 150, 200), [250, 0, 0]);
+    let gone = vault.call(&all, Method::GET, &format!("{path}/pages/3"), Value::Null);
+    assert_eq!(reason(gone), "invalid");
 }

@@ -7,19 +7,23 @@ use std::time::{Duration, Instant};
 
 use axum::extract::Query;
 use axum::http::{Method, StatusCode, Uri};
+use mindstream_storage_core::assets::{self, ImportPdfNote};
 use mindstream_storage_core::collections::{self, Collection, CreateCollection};
-use mindstream_storage_core::notes::{self, CreateNote, NoteKind, NoteSummary, UpdateNote};
+use mindstream_storage_core::notes::{self, CreateNote, NoteSummary, UpdateNote};
 use mindstream_storage_core::search::{self, SearchFilters, MAX_HITS};
 use mindstream_storage_core::serde_helpers::double_option;
 use mindstream_storage_core::yrs_doc::folio;
-use mindstream_storage_core::{assets, history, spaces};
+use mindstream_storage_core::{history, pdf_text, spaces};
 use rusqlite::{named_params, Connection};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{files, REASON_TOO_LARGE};
+use super::files;
+use super::paper::{self, Paper};
+use super::{pdf, REASON_TOO_LARGE};
 use crate::api_tokens::{Permission, Token};
+use crate::db::Db;
 use crate::error::{AppError, AppResult};
 
 pub const REASON_PERMISSION: &str = "permission_missing";
@@ -48,7 +52,11 @@ pub struct Answer {
     pub body: Value,
     /// The call changed something. These notes have other content than before.
     pub edited: Option<Vec<String>>,
+    /// Work that takes long and does not need the vault.
+    later: Option<Later>,
 }
+
+type Later = Box<dyn FnOnce(&mut Value) -> AppResult<()> + Send>;
 
 impl Answer {
     fn read(body: Value) -> Self {
@@ -56,7 +64,27 @@ impl Answer {
             status: StatusCode::OK,
             body,
             edited: None,
+            later: None,
         }
+    }
+
+    /// Like [`Self::read`], with `body` as what `later` makes of it.
+    fn read_later(
+        body: Value,
+        later: impl FnOnce(&mut Value) -> AppResult<()> + Send + 'static,
+    ) -> Self {
+        Self {
+            later: Some(Box::new(later)),
+            ..Self::read(body)
+        }
+    }
+
+    /// Called without the vault's connection.
+    pub fn finish(mut self) -> AppResult<Self> {
+        if let Some(later) = self.later.take() {
+            later(&mut self.body)?;
+        }
+        Ok(self)
     }
 
     fn changed(status: StatusCode, body: Value, notes: Vec<String>) -> Self {
@@ -64,6 +92,7 @@ impl Answer {
             status,
             body,
             edited: Some(notes),
+            later: None,
         }
     }
 }
@@ -134,6 +163,21 @@ struct Change {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct FromPage {
+    from_page: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewPdf {
+    title: Option<String>,
+    folder_id: Option<String>,
+    /// With commas between them.
+    tags: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct NewImage {
     alt: Option<String>,
     /// Text of the note that the image goes below.
@@ -199,16 +243,28 @@ pub fn answer(
             let note = notes::load(conn, id)?;
             let mut body = reach.summary(&note.summary);
             body["content"] = json!(note.body);
-            if note.summary.note_kind == NoteKind::Ink {
-                let (text, pages) = files::handwriting(conn, id)?;
-                body["content"] = json!(text);
-                body["pages"] = json!(pages);
-            }
             body["revision"] = json!(note.revision);
             if let Some((_, why)) = reach.text_is_fixed(&note.summary) {
                 body["not_editable_because"] = json!(why);
             }
-            Ok(Answer::read(body))
+            let FromPage { from_page } = query(call.uri)?;
+            if !paper::is_paper(note.summary.note_kind) {
+                return Ok(Answer::read(body));
+            }
+            let paper = Paper::load(conn, id)?;
+            Ok(Answer::read_later(body, move |body| {
+                let found = match paper.text(from_page.unwrap_or(1)) {
+                    Err(AppError::InvalidArg(why)) => {
+                        body["content"] = json!(format!("(No text: {why})"));
+                        return Ok(());
+                    }
+                    found => found?,
+                };
+                body["content"] = json!(found.text);
+                body["pages"] = json!(found.pages);
+                body["next_page"] = json!(found.next_page);
+                Ok(())
+            }))
         }
         (&Method::PATCH, ["v1", "notes", id]) => {
             needs(&[Read, Write])?;
@@ -237,7 +293,10 @@ pub fn answer(
             }
             let image = assets::load_for_note(conn, id, image)?;
             let size = query(call.uri)?;
-            files::picture(&image.bytes, &image.summary.mime_type, &size).map(Answer::read)
+            Ok(Answer::read_later(Value::Null, move |body| {
+                *body = files::picture(&image.bytes, &image.summary.mime_type, &size)?;
+                Ok(())
+            }))
         }
         (&Method::POST, ["v1", "notes", id, "images"]) => {
             needs(&[Read, Write])?;
@@ -247,10 +306,19 @@ pub fn answer(
         (&Method::GET, ["v1", "notes", id, "pages", page]) => {
             needs(&[Read])?;
             let note = Reach::of(conn, token)?.note(conn, id)?;
-            if note.note_kind != NoteKind::Ink {
-                return invalid("only handwritten notes have pages");
+            if !paper::is_paper(note.note_kind) {
+                return invalid("only handwritten notes and PDFs have pages");
             }
-            files::page(conn, id, page, &query(call.uri)?).map(Answer::read)
+            let size = query(call.uri)?;
+            let (paper, page) = (Paper::load(conn, id)?, page.to_string());
+            Ok(Answer::read_later(Value::Null, move |body| {
+                *body = paper.picture(&page, &size)?;
+                Ok(())
+            }))
+        }
+        (&Method::POST, ["v1", "pdfs"]) => {
+            needs(&[Write])?;
+            add_pdf(conn, &Reach::of(conn, token)?, query(call.uri)?, call.body)
         }
         (&Method::GET, ["v1", "search"]) => {
             needs(&[Read])?;
@@ -676,6 +744,40 @@ fn change(
         }
     }
     changed_note(conn, reach, StatusCode::OK, id, writes_text)
+}
+
+fn add_pdf(conn: &Connection, reach: &Reach, new: NewPdf, body: &[u8]) -> AppResult<Answer> {
+    let parent_collection_id = reach.target(new.folder_id.as_deref())?;
+    let bytes = files::sent(body)?;
+    pdf::open(bytes.clone())?;
+    let wanted: Vec<_> = new.tags.iter().flat_map(|tags| tags.split(',')).collect();
+    let made = assets::import_pdf_note_inner(
+        conn,
+        ImportPdfNote {
+            title: Some(title(new.title.as_deref().unwrap_or("PDF"))?),
+            parent_collection_id,
+            bytes,
+            tags: tags(&wanted.into_iter().map(String::from).collect::<Vec<_>>()),
+        },
+    )?;
+    changed_note(conn, reach, StatusCode::CREATED, &made.summary.id, false)
+}
+
+/// Before a search, have the text of the notes in reach that it cannot find
+/// by their text yet. Gives how many are still without it.
+pub fn index(db: &Db, token: &Token) -> AppResult<usize> {
+    if !token.may(Permission::Read) {
+        return Ok(0);
+    }
+    let missing = db.with_conn(|conn| -> AppResult<Vec<String>> {
+        let mut missing = pdf_text::notes_missing_text(conn)?;
+        if !missing.is_empty() {
+            let reach = Reach::of(conn, token)?;
+            missing.retain(|id| reach.note(conn, id).is_ok());
+        }
+        Ok(missing)
+    })?;
+    paper::index(db, &missing)
 }
 
 fn add_image(

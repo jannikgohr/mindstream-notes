@@ -58,12 +58,18 @@ trash, where you can restore it in the app. Only notes for the Folio editor
 ```sh
 mindstream attach "Plan" beds.jpg --alt "The beds in May" --after "water the plants"
 mindstream save-image "Plan" asset_1f0c… -o beds.jpg
-mindstream save-image "Sketches" --page 2 -o sketch.png
+mindstream add-pdf report.pdf --folder Projects --tags work
+mindstream read "report" --from-page 13
+mindstream save-image "report" --page 2 -o page.png
 ```
 
 `attach` puts a PNG, JPEG, GIF or WebP image below the passage you name, or at the
 end. `save-image` saves an image by the ID that the note's text shows after
-`asset:mindstream/`, or a page of a handwritten note.
+`asset:mindstream/`.
+
+`read` prints the text of a PDF with what was marked on each page, and of a handwritten
+note the text that was read from it. Long ones come in parts. `save-image --page` saves a
+page of either as it looks, with the marks and the writing on it.
 
 A change to a vault that nothing has open syncs with the next `mindstream sync`.
 

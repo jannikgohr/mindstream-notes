@@ -148,6 +148,31 @@ fn notes_are_written_found_and_changed() {
     assert_eq!(std::fs::read(copy).unwrap(), gif);
     device.json(&["edit", "Plan", "--content", "New."]);
 
+    let file = device.path().join("Report.pdf");
+    std::fs::write(&file, "no PDF").unwrap();
+    let file = file.to_str().unwrap();
+    assert!(device.refusal(&["add-pdf", file]).contains("not a PDF"));
+    std::fs::write(
+        file,
+        "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n\
+         2 0 obj << /Type /Pages /Count 1 /Kids [3 0 R] >> endobj\n\
+         3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 60 80] >> endobj\n\
+         trailer << /Root 1 0 R >>",
+    )
+    .unwrap();
+    let added = device.json(&["add-pdf", file, "--folder", "Garden", "--tags", "work"]);
+    assert_eq!(added["title"], json!("Report"));
+    assert_eq!(added["folder_id"], garden["id"]);
+    let read = device
+        .run_with(&["read", "Report", "--from-page", "1"], "")
+        .stdout;
+    assert!(String::from_utf8(read).unwrap().starts_with("Page 1"));
+    let page = device.path().join("page.png");
+    let page = page.to_str().unwrap();
+    device.json(&["save-image", "Report", "--page", "1", "-o", page]);
+    assert!(std::fs::read(page).unwrap().starts_with(b"\x89PNG"));
+    device.json(&["delete", "Report"]);
+
     device.json(&["create", "Plan"]);
     assert!(device.refusal(&["read", "Plan"]).contains(id));
     device.json(&["move", "Garden/Plan", "Garden/Beds"]);

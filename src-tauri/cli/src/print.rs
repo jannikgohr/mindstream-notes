@@ -158,7 +158,11 @@ pub fn note(done: &str, note: &Value) -> String {
 }
 
 pub fn content(note: &Value) -> String {
-    text(note, "content").trim_end_matches('\n').into()
+    let mut shown = text(note, "content").trim_end_matches('\n').to_string();
+    if let Some(page) = note["next_page"].as_u64() {
+        shown += &format!("\n\nThere are more pages. Go on with --from-page {page}");
+    }
+    shown
 }
 
 pub fn notes(value: &Value) -> String {
