@@ -1,76 +1,10 @@
 //! Native history capture keeps compression outside the connection lock,
 //! except for a pulled note's version, which shares the note's commit.
 use crate::db::Db;
-use crate::error::{AppResult, CommandError, CommandResult};
+use crate::error::{CommandError, CommandResult};
 use crate::notes::NoteKind;
 pub use mindstream_storage_core::history::*;
-use rusqlite::Connection;
 use tauri::{AppHandle, Manager};
-pub fn decompress_snapshot(bytes: &[u8]) -> AppResult<String> {
-    mindstream_storage_core::history::decompress_snapshot(bytes).map_err(Into::into)
-}
-
-pub fn read_note_raw(
-    conn: &Connection,
-    note_id: &str,
-) -> AppResult<(NoteKind, String, Option<Vec<u8>>)> {
-    mindstream_storage_core::history::read_note_raw(conn, note_id).map_err(Into::into)
-}
-
-pub fn build_snapshot(
-    note_kind: NoteKind,
-    body: String,
-    yrs_state: Option<Vec<u8>>,
-) -> AppResult<String> {
-    mindstream_storage_core::history::build_snapshot(note_kind, body, yrs_state).map_err(Into::into)
-}
-
-pub fn current_note_snapshot(conn: &Connection, note_id: &str) -> AppResult<(NoteKind, String)> {
-    mindstream_storage_core::history::current_note_snapshot(conn, note_id).map_err(Into::into)
-}
-
-pub fn latest_version_blob(conn: &Connection, note_id: &str) -> AppResult<Option<Vec<u8>>> {
-    mindstream_storage_core::history::latest_version_blob(conn, note_id).map_err(Into::into)
-}
-
-pub fn insert_prepared(conn: &Connection, prepared: PreparedVersion) -> AppResult<VersionSummary> {
-    mindstream_storage_core::history::insert_prepared(conn, prepared).map_err(Into::into)
-}
-
-pub fn capture<N, A>(
-    conn: &Connection,
-    note_id: &str,
-    note_kind: N,
-    action: A,
-    ref_version_id: Option<&str>,
-    markdown: &str,
-) -> AppResult<Option<VersionSummary>>
-where
-    N: Into<NoteKind>,
-    A: Into<VersionAction>,
-{
-    mindstream_storage_core::history::capture(
-        conn,
-        note_id,
-        note_kind,
-        action,
-        ref_version_id,
-        markdown,
-    )
-    .map_err(Into::into)
-}
-
-pub fn list(conn: &Connection, note_id: &str) -> AppResult<Vec<VersionSummary>> {
-    mindstream_storage_core::history::list(conn, note_id).map_err(Into::into)
-}
-
-pub fn load(conn: &Connection, version_id: &str) -> AppResult<Version> {
-    mindstream_storage_core::history::load(conn, version_id).map_err(Into::into)
-}
-
-pub fn prune(conn: &Connection, retention_days: Option<u32>) -> AppResult<usize> {
-    mindstream_storage_core::history::prune(conn, retention_days).map_err(Into::into)
-}
 
 // ---------- Tauri commands ----------
 

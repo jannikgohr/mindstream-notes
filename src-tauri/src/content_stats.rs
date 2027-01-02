@@ -1,13 +1,7 @@
 //! Native adapters for shared content stats storage.
 use crate::db::Db;
-use crate::error::{AppResult, CommandResult};
+use crate::error::CommandResult;
 pub use mindstream_storage_core::content_stats::*;
-use rusqlite::Connection;
-
-pub fn note_content_stats_inner(conn: &Connection, note_id: &str) -> AppResult<NoteContentStats> {
-    mindstream_storage_core::content_stats::note_content_stats_inner(conn, note_id)
-        .map_err(Into::into)
-}
 
 #[tauri::command]
 pub fn note_content_stats(
