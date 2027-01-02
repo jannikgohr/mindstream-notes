@@ -81,9 +81,9 @@ pub fn spawn(app: AppHandle) {
             };
             let db = app.state::<Db>();
             if !recovered {
-                recovered = db.with_conn(|c| Ok(plugin_jobs::recover(c)?)).is_ok();
+                recovered = db.with_conn(plugin_jobs::recover).is_ok();
             }
-            let Ok(ready) = db.with_conn(|c| Ok(plugin_jobs::ready_plugins(c, now())?)) else {
+            let Ok(ready) = db.with_conn(|c| plugin_jobs::ready_plugins(c, now())) else {
                 continue;
             };
             for plugin_id in ready {
@@ -117,14 +117,14 @@ pub(crate) fn apply_effects(
     let mut stale_notes = Vec::new();
     for write in effects.texts {
         let outcome = db.with_conn_mut(|c| {
-            Ok(handwriting::set_recognized_text(
+            handwriting::set_recognized_text(
                 c,
                 plugin_id,
                 &write.note_id,
                 &write.page_id,
                 &write.signature,
                 &write.text,
-            )?)
+            )
         })?;
         if outcome == handwriting::WriteOutcome::Written {
             stale_notes.push(write.note_id);
@@ -160,7 +160,7 @@ pub(crate) fn apply_effects(
             page_id: j.page_id,
         })
         .collect();
-    let fit = db.with_conn_mut(|c| Ok(plugin_jobs::queue(c, plugin_id, &jobs, now())?))?;
+    let fit = db.with_conn_mut(|c| plugin_jobs::queue(c, plugin_id, &jobs, now()))?;
     changed(app, plugin_id);
     Ok(fit)
 }
@@ -181,8 +181,7 @@ pub(crate) fn write_note_data(
             .iter()
             .map(|w| (w.key.clone(), w.value.clone()))
             .collect();
-        let outcome =
-            db.with_conn_mut(|c| Ok(plugin_data::write(c, plugin_id, note_id, &entries)?))?;
+        let outcome = db.with_conn_mut(|c| plugin_data::write(c, plugin_id, note_id, &entries))?;
         if outcome == plugin_data::WriteOutcome::Written {
             written.push(note_id.clone());
         } else {
@@ -214,11 +213,11 @@ async fn run_next(app: &AppHandle, plugin_id: &str) -> AppResult<()> {
     // Registered before the claim, so Cancel all or disabling the plugin
     // cannot fall between the two.
     let registration = runtime::cancel::CALLS.register(plugin_id);
-    let Some(job) = db.with_conn(|c| Ok(plugin_jobs::claim(c, plugin_id, now())?))? else {
+    let Some(job) = db.with_conn(|c| plugin_jobs::claim(c, plugin_id, now()))? else {
         return Ok(());
     };
     if registration.token().is_cancelled() {
-        let _ = db.with_conn(|c| Ok(plugin_jobs::release(c, job.id)?));
+        let _ = db.with_conn(|c| plugin_jobs::release(c, job.id));
         return Ok(());
     }
     changed(app, plugin_id);
@@ -228,11 +227,11 @@ async fn run_next(app: &AppHandle, plugin_id: &str) -> AppResult<()> {
         Ok(()) => {}
         Err(_) if stopped(app, plugin_id) => {
             // Gone already if the plugin was turned off.
-            let _ = db.with_conn(|c| Ok(plugin_jobs::release(c, job.id)?));
+            let _ = db.with_conn(|c| plugin_jobs::release(c, job.id));
         }
         Err(err) => {
             let message = redact(&err.to_string(), &secrets);
-            db.with_conn(|c| Ok(plugin_jobs::fail(c, job.id, &message, now())?))?;
+            db.with_conn(|c| plugin_jobs::fail(c, job.id, &message, now()))?;
         }
     }
     changed(app, plugin_id);
@@ -271,7 +270,7 @@ async fn run_job(
         .map(str::to_owned);
     let (request, context) = match request::check(&output, destination.as_deref()) {
         Ok(request::Prepared::Done) => {
-            db.with_conn(|c| Ok(plugin_jobs::finish(c, job.id)?))?;
+            db.with_conn(|c| plugin_jobs::finish(c, job.id))?;
             return Ok(());
         }
         Ok(request::Prepared::Send { request, context }) => (request, context),
@@ -296,17 +295,17 @@ async fn run_job(
         _ = cancelled(cancel) => return Ok(()),
     };
     if cut_off {
-        db.with_conn(|c| Ok(plugin_jobs::release(c, job.id)?))?;
+        db.with_conn(|c| plugin_jobs::release(c, job.id))?;
         return Ok(());
     }
     let retryable = match &result {
         Ok(response) => request::retryable_status(response.status),
         Err(error) => error.kind == "transport" || error.kind == "timeout",
     };
-    if retryable && db.with_conn(|c| Ok(plugin_jobs::retry_later(c, job.id, now())?))? {
+    if retryable && db.with_conn(|c| plugin_jobs::retry_later(c, job.id, now()))? {
         return Ok(());
     }
-    if !db.with_conn(|c| Ok(plugin_jobs::is_running(c, job.id)?))? {
+    if !db.with_conn(|c| plugin_jobs::is_running(c, job.id))? {
         return Ok(());
     }
     let mut input = json!({ "payload": payload, "context": context });
@@ -323,13 +322,13 @@ async fn run_job(
     )
     .await?;
     // A job cancelled during its continuation leaves no trace.
-    if !db.with_conn(|c| Ok(plugin_jobs::is_running(c, job.id)?))? {
+    if !db.with_conn(|c| plugin_jobs::is_running(c, job.id))? {
         return Ok(());
     }
     if !apply_effects(app, &job.plugin_id, effects)? {
         return Err(AppError::InvalidArg(plugin_jobs::QUEUE_FULL.into()));
     }
-    db.with_conn(|c| Ok(plugin_jobs::finish(c, job.id)?))?;
+    db.with_conn(|c| plugin_jobs::finish(c, job.id))?;
     Ok(())
 }
 
@@ -538,7 +537,7 @@ pub fn plugin_jobs_counts(
     db: tauri::State<'_, Db>,
     plugin_id: String,
 ) -> CommandResult<plugin_jobs::Counts> {
-    Ok(db.with_conn(|c| Ok(plugin_jobs::counts(c, &plugin_id)?))?)
+    Ok(db.with_conn(|c| plugin_jobs::counts(c, &plugin_id))?)
 }
 
 #[tauri::command]
@@ -546,7 +545,7 @@ pub fn plugin_jobs_failures(
     db: tauri::State<'_, Db>,
     plugin_id: String,
 ) -> CommandResult<Vec<plugin_jobs::Failure>> {
-    Ok(db.with_conn(|c| Ok(plugin_jobs::failures(c, &plugin_id)?))?)
+    Ok(db.with_conn(|c| plugin_jobs::failures(c, &plugin_id))?)
 }
 
 #[tauri::command]
@@ -556,7 +555,7 @@ pub fn plugin_jobs_retry(
     plugin_id: String,
     id: i64,
 ) -> CommandResult<()> {
-    db.with_conn(|c| Ok(plugin_jobs::retry(c, &plugin_id, id, now())?))?;
+    db.with_conn(|c| plugin_jobs::retry(c, &plugin_id, id, now()))?;
     changed(&app, &plugin_id);
     Ok(())
 }
@@ -568,7 +567,7 @@ pub fn plugin_jobs_dismiss(
     plugin_id: String,
     id: i64,
 ) -> CommandResult<()> {
-    db.with_conn(|c| Ok(plugin_jobs::dismiss(c, &plugin_id, id)?))?;
+    db.with_conn(|c| plugin_jobs::dismiss(c, &plugin_id, id))?;
     changed(&app, &plugin_id);
     Ok(())
 }
@@ -580,7 +579,7 @@ pub fn plugin_jobs_cancel_all(
     db: tauri::State<'_, Db>,
     plugin_id: String,
 ) -> CommandResult<()> {
-    db.with_conn(|c| Ok(plugin_jobs::cancel_all(c, &plugin_id)?))?;
+    db.with_conn(|c| plugin_jobs::cancel_all(c, &plugin_id))?;
     runtime::cancel::CALLS.cancel_plugin(&plugin_id);
     changed(&app, &plugin_id);
     Ok(())
@@ -591,7 +590,7 @@ pub fn ink_recognized_text(
     db: tauri::State<'_, Db>,
     note_id: String,
 ) -> CommandResult<Vec<handwriting::SheetPage>> {
-    Ok(db.with_conn(|c| Ok(handwriting::sheet(c, &note_id)?))?)
+    Ok(db.with_conn(|c| handwriting::sheet(c, &note_id))?)
 }
 
 /// Counts, or with `apply` removes, recognized text in every note this
@@ -603,7 +602,7 @@ pub fn ink_remove_recognized_text(
     apply: bool,
 ) -> CommandResult<handwriting::Removal> {
     let _save = app.state::<crate::vault_jobs::Saves>().enter()?;
-    let removal = db.with_conn_mut(|c| Ok(handwriting::remove_all(c, apply)?))?;
+    let removal = db.with_conn_mut(|c| handwriting::remove_all(c, apply))?;
     if apply {
         let _ = app.emit(AppEvent::IndexStale.as_str(), Vec::<String>::new());
         let _ = app.emit(AppEvent::PluginsChanged.as_str(), ());
@@ -613,7 +612,7 @@ pub fn ink_remove_recognized_text(
 
 #[tauri::command]
 pub fn ink_active_recognizer(db: tauri::State<'_, Db>) -> CommandResult<Option<String>> {
-    Ok(db.with_conn(|c| Ok(handwriting::active_recognizer(c)?))?)
+    Ok(db.with_conn(handwriting::active_recognizer)?)
 }
 
 #[tauri::command]
@@ -622,7 +621,7 @@ pub fn ink_set_active_recognizer(
     db: tauri::State<'_, Db>,
     plugin_id: Option<String>,
 ) -> CommandResult<()> {
-    db.with_conn(|c| Ok(handwriting::set_active_recognizer(c, plugin_id.as_deref())?))?;
+    db.with_conn(|c| handwriting::set_active_recognizer(c, plugin_id.as_deref()))?;
     let _ = app.emit(AppEvent::PluginsChanged.as_str(), ());
     Ok(())
 }
@@ -633,7 +632,7 @@ pub fn note_data_carried(
     db: tauri::State<'_, Db>,
     note_id: String,
 ) -> CommandResult<Vec<plugin_data::Carried>> {
-    Ok(db.read(|c| Ok(plugin_data::carried(c, &note_id)?))?)
+    Ok(db.read(|c| plugin_data::carried(c, &note_id))?)
 }
 
 /// The note `openOrCreateNote` with `match` opens: the plugin's oldest note
@@ -645,7 +644,7 @@ pub fn note_data_lookup(
     key: String,
     json: String,
 ) -> CommandResult<Option<String>> {
-    Ok(db.with_conn(|c| Ok(plugin_data::lookup(c, &plugin_id, &key, &json)?))?)
+    Ok(db.with_conn(|c| plugin_data::lookup(c, &plugin_id, &key, &json))?)
 }
 
 /// Deletes one plugin's data from the note, as a synced edit.
@@ -657,6 +656,6 @@ pub fn note_data_remove(
     plugin_id: String,
 ) -> CommandResult<()> {
     let _save = app.state::<crate::vault_jobs::Saves>().enter()?;
-    db.with_conn_mut(|c| Ok(plugin_data::remove(c, &note_id, &plugin_id)?))?;
+    db.with_conn_mut(|c| plugin_data::remove(c, &note_id, &plugin_id))?;
     Ok(())
 }

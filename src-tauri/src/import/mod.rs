@@ -143,22 +143,10 @@ pub fn run_import(
         // An in-memory database, as in tests, has no file for a second
         // connection to open.
         return db.with_conn_mut(|conn| {
-            Ok(run_import_in_one_transaction(
-                conn,
-                source.as_mut(),
-                &options,
-                cancelled,
-                on_progress,
-            )?)
+            run_import_in_one_transaction(conn, source.as_mut(), &options, cancelled, on_progress)
         });
     };
-    Ok(run_import_in_one_transaction(
-        &mut conn,
-        source.as_mut(),
-        &options,
-        cancelled,
-        on_progress,
-    )?)
+    run_import_in_one_transaction(&mut conn, source.as_mut(), &options, cancelled, on_progress)
 }
 
 // ---------- Source pickers ----------

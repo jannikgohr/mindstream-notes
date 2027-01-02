@@ -141,7 +141,6 @@ pub(super) fn stage_import_at(
     prepare_staged(&mut staged, live_conn)?;
     let current_identity = session_identity(live_conn, session)?;
     preview_import(token, manifest, &staged, live_conn, current_identity)
-        .map_err(AppError::from)
         .inspect(|_| cleanup.keep())
 }
 

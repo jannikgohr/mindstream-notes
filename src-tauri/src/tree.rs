@@ -27,7 +27,7 @@ pub fn snapshot(db: &Db) -> AppResult<TreeSnapshot> {
 }
 
 pub fn snapshot_json(db: &Db) -> AppResult<String> {
-    db.with_conn_mut(|conn| Ok(mindstream_storage_core::vault_api::load_tree_json(conn)?))
+    db.with_conn_mut(mindstream_storage_core::vault_api::load_tree_json)
 }
 
 const LARGE_TREE_JSON_BYTES: usize = 512 * 1024;
