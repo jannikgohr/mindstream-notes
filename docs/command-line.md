@@ -4,9 +4,11 @@
 sync on a machine nobody sits at, or to set vaults up from a script. It works
 on the same vaults as the app on that machine.
 
-Download it from the [latest release](https://github.com/jannikgohr/mindstream-notes/releases/latest):
-the files starting with `mindstream-cli` are for Linux, macOS and Windows.
-Unpack the one for your system and put `mindstream` where your shell finds it.
+The download is for Linux. Take the file starting with `mindstream-cli` from the
+[latest release](https://github.com/jannikgohr/mindstream-notes/releases/latest),
+unpack it and put `mindstream` where your shell finds it. On macOS and Windows,
+build it in a checkout with `cargo build --release -p mindstream-cli` in
+`src-tauri`.
 `mindstream help` lists every command, and `--json` prints any answer as JSON.
 
 One process at a time can have a vault open. While the app has it open, close
