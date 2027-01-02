@@ -62,44 +62,53 @@ fn explain(err: &AppError) -> String {
     format!("{err}{hint}")
 }
 
+/// What a command has to say, as data and as the way to put it in words.
+/// `null` is nothing.
+type Answer = (Value, fn(&Value) -> String);
+
 async fn run(cli: Cli) -> AppResult<()> {
+    let json = cli.json;
+    let (answer, text) = carry_out(cli).await?;
+    let text = match (&answer, json) {
+        (Value::Null, _) => return Ok(()),
+        (_, true) => format!("{answer:#}"),
+        (_, false) => text(&answer),
+    };
+    if !text.is_empty() {
+        println!("{text}");
+    }
+    Ok(())
+}
+
+async fn carry_out(cli: Cli) -> AppResult<Answer> {
     let data = dirs::data_dir()
         .ok_or_else(|| AppError::NotFound("this system names no place for app data".into()))?;
     let environment = Environment::resolve(data.join(IDENTIFIER))?;
-    let json = cli.json;
-    let show = |value: Value, text: fn(&Value) -> String| {
-        let text = if json {
-            serde_json::to_string_pretty(&value).unwrap_or_default()
-        } else {
-            text(&value)
-        };
-        if !text.is_empty() {
-            println!("{text}");
-        }
+    let open = || -> AppResult<(Profile, OpenVault)> {
+        let index = profiles::prepare_coordinator_index(&environment.root)?;
+        let profile = choose(&index, cli.vault.as_deref())?.clone();
+        let vault = OpenVault::open(&environment, &profile.id)?;
+        Ok((profile, vault))
     };
-
-    if let Command::Vault { command } = cli.command {
-        show(vaults(&environment, command)?, print::vaults);
-        return Ok(());
-    }
-
-    let index = profiles::prepare_coordinator_index(&environment.root)?;
-    let profile = choose(&index, cli.vault.as_deref())?;
-    let open = || OpenVault::open(&environment, &profile.id);
-    match cli.command {
-        Command::Vault { .. } => unreachable!("handled above"),
-        Command::Serve => serve::run(open()?, &profile.name).await?,
+    let ask = async |request| admin::run(&open()?.1, request).await;
+    Ok(match cli.command {
+        Command::Vault { command } => (vaults(&environment, command)?, print::vaults),
+        Command::Serve => {
+            let (profile, vault) = open()?;
+            serve::run(vault, &profile.name).await?;
+            (Value::Null, print::plain)
+        }
         Command::Status => {
-            let mut status = admin::run(&open()?, Request::Status).await?;
+            let (profile, vault) = open()?;
+            let mut status = admin::run(&vault, Request::Status).await?;
             status["vault"] = json!({ "id": profile.id, "name": profile.name });
-            show(status, print::status);
+            (status, print::status)
         }
         Command::Login { account } => {
-            let vault = open()?;
+            let (_, vault) = open()?;
             let mut form = sign_in(account)?;
             form.password = prompt::password("Password: ")?;
-            let signed_in = admin::run(&vault, Request::SignIn(copy(&form))).await;
-            let signed_in = match signed_in {
+            let signed_in = match admin::run(&vault, Request::SignIn(form.clone())).await {
                 Err(AppError::ServerRefused { reason, .. })
                     if reason == etebase::refusal::CODE_REQUIRED && prompt::possible() =>
                 {
@@ -108,14 +117,14 @@ async fn run(cli: Cli) -> AppResult<()> {
                 }
                 other => other,
             };
-            show(signed_in?, print::signed_in);
+            (signed_in?, print::signed_in)
         }
         Command::Signup {
             account,
             email,
             signup_code,
         } => {
-            let vault = open()?;
+            let (_, vault) = open()?;
             let mut account = sign_in(account)?;
             account.password = prompt::new_password()?;
             let request = Request::SignUp {
@@ -123,60 +132,51 @@ async fn run(cli: Cli) -> AppResult<()> {
                 email,
                 signup_code,
             };
-            show(admin::run(&vault, request).await?, print::signed_in);
+            (admin::run(&vault, request).await?, print::signed_in)
         }
-        Command::Logout => {
-            admin::run(&open()?, Request::SignOut).await?;
-        }
-        Command::Sync => show(admin::run(&open()?, Request::Sync).await?, print::synced),
-        Command::Share { command } => {
-            let vault = open()?;
-            match command {
-                ShareCommand::List => {
-                    show(admin::run(&vault, Request::Shares).await?, print::shares)
-                }
-                ShareCommand::Accept {
+        Command::Logout => (ask(Request::SignOut).await?, print::plain),
+        Command::Sync => (ask(Request::Sync).await?, print::synced),
+        Command::Share { command } => match command {
+            ShareCommand::List => (ask(Request::Shares).await?, print::shares),
+            ShareCommand::Accept {
+                id,
+                trust_changed_key,
+            } => {
+                let (_, vault) = open()?;
+                let request = Request::AcceptShare {
                     id,
                     trust_changed_key,
-                } => {
-                    let request = Request::AcceptShare {
-                        id,
-                        trust_changed_key,
-                    };
-                    admin::run(&vault, request).await?;
-                    show(admin::run(&vault, Request::Sync).await?, print::synced);
-                }
-                ShareCommand::Decline { id } => {
-                    admin::run(&vault, Request::DeclineShare { id }).await?;
-                }
+                };
+                admin::run(&vault, request).await?;
+                (admin::run(&vault, Request::Sync).await?, print::synced)
             }
-        }
+            ShareCommand::Decline { id } => {
+                (ask(Request::DeclineShare { id }).await?, print::plain)
+            }
+        },
         Command::Settings { command } => {
-            let vault = open()?;
-            let request = match &command {
-                SettingsCommand::List | SettingsCommand::Get { .. } => Request::Settings,
-                SettingsCommand::Set { id, value } => Request::Set {
-                    id: id.clone(),
-                    value: Some(settings_schema::find(id)?.parse(value)?),
-                },
-                SettingsCommand::Unset { id } => Request::Set {
-                    id: id.clone(),
-                    value: None,
-                },
-            };
-            let mut settings = admin::run(&vault, request).await?;
-            match command {
-                SettingsCommand::List => show(settings, print::settings),
-                SettingsCommand::Get { id }
-                | SettingsCommand::Set { id, .. }
-                | SettingsCommand::Unset { id } => {
-                    settings_schema::find(&id)?;
-                    show(settings[&id].take(), print::plain);
+            let (id, change) = match command {
+                SettingsCommand::List => {
+                    return Ok((ask(Request::Settings).await?, print::settings))
                 }
-            }
+                SettingsCommand::Get { id } => (id, None),
+                SettingsCommand::Set { id, value } => {
+                    let value = settings_schema::find(&id)?.parse(&value)?;
+                    (id, Some(Some(value)))
+                }
+                SettingsCommand::Unset { id } => (id, Some(None)),
+            };
+            settings_schema::find(&id)?;
+            let request = match change {
+                Some(value) => Request::Set {
+                    id: id.clone(),
+                    value,
+                },
+                None => Request::Settings,
+            };
+            (ask(request).await?[&id].take(), print::plain)
         }
-    }
-    Ok(())
+    })
 }
 
 /// The vault meant by an ID or a name, or the one the app opens next.
@@ -219,7 +219,8 @@ fn vaults(environment: &Environment, command: VaultCommand) -> AppResult<Value> 
             }
             let directory = profiles::profile_dir(root, &profile.id);
             let store = SessionStore::new(&directory, &profile.id, &environment.credential_service);
-            let key = store.key();
+            // The session file says where the key is, and goes with the vault.
+            let key = store.key_store();
             profiles::delete(root, &profile.id, &index.active)?;
             if let Ok(key) = key {
                 key.delete();
@@ -238,17 +239,6 @@ fn sign_in(account: Account) -> AppResult<SignIn> {
         code: account.code,
         key_file: account.key_file.map(std::path::absolute).transpose()?,
     })
-}
-
-/// A sign-in that is asked for a code is made again with one.
-fn copy(form: &SignIn) -> SignIn {
-    SignIn {
-        server_url: form.server_url.clone(),
-        username: form.username.clone(),
-        password: form.password.clone(),
-        code: form.code.clone(),
-        key_file: form.key_file.clone(),
-    }
 }
 
 #[cfg(test)]

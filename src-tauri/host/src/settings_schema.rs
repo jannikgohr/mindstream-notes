@@ -12,12 +12,11 @@ use crate::error::{AppError, AppResult};
 #[serde(rename_all = "camelCase")]
 pub struct Setting {
     pub id: String,
-    scope: String,
     #[serde(rename = "type")]
     kind: String,
     pub default: Option<Value>,
     #[serde(default)]
-    pub options: Vec<Value>,
+    options: Vec<Value>,
     min: Option<f64>,
     max: Option<f64>,
     #[serde(default)]
@@ -54,11 +53,6 @@ pub fn find(id: &str) -> AppResult<&'static Setting> {
 }
 
 impl Setting {
-    /// Whether all vaults of the device share it.
-    pub fn is_device_wide(&self) -> bool {
-        self.scope == "D"
-    }
-
     /// Read `text` as a value this setting takes.
     pub fn parse(&self, text: &str) -> AppResult<Value> {
         let refused = |takes: String| {

@@ -56,10 +56,6 @@ impl OpenVault {
         })))
     }
 
-    pub fn id(&self) -> &str {
-        &self.0.id
-    }
-
     /// Sync as often as the vault's settings say.
     pub fn follow_sync_settings(&self) -> AppResult<()> {
         let settings = ui_settings::access(&self.0.root, &self.0.directory, None)?;
