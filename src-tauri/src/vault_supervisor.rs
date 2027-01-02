@@ -1339,7 +1339,7 @@ pub fn start_host(app: &tauri::App) -> AppResult<()> {
         app.manage(settings);
     }
     #[cfg(target_os = "macos")]
-    crate::native_menu::init(app)?;
+    crate::native_menu::init(app).map_err(window_error)?;
     start_lifetime_monitor(app.handle())?;
     // Kept until startup has a vault to show it in.
     crate::deep_links::listen_for_vaults(app.handle());
