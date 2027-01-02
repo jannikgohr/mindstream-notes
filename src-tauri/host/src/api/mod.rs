@@ -239,6 +239,9 @@ impl<V: Vault> Door<V> {
                 let client = Client::new(port, secret.into());
                 return Ok(mcp::receive(client, &method, headers, &body).await);
             }
+            (path, Some(_)) if !path.starts_with("/v1") => {
+                return Err(AppError::NotFound(format!("there is no {path}")));
+            }
             _ => {}
         }
         self.call(secret, Call { method, uri, body }).await
