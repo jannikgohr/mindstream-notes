@@ -3,6 +3,7 @@
 //! vaults one address. Nothing outside this machine reaches either.
 
 pub mod client;
+mod drawing;
 pub mod endpoint;
 mod files;
 pub mod gateway;

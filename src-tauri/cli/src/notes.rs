@@ -231,6 +231,26 @@ impl Api {
                 let made = self.ask("POST", to, json!({ "data": data })).await?;
                 Ok((made, |note| print::note("Created", note)))
             }
+            NoteCommand::CreateDrawing {
+                title,
+                file,
+                folder,
+                tags,
+            } => {
+                let mut new = json_file(&file)?;
+                new["title"] = json!(title);
+                new["folder_id"] = self.folder_if(folder).await?;
+                new["tags"] = json!(tags);
+                let made = self.ask("POST", path(&["drawings"], &[]), new).await?;
+                Ok((made, |note| print::note("Created", note)))
+            }
+            NoteCommand::EditDrawing { note, file } => {
+                let change = json_file(&file)?;
+                let id = self.note_id(&note).await?;
+                let to = path(&["drawings", &id], &[]);
+                let changed = self.ask("PATCH", to, change).await?;
+                Ok((changed, |note| print::note("Changed", note)))
+            }
             NoteCommand::SaveImage {
                 note,
                 image,
@@ -347,6 +367,15 @@ fn content(text: Text) -> AppResult<Option<String>> {
     let read = std::fs::read_to_string(&file);
     read.map(Some)
         .map_err(|err| AppError::InvalidArg(format!("{}: {err}", file.display())))
+}
+
+fn json_file(file: &Path) -> AppResult<Value> {
+    let wrong = |why: String| AppError::InvalidArg(format!("{}: {why}", file.display()));
+    match serde_json::from_slice(&bytes(file)?) {
+        Ok(found @ Value::Object(_)) => Ok(found),
+        Ok(_) => Err(wrong("the JSON is no object".into())),
+        Err(err) => Err(wrong(err.to_string())),
+    }
 }
 
 fn bytes(file: &Path) -> AppResult<Vec<u8>> {

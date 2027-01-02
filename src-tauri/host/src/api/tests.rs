@@ -399,7 +399,7 @@ async fn each_tool_does_its_work_within_the_token() {
     let parsed = |(text, _): (String, String)| serde_json::from_str::<Value>(&text).unwrap();
 
     let all = token_with(vec![Permission::Read, Permission::Write, Permission::Trash]).await;
-    assert_eq!(tools(&all).await.len(), 14);
+    assert_eq!(tools(&all).await.len(), 16);
     let folder = json!({ "name": "Ideas" });
     let ideas = parsed(call(&all, "create_folder", folder).await.unwrap())["id"].clone();
     let folders = parsed(call(&all, "list_folders", json!({})).await.unwrap());
@@ -475,6 +475,25 @@ async fn each_tool_does_its_work_within_the_token() {
     let report = json!({ "title": "Report", "tags": ["work"], "folder_id": ideas });
     let (told, _) = call(&all, "add_pdf", report).await.unwrap();
     assert!(told.contains("curl --data-binary"), "{told}");
+
+    let steps = json!({
+        "title": "Steps",
+        "folder_id": ideas,
+        "tags": null,
+        "nodes": [{ "id": "a", "text": "First" }, { "id": "b", "text": "Then" }],
+        "edges": [{ "from": "a", "to": "b" }],
+    });
+    let drawing = parsed(call(&all, "create_drawing", steps).await.unwrap())["id"].clone();
+    let edit = json!({ "id": drawing, "change": [{ "id": "b", "text": "Last" }] });
+    call(&all, "edit_drawing", edit).await.unwrap();
+    let read = call(&all, "read_note", json!({ "id": drawing })).await;
+    let (read, content) = read.unwrap();
+    let read: Value = serde_json::from_str(&read).unwrap();
+    assert_eq!(read["drawing"]["nodes"][1]["text"], json!("Last"));
+    assert_eq!((&read["editable"], content.as_str()), (&json!(true), ""));
+    let edit = json!({ "id": drawing, "edits": [{ "old_str": "Last", "new_str": "x" }] });
+    let refused = call(&all, "edit_note", edit).await.unwrap_err();
+    assert!(refused.contains("edit_drawing"), "{refused}");
 
     let reader = token_with(vec![Permission::Read]).await;
     let for_reading = [

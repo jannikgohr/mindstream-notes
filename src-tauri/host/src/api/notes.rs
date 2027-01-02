@@ -9,16 +9,17 @@ use axum::extract::Query;
 use axum::http::{Method, StatusCode, Uri};
 use mindstream_storage_core::assets::{self, ImportPdfNote};
 use mindstream_storage_core::collections::{self, Collection, CreateCollection};
-use mindstream_storage_core::notes::{self, CreateNote, NoteSummary, UpdateNote};
+use mindstream_storage_core::notes::{self, CreateNote, NoteKind, NoteSummary, UpdateNote};
 use mindstream_storage_core::search::{self, SearchFilters, MAX_HITS};
 use mindstream_storage_core::serde_helpers::double_option;
-use mindstream_storage_core::yrs_doc::folio;
+use mindstream_storage_core::yrs_doc::{self, folio};
 use mindstream_storage_core::{history, pdf_text, spaces};
 use rusqlite::{named_params, Connection};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::drawing::{self, Direction, Edge, Edit, Node, Scene};
 use super::files;
 use super::paper::{self, Paper};
 use super::{pdf, REASON_TOO_LARGE};
@@ -40,6 +41,9 @@ const VERSION_GAP: Duration = Duration::from_secs(600);
 
 /// Of a request that is not a file.
 const MAX_JSON: usize = 5 * 1024 * 1024;
+
+/// The longer side of a drawing if nobody says how large it should be.
+const PICTURE_SIDE: u32 = 1600;
 
 pub struct Call<'a> {
     pub method: &'a Method,
@@ -178,6 +182,19 @@ struct NewPdf {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct NewDrawing {
+    title: Option<String>,
+    folder_id: Option<String>,
+    #[serde(default)]
+    tags: Vec<String>,
+    nodes: Vec<Node>,
+    #[serde(default)]
+    edges: Vec<Edge>,
+    direction: Option<Direction>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct NewImage {
     alt: Option<String>,
     /// Text of the note that the image goes below.
@@ -244,8 +261,15 @@ pub fn answer(
             let mut body = reach.summary(&note.summary);
             body["content"] = json!(note.body);
             body["revision"] = json!(note.revision);
-            if let Some((_, why)) = reach.text_is_fixed(&note.summary) {
+            if let Some((_, why)) = reach.is_fixed(&note.summary) {
                 body["not_editable_because"] = json!(why);
+            }
+            if note.summary.note_kind == NoteKind::Freeform {
+                let scene = Scene::read(&note.yrs_state);
+                let files = yrs_doc::map_as_json(&note.yrs_state, drawing::FILES);
+                body["content"] = json!(scene.all_text());
+                body["drawing"] = scene.outline(&files);
+                return Ok(Answer::read(body));
             }
             let FromPage { from_page } = query(call.uri)?;
             if !paper::is_paper(note.summary.note_kind) {
@@ -306,8 +330,11 @@ pub fn answer(
         (&Method::GET, ["v1", "notes", id, "pages", page]) => {
             needs(&[Read])?;
             let note = Reach::of(conn, token)?.note(conn, id)?;
+            if note.note_kind == NoteKind::Freeform {
+                return draw(conn, id, page, query(call.uri)?);
+            }
             if !paper::is_paper(note.note_kind) {
-                return invalid("only handwritten notes and PDFs have pages");
+                return invalid("only handwritten notes, PDFs and drawings have pages");
             }
             let size = query(call.uri)?;
             let (paper, page) = (Paper::load(conn, id)?, page.to_string());
@@ -319,6 +346,15 @@ pub fn answer(
         (&Method::POST, ["v1", "pdfs"]) => {
             needs(&[Write])?;
             add_pdf(conn, &Reach::of(conn, token)?, query(call.uri)?, call.body)
+        }
+        (&Method::POST, ["v1", "drawings"]) => {
+            needs(&[Write])?;
+            add_drawing(conn, &Reach::of(conn, token)?, parse(call.body)?)
+        }
+        (&Method::PATCH, ["v1", "drawings", id]) => {
+            needs(&[Read, Write])?;
+            let reach = Reach::of(conn, token)?;
+            edit_drawing(conn, &reach, own, id, parse(call.body)?)
         }
         (&Method::GET, ["v1", "search"]) => {
             needs(&[Read])?;
@@ -464,11 +500,17 @@ impl Reach {
             "tags": note.tags,
             "created": note.created,
             "modified": note.modified,
-            "editable": self.text_is_fixed(note).is_none(),
+            "editable": self.is_fixed(note).is_none(),
         })
     }
 
-    /// The reason and the words for it if the note takes no new text.
+    /// The reason and the words for it if the note's content cannot change.
+    fn is_fixed(&self, note: &NoteSummary) -> Option<(&'static str, &'static str)> {
+        let fixed = self.text_is_fixed(note)?;
+        (note.note_kind != NoteKind::Freeform || fixed.0 == REASON_READ_ONLY).then_some(fixed)
+    }
+
+    /// The same for its text.
     fn text_is_fixed(&self, note: &NoteSummary) -> Option<(&'static str, &'static str)> {
         if self.read_only_spaces.contains(&note.space_id) {
             Some((REASON_READ_ONLY, VIEW_ONLY))
@@ -480,6 +522,12 @@ impl Reach {
                 "the note is kept for the classic editor. To let programs edit its text, its \
                  owner turns on \"Folio editor for new notes\" in the app's settings and then \
                  picks \"Convert to Folio note\" in the note's menu",
+            ))
+        } else if note.note_kind == NoteKind::Freeform {
+            Some((
+                REASON_NOT_EDITABLE,
+                "the note is a drawing. Change it with edit_drawing, which is PATCH \
+                 /v1/drawings/{id} in the API",
             ))
         } else {
             Some((
@@ -761,6 +809,105 @@ fn add_pdf(conn: &Connection, reach: &Reach, new: NewPdf, body: &[u8]) -> AppRes
         },
     )?;
     changed_note(conn, reach, StatusCode::CREATED, &made.summary.id, false)
+}
+
+fn add_drawing(conn: &mut Connection, reach: &Reach, new: NewDrawing) -> AppResult<Answer> {
+    let parent_collection_id = reach.target(new.folder_id.as_deref())?;
+    if new.nodes.is_empty() {
+        return invalid("a new drawing needs at least one node");
+    }
+    let mut scene = Scene::read(&[]);
+    scene.edit(Edit {
+        nodes: new.nodes,
+        edges: new.edges,
+        direction: new.direction,
+        ..Default::default()
+    })?;
+    let note = notes::create(
+        conn,
+        CreateNote {
+            title: Some(title(new.title.as_deref().unwrap_or("Drawing"))?),
+            body: None,
+            parent_collection_id,
+            note_kind: Some(NoteKind::Freeform),
+            tags: tags(&new.tags),
+            plugin_data: None,
+            folio: false,
+        },
+    )?;
+    let id = &note.summary.id;
+    save_drawing(conn, id, note.revision, scene.write(&[]))?;
+    changed_note(conn, reach, StatusCode::CREATED, id, false)
+}
+
+fn edit_drawing(
+    conn: &mut Connection,
+    reach: &Reach,
+    own: &OwnEdits,
+    id: &str,
+    edit: Edit,
+) -> AppResult<Answer> {
+    let summary = reach.note(conn, id)?;
+    if summary.note_kind != NoteKind::Freeform {
+        return invalid("the note is no drawing");
+    }
+    reach.writable(&summary.space_id)?;
+    let note = notes::load(conn, id)?;
+    let mut scene = Scene::read(&note.yrs_state);
+    scene.edit(edit)?;
+    keep_version(conn, own, id, note.revision)?;
+    let revision = save_drawing(conn, id, note.revision, scene.write(&note.yrs_state))?;
+    if let Ok(mut own) = own.0.lock() {
+        if let Some((last, _)) = own.get_mut(id) {
+            *last = revision;
+        }
+    }
+    changed_note(conn, reach, StatusCode::OK, id, true)
+}
+
+fn save_drawing(conn: &mut Connection, id: &str, read: i64, state: Vec<u8>) -> AppResult<i64> {
+    let change = UpdateNote {
+        id: id.into(),
+        title: None,
+        body: None,
+        parent_collection_id: None,
+        position: None,
+        tags: None,
+        yrs_state: Some(state),
+        base_revision: Some(read),
+        payload_schema: None,
+    };
+    Ok(notes::update(conn, change)?.revision)
+}
+
+/// A drawing is one page.
+fn draw(conn: &Connection, id: &str, page: &str, size: files::Size) -> AppResult<Answer> {
+    if page != "1" {
+        return invalid("a drawing has one page");
+    }
+    let state = notes::load(conn, id)?.yrs_state;
+    let scene = Scene::read(&state);
+    if scene.is_empty() {
+        return invalid("the drawing is empty");
+    }
+    let mut images = HashMap::new();
+    for (file, kept) in yrs_doc::map_as_json(&state, drawing::FILES) {
+        let asset = kept["assetId"].as_str();
+        let found = asset.map(|asset| assets::load_for_note(conn, id, asset));
+        let data = match found {
+            Some(Ok(asset)) => files::as_address(&asset.summary.mime_type, &asset.bytes),
+            Some(Err(AppError::NotFound(_))) => continue,
+            Some(Err(err)) => return Err(err),
+            // From before a drawing's images were attachments.
+            None => kept["dataURL"].as_str().unwrap_or_default().into(),
+        };
+        images.insert(file, data);
+    }
+    Ok(Answer::read_later(Value::Null, move |body| {
+        let svg = scene.svg(&state, |file| images.get(file).cloned());
+        *body = files::picture(svg.as_bytes(), "image/svg+xml", &size.or(PICTURE_SIDE))?;
+        Ok(())
+    }))
 }
 
 /// Before a search, have the text of the notes in reach that it cannot find

@@ -105,16 +105,18 @@ syncs to the agent.
 
 ## What the agent can do
 
-| Tool                                                      | Permission     |
-| --------------------------------------------------------- | -------------- |
-| List folders and notes                                    | read           |
-| Search and read notes                                     | read           |
-| Look at images and at pages of PDFs and handwritten notes | read           |
-| Create notes and folders                                  | write          |
-| Change notes and move them                                | read and write |
-| Put images into notes                                     | read and write |
-| Add PDFs                                                  | write          |
-| Move notes to the trash                                   | trash          |
+| Tool                                       | Permission     |
+| ------------------------------------------ | -------------- |
+| List folders and notes                     | read           |
+| Search and read notes                      | read           |
+| Look at images, drawings and pages of PDFs | read           |
+| Create notes and folders                   | write          |
+| Change notes and move them                 | read and write |
+| Put images into notes                      | read and write |
+| Add PDFs                                   | write          |
+| Draw diagrams                              | write          |
+| Change drawings                            | read and write |
+| Move notes to the trash                    | trash          |
 
 The agent sees only the tools its token allows. Before it changes a text that
 someone else wrote, the note's version history keeps the old text. It cannot
@@ -128,6 +130,11 @@ Of a PDF the agent gets the text and your marks: what you highlighted, your comm
 the fields you filled in. It can also look at a page as you see it in the app, with
 your handwriting on it. Of handwritten notes it gets the text that a handwriting plugin
 has read, and the same kind of picture. It cannot mark a PDF or write in a handwritten note.
+
+For a diagram, the agent names the boxes and the arrows between them, and Mindstream
+places them in a drawing that you can go on with in the app. This suits flowcharts, state
+machines, entity diagrams and architectures. The agent can also read drawings you made and
+add to them. What it does not name stays where you put it. It cannot draw freehand.
 
 It can read every kind of note, but change the text only of
 [notes for the Folio editor](local-api.md#changing-a-note). The notes it creates

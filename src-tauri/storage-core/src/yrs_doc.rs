@@ -344,6 +344,18 @@ pub fn map_as_json(state: &[u8], name: &str) -> serde_json::Map<String, serde_js
     }
 }
 
+/// The state with these JSON values set, each as map, key and value.
+pub fn write_maps(state: &[u8], values: &[(&str, String, serde_json::Value)]) -> Vec<u8> {
+    let doc = load(state);
+    for (name, key, value) in values {
+        let map = doc.get_or_insert_map(*name);
+        if let Ok(value) = Any::from_json(&value.to_string()) {
+            map.insert(&mut doc.transact_mut(), key.as_str(), value);
+        }
+    }
+    encode_state(&doc)
+}
+
 const INK_PAGE_GAP: f64 = 72.0;
 const INK_A4: (f64, f64) = (1190.0, 1684.0);
 const INK_LEGACY_MAX_PAGES: f64 = 1000.0;

@@ -173,6 +173,25 @@ fn notes_are_written_found_and_changed() {
     assert!(std::fs::read(page).unwrap().starts_with(b"\x89PNG"));
     device.json(&["delete", "Report"]);
 
+    let spec = device.path().join("flow.json");
+    let spec = spec.to_str().unwrap();
+    std::fs::write(spec, "[]").unwrap();
+    let create = [
+        "create-drawing",
+        "Flow",
+        "--file",
+        spec,
+        "--folder",
+        "Garden",
+    ];
+    assert!(device.refusal(&create).contains("no object"));
+    std::fs::write(spec, r#"{ "nodes": [{ "id": "a", "text": "Dig" }] }"#).unwrap();
+    device.json(&create);
+    std::fs::write(spec, r#"{ "change": [{ "id": "a", "text": "Plant" }] }"#).unwrap();
+    device.json(&["edit-drawing", "Flow", "--file", spec]);
+    assert_eq!(text("Flow"), json!("Plant"));
+    device.json(&["delete", "Flow"]);
+
     device.json(&["create", "Plan"]);
     assert!(device.refusal(&["read", "Plan"]).contains(id));
     device.json(&["move", "Garden/Plan", "Garden/Beds"]);
