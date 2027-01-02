@@ -252,6 +252,9 @@ impl<V: Vault> Door<V> {
             (&Method::POST, path, Some(_)) if path.starts_with(uploads::TAKES) => {
                 return self.upload(call).await;
             }
+            (_, path, Some(_)) if !path.starts_with("/v1") => {
+                return Err(AppError::NotFound(format!("there is no {path}")));
+            }
             _ => {}
         }
         self.call(bearer(headers)?, call).await
