@@ -228,6 +228,9 @@ impl<V: Vault> Door<V> {
         if self.shared && uri.path() == "/" {
             return Ok(Json(greeting()).into_response());
         }
+        if self.shared && !uri.path().starts_with("/v1") {
+            return Err(AppError::NotFound(format!("there is no {}", uri.path())));
+        }
         let secret = bearer(headers)?;
         let body = read_body(body)?;
         if !self.shared && uri.path() == "/admin" {
