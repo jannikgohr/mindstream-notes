@@ -509,11 +509,11 @@ pub fn set_active(root: &Path, id: &str) -> AppResult<()> {
 
 /// Check the latest focus revision after acquiring the root transaction lock.
 /// The predicate must be a short in-memory check, without filesystem/IPC work.
-pub fn remember_active_if<E: From<AppError>>(
+pub fn remember_active_if(
     root: &Path,
     id: &str,
-    current: impl FnOnce() -> Result<bool, E>,
-) -> Result<(), E> {
+    current: impl FnOnce() -> AppResult<bool>,
+) -> AppResult<()> {
     let _lock = RootLock::acquire(root)?;
     if current()? {
         set_active_locked(root, id)?;

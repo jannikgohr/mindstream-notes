@@ -227,6 +227,9 @@ they may do:
 | Can edit | Read, change and add notes                                         |
 | Admin    | Edit, and invite people, change their access and make invite links |
 
+A folder inside a shared folder can't be shared on its own. Share the outer
+folder, or move the folder out of it first.
+
 Each person gets a notification and can accept or decline. A folder they
 accept appears under **Shared** on their devices. Every note in it syncs to
 everyone in it, attachments included. Favourites stay your own. A note you mark

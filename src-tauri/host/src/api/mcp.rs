@@ -7,13 +7,12 @@
 use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use etebase::utils::from_base64;
 use serde_json::{json, Map, Value};
 
 use super::client::{path, Client};
 use crate::error::AppError;
 
-/// The path the gateway serves it at.
+/// Where the local API has it.
 pub const PATH: &str = "/mcp";
 
 const MODERN: &str = "2026-07-28";
@@ -56,17 +55,9 @@ fn failure<T>(code: i64, message: impl Into<String>) -> Result<T, Failure> {
     })
 }
 
-pub struct Server {
-    notes: Notes,
-}
+pub struct Server(pub Client);
 
 impl Server {
-    pub fn new(client: Client) -> Self {
-        Self {
-            notes: Notes(client),
-        }
-    }
-
     /// `None` is for a message that wants no answer.
     pub async fn answer(&self, line: &str) -> Option<Value> {
         let (id, result) = match serde_json::from_str::<Value>(line) {
@@ -157,7 +148,7 @@ impl Server {
                     return failure(INVALID_PARAMS, format!("Unknown tool: {name}"));
                 }
                 let arguments = params["arguments"].as_object().cloned().unwrap_or_default();
-                let (content, is_error) = match self.notes.call(name, arguments).await {
+                let (content, is_error) = match self.call(name, arguments).await {
                     Ok(content) => (content, false),
                     Err(message) => (vec![message], true),
                 };
@@ -179,24 +170,87 @@ impl Server {
     /// The tools the token can use. While nobody serves the vault they are all
     /// listed, as a call then says what to do about it.
     async fn tools(&self) -> Vec<Value> {
-        let about = self.notes.ask("GET", &[], Map::new()).await;
-        let allowed = about
-            .ok()
-            .map(|about| about["token"]["permissions"].clone());
-        TOOLS
+        let about = self.ask("GET", &[], Map::new()).await.ok();
+        let has = |permission: &&str| match &about {
+            Some(about) => about["token"]["permissions"]
+                .as_array()
+                .is_some_and(|all| all.iter().any(|one| one == permission)),
+            None => true,
+        };
+        let can_use = |tool: &&Tool| tool.needs.iter().all(has);
+        TOOLS.iter().filter(can_use).map(Tool::described).collect()
+    }
+
+    /// Errors are texts for the agent.
+    async fn call(
+        &self,
+        tool: &str,
+        mut arguments: Map<String, Value>,
+    ) -> Result<Vec<String>, String> {
+        let mut id = || match arguments.remove("id") {
+            Some(Value::String(id)) if !id.is_empty() && !id.starts_with('.') => Ok(id),
+            _ => Err("name the note by its id".to_string()),
+        };
+        let answer = match tool {
+            "read_note" => {
+                let mut note = self.ask("GET", &["notes", &id()?], Map::new()).await?;
+                // As it is and not inside JSON, to be copied into an edit.
+                let content = note["content"].take();
+                note.as_object_mut().map(|note| note.remove("content"));
+                return Ok(vec![
+                    note.to_string(),
+                    content.as_str().unwrap_or("").into(),
+                ]);
+            }
+            "edit_note" | "move_note" => {
+                let id = id()?;
+                self.ask("PATCH", &["notes", &id], arguments).await?
+            }
+            "append_to_note" => {
+                let id = id()?;
+                let content = arguments.remove("content").unwrap_or_default();
+                arguments.insert("append".into(), content);
+                self.ask("PATCH", &["notes", &id], arguments).await?
+            }
+            "delete_note" => self.ask("DELETE", &["notes", &id()?], Map::new()).await?,
+            "create_note" => self.ask("POST", &["notes"], arguments).await?,
+            "create_folder" => self.ask("POST", &["folders"], arguments).await?,
+            "list_folders" => self.ask("GET", &["folders"], arguments).await?,
+            "list_notes" => self.ask("GET", &["notes"], arguments).await?,
+            "search_notes" => {
+                if let Some(words) = arguments.remove("query") {
+                    arguments.insert("q".into(), words);
+                }
+                self.ask("GET", &["search"], arguments).await?
+            }
+            _ => return Err(format!("there is no tool {tool}")),
+        };
+        Ok(vec![answer.to_string()])
+    }
+
+    async fn ask(
+        &self,
+        method: &str,
+        segments: &[&str],
+        arguments: Map<String, Value>,
+    ) -> Result<Value, String> {
+        let sends = matches!(method, "POST" | "PATCH");
+        let query: Vec<_> = arguments
             .iter()
-            .filter(|tool| {
-                allowed.as_ref().is_none_or(|allowed| {
-                    let has = |permission: &&str| {
-                        allowed
-                            .as_array()
-                            .is_some_and(|all| all.contains(&json!(permission)))
-                    };
-                    tool.needs.iter().all(has)
-                })
+            // Some clients send what is left out as null.
+            .filter(|(_, value)| !sends && !value.is_null())
+            .map(|(name, value)| {
+                let text = value.as_str().map(String::from);
+                (name.as_str(), text.unwrap_or_else(|| value.to_string()))
             })
-            .map(Tool::described)
-            .collect()
+            .collect();
+        let path = path(segments, &query);
+        let body = if sends { json!(arguments) } else { Value::Null };
+        let answer = self.0.ask(method, &path, &body).await;
+        answer.map_err(|err| match err {
+            AppError::ServerRefused { reason, message } => format!("{reason}: {message}"),
+            other => other.to_string(),
+        })
     }
 }
 
@@ -414,81 +468,6 @@ const TOOLS: [Tool; 10] = [
     },
 ];
 
-/// Errors are texts for the agent.
-struct Notes(Client);
-
-impl Notes {
-    async fn call(
-        &self,
-        tool: &str,
-        mut arguments: Map<String, Value>,
-    ) -> Result<Vec<String>, String> {
-        let mut id = || match arguments.remove("id") {
-            Some(Value::String(id)) if !id.is_empty() && !id.starts_with('.') => Ok(id),
-            _ => Err("name the note by its id".to_string()),
-        };
-        let answer = match tool {
-            "read_note" => {
-                let mut note = self.ask("GET", &["notes", &id()?], Map::new()).await?;
-                // As it is and not inside JSON, to be copied into an edit.
-                let content = note["content"].take();
-                note.as_object_mut().map(|note| note.remove("content"));
-                return Ok(vec![
-                    note.to_string(),
-                    content.as_str().unwrap_or("").into(),
-                ]);
-            }
-            "edit_note" | "move_note" => {
-                let id = id()?;
-                self.ask("PATCH", &["notes", &id], arguments).await?
-            }
-            "append_to_note" => {
-                let id = id()?;
-                let content = arguments.remove("content").unwrap_or_default();
-                arguments.insert("append".into(), content);
-                self.ask("PATCH", &["notes", &id], arguments).await?
-            }
-            "delete_note" => self.ask("DELETE", &["notes", &id()?], Map::new()).await?,
-            "create_note" => self.ask("POST", &["notes"], arguments).await?,
-            "create_folder" => self.ask("POST", &["folders"], arguments).await?,
-            "list_folders" => self.ask("GET", &["folders"], arguments).await?,
-            "list_notes" => self.ask("GET", &["notes"], arguments).await?,
-            _ => {
-                if let Some(words) = arguments.remove("query") {
-                    arguments.insert("q".into(), words);
-                }
-                self.ask("GET", &["search"], arguments).await?
-            }
-        };
-        Ok(vec![answer.to_string()])
-    }
-
-    async fn ask(
-        &self,
-        method: &str,
-        segments: &[&str],
-        arguments: Map<String, Value>,
-    ) -> Result<Value, String> {
-        let sends = matches!(method, "POST" | "PATCH");
-        let query: Vec<_> = arguments
-            .iter()
-            // Some clients send what is left out as null.
-            .filter(|(_, value)| !sends && !value.is_null())
-            .map(|(name, value)| {
-                let text = value.as_str().map(String::from);
-                (name.as_str(), text.unwrap_or_else(|| value.to_string()))
-            })
-            .collect();
-        let path = path(segments, &query);
-        let body = if sends { json!(arguments) } else { Value::Null };
-        let answer = self.0.ask(method, &path, &body).await;
-        answer.map_err(|err| match err {
-            AppError::ServerRefused { reason, message } => format!("{reason}: {message}"),
-            other => other.to_string(),
-        })
-    }
-}
-
 /// One message, as a POST. There are no sessions and no stream to GET.
 pub(super) async fn receive(
     client: Client,
@@ -510,7 +489,7 @@ pub(super) async fn receive(
         }
     };
     let text = String::from_utf8_lossy(body);
-    let Some(answer) = Server::new(client).answer(&text).await else {
+    let Some(answer) = Server(client).answer(&text).await else {
         return StatusCode::ACCEPTED.into_response();
     };
     let status = match answer["error"]["code"].as_i64() {
@@ -537,17 +516,7 @@ fn check_headers(headers: &HeaderMap, message: &Value) -> Result<bool, String> {
         ("mcp-method", message["method"].as_str()),
         ("mcp-name", called.flatten()),
     ] {
-        let given = header(name).map(|value| {
-            let encoded = value
-                .strip_prefix("=?base64?")
-                .and_then(|value| value.strip_suffix("?="));
-            let decoded = encoded.and_then(|value| from_base64(value).ok());
-            decoded.map_or_else(
-                || value.to_string(),
-                |bytes| String::from_utf8_lossy(&bytes).into_owned(),
-            )
-        });
-        if expected.is_some() && given.as_deref() != expected
+        if expected.is_some() && header(name) != expected
             || name == "mcp-protocol-version" && expected.is_none()
         {
             return Err(format!("the header {name} does not agree with the body"));

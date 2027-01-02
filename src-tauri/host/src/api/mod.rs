@@ -1,16 +1,16 @@
 //! The local API: how other programs on this machine work with the notes.
-//! The process that has a vault open serves it, and [`gateway`] gives all
-//! vaults one address. Nothing outside this machine reaches either.
+//! The process that has a vault open serves it on a port of its own, and tries
+//! for the one port that other programs know. Who gets that one hands a call
+//! for another vault on to the process that has it open. Nothing outside this
+//! machine reaches either.
 
 pub mod client;
 pub mod endpoint;
-pub mod gateway;
 pub mod mcp;
 pub mod notes;
 
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::path::Path;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use axum::body::Bytes;
@@ -24,20 +24,26 @@ use sha2::{Digest, Sha256};
 use tokio::net::TcpListener;
 
 use crate::admin;
-use crate::api_tokens::{self, Permission, Token};
+use crate::api_tokens::{self, Token};
 use crate::error::{AppError, AppResult};
-use crate::sync::{News, Vault};
+use crate::profiles;
+use crate::sync::{Directories, News, Vault};
 use crate::ui_settings::{self, API_SETTINGS};
 
-use gateway::Gateway;
+use client::Client;
+use notes::Call;
 
 pub const DEFAULT_PORT: u16 = 3736;
 const MAX_BODY: usize = 5 * 1024 * 1024;
+/// How soon serving is tried again after it failed.
 const RETRY: Duration = Duration::from_secs(30);
+/// How soon the shared port is tried again while another program has it.
+const PORT_RETRY: Duration = Duration::from_secs(5);
 
 const REASON_NO_TOKEN: &str = "token_missing";
 const REASON_FOREIGN: &str = "foreign_request";
 const REASON_UNAVAILABLE: &str = "vault_busy";
+const REASON_VAULT_CLOSED: &str = "vault_not_open";
 const REASON_TOO_LARGE: &str = "too_large";
 
 /// What a program may ask for over the settings.
@@ -111,28 +117,6 @@ pub fn settings_port(settings: &ui_settings::Snapshot) -> u16 {
         .unwrap_or(DEFAULT_PORT)
 }
 
-/// False once serving has stopped. A connection that stays open outlives the
-/// server it came to.
-#[derive(Clone)]
-struct Running(Arc<AtomicBool>);
-
-struct StopOnDrop(Running);
-
-impl Drop for StopOnDrop {
-    fn drop(&mut self) {
-        self.0 .0.store(false, Ordering::Release);
-    }
-}
-
-impl Running {
-    fn check(&self) -> AppResult<()> {
-        if self.0.load(Ordering::Acquire) {
-            return Ok(());
-        }
-        Err(unavailable("the local API was turned off"))
-    }
-}
-
 fn unavailable(message: &str) -> AppError {
     AppError::Refused {
         reason: REASON_UNAVAILABLE,
@@ -142,20 +126,28 @@ fn unavailable(message: &str) -> AppError {
 
 struct Served<V> {
     vault: V,
-    vault_id: String,
-    root: PathBuf,
+    at: Directories,
     /// Of the secret in the endpoint's record.
     secret_hash: [u8; 32],
-    own_edits: Arc<notes::OwnEdits>,
-    running: Running,
 }
 
-/// The vault's own server, on whatever port is free.
-struct Server<V> {
-    listener: TcpListener,
+/// What answers the calls to one port.
+#[derive(Clone)]
+struct Door<V> {
     served: Arc<Served<V>>,
-    published: endpoint::Published,
-    _stop: StopOnDrop,
+    /// Gone once serving has stopped. A connection that stays open outlives
+    /// the server it came to.
+    open: Weak<()>,
+    /// The port, if it is the one for the tokens of all vaults.
+    shared: Option<u16>,
+}
+
+/// The vault's own port, and its record for the other programs of this device.
+struct Server<V> {
+    door: Door<V>,
+    listener: TcpListener,
+    _open: Arc<()>,
+    _published: endpoint::Published,
 }
 
 impl<V: Vault> Server<V> {
@@ -163,106 +155,183 @@ impl<V: Vault> Server<V> {
         let at = vault.directories()?;
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
         let published = endpoint::Published::new(&at.vault, listener.local_addr()?.port())?;
-        let running = Running(Arc::new(AtomicBool::new(true)));
+        let open = Arc::new(());
         Ok(Self {
+            door: Door {
+                served: Arc::new(Served {
+                    vault: vault.clone(),
+                    at,
+                    secret_hash: Sha256::digest(&published.endpoint.secret).into(),
+                }),
+                open: Arc::downgrade(&open),
+                shared: None,
+            },
             listener,
-            served: Arc::new(Served {
-                vault: vault.clone(),
-                vault_id: at.vault_id,
-                root: at.root,
-                secret_hash: Sha256::digest(&published.endpoint.secret).into(),
-                own_edits: Arc::default(),
-                running: running.clone(),
-            }),
-            published,
-            _stop: StopOnDrop(running),
+            _open: open,
+            _published: published,
         })
     }
 
-    fn gateway(&self) -> AppResult<Gateway> {
-        let served = &self.served;
-        let own = (served.vault_id.clone(), self.published.endpoint.port);
-        Gateway::new(&served.root, own, served.running.clone())
-    }
-
-    async fn run(self) -> AppResult<()> {
-        let app = Router::new()
-            .fallback(receive)
-            .layer(DefaultBodyLimit::max(MAX_BODY))
-            .with_state(self.served);
-        Ok(axum::serve(self.listener, app).await?)
+    fn shared(&self, port: u16) -> Door<V> {
+        Door {
+            shared: Some(port),
+            ..self.door.clone()
+        }
     }
 }
 
 async fn serve(vault: &impl Vault, port: u16) -> AppResult<()> {
     let server = Server::open(vault).await?;
-    let gateway = server.gateway()?;
     tokio::select! {
-        ended = server.run() => ended,
-        ended = gateway.keep_open(port) => ended,
+        ended = server.door.clone().listen(server.listener) => ended,
+        ended = server.shared(port).keep_open(port) => ended,
     }
 }
 
-async fn receive<V: Vault>(
-    State(served): State<Arc<Served<V>>>,
-    method: Method,
-    uri: Uri,
-    headers: HeaderMap,
-    body: Result<Bytes, BytesRejection>,
-) -> Response {
-    match served.receive(method, uri, headers, body).await {
-        Ok((status, body)) => (status, Json(body)).into_response(),
-        Err(err) => failure(&err),
+impl<V: Vault> Door<V> {
+    /// Listen on `port`, or wait for it while another process does.
+    async fn keep_open(self, port: u16) -> AppResult<()> {
+        let mut told = false;
+        loop {
+            match TcpListener::bind(("127.0.0.1", port)).await {
+                Ok(listener) => {
+                    log::info!("[api] listening on http://127.0.0.1:{port}");
+                    return self.listen(listener).await;
+                }
+                Err(err) if !told => {
+                    log::info!("[api] port {port} is taken, by another vault or program: {err}");
+                    told = true;
+                }
+                Err(_) => {}
+            }
+            tokio::time::sleep(PORT_RETRY).await;
+        }
+    }
+
+    async fn listen(self, listener: TcpListener) -> AppResult<()> {
+        let app = Router::new()
+            .fallback(receive)
+            .layer(DefaultBodyLimit::max(MAX_BODY))
+            .with_state(self);
+        Ok(axum::serve(listener, app).await?)
+    }
+
+    async fn receive(
+        &self,
+        headers: &HeaderMap,
+        method: Method,
+        uri: Uri,
+        body: Result<Bytes, BytesRejection>,
+    ) -> AppResult<Response> {
+        if self.open.strong_count() == 0 {
+            return Err(unavailable("the local API was turned off"));
+        }
+        from_this_machine(headers)?;
+        if self.shared.is_some() && uri.path() == "/" {
+            return Ok(Json(greeting()).into_response());
+        }
+        let secret = bearer(headers)?;
+        let body = read_body(body)?;
+        match (uri.path(), self.shared) {
+            ("/admin", None) => return self.served.admin(secret, &body).await,
+            (mcp::PATH, Some(port)) => {
+                find_token(&self.served.at.root, secret).await?;
+                let client = Client::new(port, secret.into());
+                return Ok(mcp::receive(client, &method, headers, &body).await);
+            }
+            _ => {}
+        }
+        self.call(secret, Call { method, uri, body }).await
+    }
+
+    async fn call(&self, secret: &str, call: Call) -> AppResult<Response> {
+        let at = &self.served.at;
+        let token = find_token(&at.root, secret).await?;
+        if token.vault_id == at.vault_id {
+            let (status, body) = answer(&self.served.vault, token, call).await?;
+            return Ok((status, Json(body)).into_response());
+        }
+        if self.shared.is_none() {
+            return Err(no_token());
+        }
+        hand_on(&at.root, &token, secret, call).await
     }
 }
 
 impl<V: Vault> Served<V> {
-    async fn receive(
-        &self,
-        method: Method,
-        uri: Uri,
-        headers: HeaderMap,
-        body: Result<Bytes, BytesRejection>,
-    ) -> AppResult<(StatusCode, Value)> {
-        self.running.check()?;
-        from_this_machine(&headers)?;
-        let secret = bearer(&headers)?;
-        let body = read_body(body)?;
-        if uri.path() == "/admin" {
-            if <[u8; 32]>::from(Sha256::digest(secret)) != self.secret_hash {
-                return Err(no_token());
-            }
-            let request = serde_json::from_slice(&body)
-                .map_err(|_| AppError::InvalidArg("this program is of another version".into()))?;
-            let answer = admin::run(&self.vault, request).await?;
-            return Ok((StatusCode::OK, answer));
-        }
-
-        let token = api_tokens::find(&self.root, secret)?;
-        if token.vault_id != self.vault_id {
+    async fn admin(&self, secret: &str, body: &[u8]) -> AppResult<Response> {
+        if <[u8; 32]>::from(Sha256::digest(secret)) != self.secret_hash {
             return Err(no_token());
         }
-        let call = Call { method, uri, body };
-        let own = self.own_edits.clone();
-        let root = Some(self.root.clone());
-        answer(&self.vault, token, own, call, root).await
+        let request = serde_json::from_slice(body)
+            .map_err(|_| AppError::InvalidArg("this program is of another version".into()))?;
+        Ok(Json(admin::run(&self.vault, request).await?).into_response())
     }
 }
 
-struct Call {
+async fn receive<V: Vault>(
+    State(door): State<Door<V>>,
+    headers: HeaderMap,
     method: Method,
     uri: Uri,
-    body: Bytes,
+    body: Result<Bytes, BytesRejection>,
+) -> Response {
+    let answer = door.receive(&headers, method, uri, body).await;
+    answer.unwrap_or_else(|err| failure(&err))
 }
 
-/// `used` is where the tokens are kept, for one that is kept there.
-async fn answer<V: Vault>(
-    vault: &V,
-    token: Token,
-    own: Arc<notes::OwnEdits>,
-    call: Call,
-    used: Option<PathBuf>,
-) -> AppResult<(StatusCode, Value)> {
+async fn find_token(root: &Path, secret: &str) -> AppResult<Token> {
+    let (root, secret) = (root.to_path_buf(), secret.to_string());
+    tokio::task::spawn_blocking(move || api_tokens::find(&root, &secret))
+        .await
+        .map_err(|err| AppError::InvalidArg(format!("API task: {err}")))?
+}
+
+/// Have the process answer that has the token's vault open. It checks the
+/// token again.
+async fn hand_on(root: &Path, token: &Token, secret: &str, call: Call) -> AppResult<Response> {
+    let closed = || AppError::Refused {
+        reason: REASON_VAULT_CLOSED,
+        message: "the token's vault is not open; open it in the app or with `mindstream serve`"
+            .into(),
+    };
+    let vault = profiles::profile_dir(root, &token.vault_id);
+    let port = endpoint::of(&vault)?.ok_or_else(closed)?.port;
+    let path = call.uri.path_and_query().map_or("/", |path| path.as_str());
+    let sent = endpoint::HTTP
+        .request(call.method, format!("http://127.0.0.1:{port}{path}"))
+        .bearer_auth(secret)
+        .body(call.body)
+        .send();
+    let answer = sent.await.map_err(|err| {
+        log::warn!("[api] the vault {} does not answer: {err}", token.vault_id);
+        closed()
+    })?;
+    let status = answer.status();
+    let body = answer.bytes().await.map_err(|_| closed())?;
+    let json = [(header::CONTENT_TYPE, "application/json")];
+    Ok((status, json, body).into_response())
+}
+
+/// Says what answers here, without a token.
+fn greeting() -> Value {
+    json!({ "name": "Mindstream Notes", "api": "v1" })
+}
+
+/// Whether an app of ours answers on `port`.
+pub async fn answers(port: u16) -> bool {
+    let ask = async {
+        let url = format!("http://127.0.0.1:{port}/");
+        let answer = endpoint::HTTP.get(url).send().await?.error_for_status()?;
+        answer.json::<Value>().await
+    };
+    matches!(
+        tokio::time::timeout(Duration::from_secs(5), ask).await,
+        Ok(Ok(answer)) if answer == greeting()
+    )
+}
+
+async fn answer<V: Vault>(vault: &V, token: Token, call: Call) -> AppResult<(StatusCode, Value)> {
     if vault.is_importing() {
         return Err(unavailable("the vault is importing notes; try again later"));
     }
@@ -278,16 +347,8 @@ async fn answer<V: Vault>(
     let open = vault.clone();
     let answer = tokio::task::spawn_blocking(move || {
         let _held = (job, turn);
-        if let Some(Err(err)) = used.map(|root| api_tokens::used(&root, &token)) {
-            log::warn!("[api] could not keep when a token was used: {err}");
-        }
-        let call = notes::Call {
-            method: &call.method,
-            uri: &call.uri,
-            body: &call.body,
-        };
         open.db()
-            .with_conn_mut(|conn| notes::answer(conn, &token, &own, &call))
+            .with_conn_mut(|conn| notes::answer(conn, &token, &call))
     })
     .await
     .map_err(|err| AppError::InvalidArg(format!("API task: {err}")))??;
@@ -304,24 +365,14 @@ pub(crate) async fn answer_owner(
     path: &str,
     body: &Value,
 ) -> AppResult<Value> {
-    static OWN_EDITS: LazyLock<Arc<notes::OwnEdits>> = LazyLock::new(Arc::default);
     let wrong = |_| AppError::InvalidArg(format!("the API has no {method} {path}"));
     let call = Call {
         method: Method::from_bytes(method.as_bytes()).map_err(|_| wrong(()))?,
         uri: path.parse().map_err(|_| wrong(()))?,
         body: body.to_string().into(),
     };
-    let owner = Token {
-        id: String::new(),
-        name: "mindstream".into(),
-        vault_id: vault.directories()?.vault_id,
-        folders: None,
-        permissions: vec![Permission::Read, Permission::Write, Permission::Trash],
-        created: 0,
-        expires: None,
-        last_used: None,
-    };
-    let (_, body) = answer(vault, owner, OWN_EDITS.clone(), call, None).await?;
+    let owner = Token::owner(vault.directories()?.vault_id);
+    let (_, body) = answer(vault, owner, call).await?;
     Ok(body)
 }
 
@@ -385,9 +436,7 @@ fn failure(err: &AppError) -> Response {
                 notes::REASON_PERMISSION | notes::REASON_READ_ONLY | REASON_FOREIGN => {
                     StatusCode::FORBIDDEN
                 }
-                REASON_UNAVAILABLE | gateway::REASON_VAULT_CLOSED => {
-                    StatusCode::SERVICE_UNAVAILABLE
-                }
+                REASON_UNAVAILABLE | REASON_VAULT_CLOSED => StatusCode::SERVICE_UNAVAILABLE,
                 REASON_TOO_LARGE => StatusCode::PAYLOAD_TOO_LARGE,
                 _ => StatusCode::CONFLICT,
             };
