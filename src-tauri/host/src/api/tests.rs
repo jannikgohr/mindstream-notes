@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use mindstream_storage_core::tree_batch;
 use tokio::task::JoinHandle;
 
@@ -183,7 +181,8 @@ async fn a_connection_that_stays_open_ends_with_the_server() {
     let door = server.door.clone();
     drop(server);
     let (root, nothing) = (Uri::from_static("/v1"), Ok(Bytes::new()));
-    let refused = door.receive(&HeaderMap::new(), Method::GET, root, nothing);
+    let headers = HeaderMap::new();
+    let refused = door.receive(&headers, Method::GET, root, nothing);
     let refused = refused.await.unwrap_err();
     assert!(matches!(
         refused,
