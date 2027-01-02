@@ -220,7 +220,7 @@ pub struct SavedNote {
     pub revision: i64,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct CreateNote {
     pub title: Option<String>,
     pub body: Option<String>,
@@ -243,7 +243,7 @@ pub struct CreateNote {
     pub folio: bool,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct UpdateNote {
     pub id: String,
     pub title: Option<String>,
