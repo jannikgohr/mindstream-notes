@@ -286,8 +286,9 @@ const TOOLS: [Tool; 10] = [
     Tool {
         name: "search_notes",
         title: "Search notes",
-        description: "Find notes by words in their title and text, the best match first, each \
-            with the place it matches.",
+        description: "Find notes by words in their title, text and tags, the best match first, \
+            each with the place it matches. A note has to contain every word, so search for one \
+            or two words and not for a question.",
         needs: &["read"],
         replaces: false,
         required: &["query"],
@@ -304,7 +305,7 @@ const TOOLS: [Tool; 10] = [
         name: "read_note",
         title: "Read a note",
         description: "Read one note: first what it is, as JSON with the revision, then its text. \
-            The text can be changed if editable is true.",
+            If editable is false, not_editable_because says why its text cannot be changed.",
         needs: &["read"],
         replaces: false,
         required: &["id"],

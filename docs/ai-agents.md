@@ -119,7 +119,9 @@ delete anything for good, share folders or change settings.
 
 It can read every kind of note, but change the text only of
 [notes for the Folio editor](local-api.md#changing-a-note). The notes it creates
-are such notes. Convert the ones of yours that it should edit.
+are such notes. The ones you write in the app are not, unless you turn on
+**Settings → Editor → Folio editor for new notes**. That also adds **Convert to
+Folio note** to the menu of a note you already have.
 
 ## What to watch for
 
