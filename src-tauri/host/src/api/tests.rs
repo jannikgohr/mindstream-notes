@@ -58,7 +58,11 @@ async fn send(call: reqwest::RequestBuilder) -> (StatusCode, Value) {
 
 async fn serve(vault: &OpenVault) -> JoinHandle<AppResult<()>> {
     let server = Server::open(vault).await.unwrap();
-    tokio::spawn(async move { server.door.clone().listen(server.listener).await })
+    tokio::spawn(async move {
+        // All of it, with the record that goes when it is dropped.
+        let server = server;
+        server.door.clone().listen(server.listener).await
+    })
 }
 
 async fn token(vault: &OpenVault) -> String {
