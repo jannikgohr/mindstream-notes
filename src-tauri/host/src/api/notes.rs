@@ -8,17 +8,17 @@ use std::time::{Duration, Instant};
 use axum::extract::Query;
 use axum::http::{Method, StatusCode, Uri};
 use mindstream_storage_core::collections::{self, Collection, CreateCollection};
-use mindstream_storage_core::history;
-use mindstream_storage_core::notes::{self, CreateNote, NoteSummary, UpdateNote};
+use mindstream_storage_core::notes::{self, CreateNote, NoteKind, NoteSummary, UpdateNote};
 use mindstream_storage_core::search::{self, SearchFilters, MAX_HITS};
 use mindstream_storage_core::serde_helpers::double_option;
-use mindstream_storage_core::spaces;
 use mindstream_storage_core::yrs_doc::folio;
+use mindstream_storage_core::{assets, history, spaces};
 use rusqlite::{named_params, Connection};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::{files, REASON_TOO_LARGE};
 use crate::api_tokens::{Permission, Token};
 use crate::error::{AppError, AppResult};
 
@@ -33,6 +33,9 @@ pub const REASON_TEXT_REPEATED: &str = "text_repeated";
 /// A program that edits a note many times in a row keeps one version in this
 /// time, or it would push the user's own versions out of the note's history.
 const VERSION_GAP: Duration = Duration::from_secs(600);
+
+/// Of a request that is not a file.
+const MAX_JSON: usize = 5 * 1024 * 1024;
 
 pub struct Call<'a> {
     pub method: &'a Method,
@@ -129,6 +132,14 @@ struct Change {
     folder_id: Option<Option<String>>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewImage {
+    alt: Option<String>,
+    /// Text of the note that the image goes below.
+    after: Option<String>,
+}
+
 /// Every route of the API.
 pub fn answer(
     conn: &mut Connection,
@@ -188,6 +199,11 @@ pub fn answer(
             let note = notes::load(conn, id)?;
             let mut body = reach.summary(&note.summary);
             body["content"] = json!(note.body);
+            if note.summary.note_kind == NoteKind::Ink {
+                let (text, pages) = files::handwriting(conn, id)?;
+                body["content"] = json!(text);
+                body["pages"] = json!(pages);
+            }
             body["revision"] = json!(note.revision);
             if let Some((_, why)) = reach.text_is_fixed(&note.summary) {
                 body["not_editable_because"] = json!(why);
@@ -210,6 +226,32 @@ pub fn answer(
                 vec![],
             ))
         }
+        (&Method::GET, ["v1", "notes", id, "images", image]) => {
+            needs(&[Read])?;
+            Reach::of(conn, token)?.note(conn, id)?;
+            // Any other note's image would load too if it is in the same space.
+            if !assets::shown_by(conn, id)?.contains(*image) {
+                return Err(AppError::NotFound(format!(
+                    "the note shows no image {image}"
+                )));
+            }
+            let image = assets::load_for_note(conn, id, image)?;
+            let size = query(call.uri)?;
+            files::picture(&image.bytes, &image.summary.mime_type, &size).map(Answer::read)
+        }
+        (&Method::POST, ["v1", "notes", id, "images"]) => {
+            needs(&[Read, Write])?;
+            let reach = Reach::of(conn, token)?;
+            add_image(conn, &reach, own, id, query(call.uri)?, call.body)
+        }
+        (&Method::GET, ["v1", "notes", id, "pages", page]) => {
+            needs(&[Read])?;
+            let note = Reach::of(conn, token)?.note(conn, id)?;
+            if note.note_kind != NoteKind::Ink {
+                return invalid("only handwritten notes have pages");
+            }
+            files::page(conn, id, page, &query(call.uri)?).map(Answer::read)
+        }
         (&Method::GET, ["v1", "search"]) => {
             needs(&[Read])?;
             find(conn, &Reach::of(conn, token)?, query(call.uri)?)
@@ -222,18 +264,21 @@ pub fn answer(
     }
 }
 
-fn refused<T>(reason: &'static str, message: impl Into<String>) -> AppResult<T> {
+pub(super) fn refused<T>(reason: &'static str, message: impl Into<String>) -> AppResult<T> {
     Err(AppError::Refused {
         reason,
         message: message.into(),
     })
 }
 
-fn invalid<T>(message: impl Into<String>) -> AppResult<T> {
+pub(super) fn invalid<T>(message: impl Into<String>) -> AppResult<T> {
     Err(AppError::InvalidArg(message.into()))
 }
 
 fn parse<T: DeserializeOwned>(body: &[u8]) -> AppResult<T> {
+    if body.len() > MAX_JSON {
+        return refused(REASON_TOO_LARGE, "a request can hold at most 5 MB of text");
+    }
     serde_json::from_slice(body).or_else(|err| invalid(format!("the request body: {err}")))
 }
 
@@ -633,6 +678,53 @@ fn change(
     changed_note(conn, reach, StatusCode::OK, id, writes_text)
 }
 
+fn add_image(
+    conn: &mut Connection,
+    reach: &Reach,
+    own: &OwnEdits,
+    id: &str,
+    new: NewImage,
+    body: &[u8],
+) -> AppResult<Answer> {
+    let summary = reach.note(conn, id)?;
+    if let Some((reason, why)) = reach.text_is_fixed(&summary) {
+        return refused(reason, why);
+    }
+    let note = notes::load(conn, id)?;
+    let after = new.after.as_deref().map(str::trim);
+    let place = match after.filter(|after| !after.is_empty()) {
+        None => None,
+        Some(after) => {
+            let end = passage(&note.body, after)? + after.len();
+            let rest = note.body[end..].find("\n\n");
+            Some(rest.map_or(note.body.len(), |rest| end + rest))
+        }
+    };
+    let file = files::sent(body)?;
+    let mime = files::image_type(&file)?;
+    let image = assets::store_deduped(conn, id, mime, &file)?.id;
+    let alt: String = new
+        .alt
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace(['[', ']', '\\'], "");
+    let markdown = format!("![{alt}](asset:mindstream/{image})");
+    let change = match place {
+        None => json!({ "append": markdown }),
+        Some(at) => {
+            let (above, below) = note.body.split_at(at);
+            let content = format!("{}\n\n{markdown}{below}", above.trim_end());
+            json!({ "content": content, "revision": note.revision })
+        }
+    };
+    let mut answer = self::change(conn, reach, own, id, parse(change.to_string().as_bytes())?)?;
+    answer.status = StatusCode::CREATED;
+    answer.body["image_id"] = json!(image);
+    Ok(answer)
+}
+
 /// Whole new content replaces what its writer has read, and nothing newer.
 fn ensure_latest(read: Option<i64>, now: i64) -> AppResult<()> {
     match read {
@@ -651,24 +743,8 @@ fn edited(body: &str, edits: &[TextEdit], append: Option<&str>) -> AppResult<Str
         if edit.old_str.is_empty() {
             return invalid("an edit names no text to replace; use append to add text");
         }
-        match text.matches(&edit.old_str).count() {
-            1 => text = text.replacen(&edit.old_str, &edit.new_str, 1),
-            0 => {
-                return refused(
-                    REASON_TEXT_NOT_FOUND,
-                    format!("the note does not contain {:?}", edit.old_str),
-                )
-            }
-            count => {
-                return refused(
-                    REASON_TEXT_REPEATED,
-                    format!(
-                        "the note contains {:?} {count} times; include more of the text around it",
-                        edit.old_str
-                    ),
-                )
-            }
-        }
+        passage(&text, &edit.old_str)?;
+        text = text.replacen(&edit.old_str, &edit.new_str, 1);
     }
     if let Some(append) = append {
         let above = text.trim_end_matches('\n');
@@ -678,6 +754,25 @@ fn edited(body: &str, edits: &[TextEdit], append: Option<&str>) -> AppResult<Str
         };
     }
     Ok(text)
+}
+
+/// Where the one place is that says `wanted`.
+fn passage(text: &str, wanted: &str) -> AppResult<usize> {
+    let mut found = text.match_indices(wanted);
+    match (found.next(), found.count()) {
+        (Some((at, _)), 0) => Ok(at),
+        (None, _) => refused(
+            REASON_TEXT_NOT_FOUND,
+            format!("the note does not contain {wanted:?}"),
+        ),
+        (Some(_), more) => refused(
+            REASON_TEXT_REPEATED,
+            format!(
+                "the note contains {wanted:?} {} times; include more of the text around it",
+                more + 1
+            ),
+        ),
+    }
 }
 
 /// Keep the note as it is in its history, before the API writes over what

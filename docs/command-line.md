@@ -55,6 +55,16 @@ The version history keeps the text from before. `delete` moves a note to the
 trash, where you can restore it in the app. Only notes for the Folio editor
 [can have their text changed](local-api.md#changing-a-note).
 
+```sh
+mindstream attach "Plan" beds.jpg --alt "The beds in May" --after "water the plants"
+mindstream save-image "Plan" asset_1f0c… -o beds.jpg
+mindstream save-image "Sketches" --page 2 -o sketch.png
+```
+
+`attach` puts a PNG, JPEG, GIF or WebP image below the passage you name, or at the
+end. `save-image` saves an image by the ID that the note's text shows after
+`asset:mindstream/`, or a page of a handwritten note.
+
 A change to a vault that nothing has open syncs with the next `mindstream sync`.
 
 With a [token](#tokens) in the environment variable `MINDSTREAM_TOKEN`, these

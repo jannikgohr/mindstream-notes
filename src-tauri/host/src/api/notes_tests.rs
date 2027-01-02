@@ -38,12 +38,15 @@ impl Vault {
     }
 
     fn call(&self, token: &Token, method: Method, path: &str, body: Value) -> AppResult<Answer> {
+        self.send(token, method, path, body.to_string().as_bytes())
+    }
+
+    fn send(&self, token: &Token, method: Method, path: &str, body: &[u8]) -> AppResult<Answer> {
         let uri: Uri = path.parse().unwrap();
-        let body = body.to_string().into_bytes();
         let call = Call {
             method: &method,
             uri: &uri,
-            body: &body,
+            body,
         };
         self.db
             .with_conn_mut(|conn| answer(conn, token, &self.own, &call))
@@ -373,4 +376,162 @@ fn a_long_list_comes_in_parts() {
     all.extend(titles(&rest));
     all.sort();
     assert_eq!(all, ["Note 0", "Note 1", "Note 2", "Note 3", "Note 4"]);
+}
+
+fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut file = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_fn(width, height, |x, _| image::Rgb([(x % 256) as u8, 90, 20]))
+        .write_to(&mut file, image::ImageFormat::Png)
+        .unwrap();
+    file.into_inner()
+}
+
+/// The type and the sides of an image in an answer.
+fn shown(answer: &Value) -> (&str, u32, u32) {
+    let file = files::sent(json!({ "data": answer["data"] }).to_string().as_bytes()).unwrap();
+    let image = image::load_from_memory(&file).unwrap();
+    let mime = answer["mime_type"].as_str().unwrap();
+    (mime, image.width(), image.height())
+}
+
+#[test]
+fn an_image_goes_where_it_was_asked_to_and_comes_back() {
+    let vault = Vault::new();
+    let all = token(None, ALL);
+    let note = vault.note("Trip", None, "First day\n\nSecond day\nin the rain", true);
+    let to = |query: &str| format!("/v1/notes/{note}/images{query}");
+    let large = png(3000, 30);
+
+    let made = vault
+        .send(
+            &all,
+            Method::POST,
+            &to("?alt=The%20%5Bold%5D%20map&after=First"),
+            &large,
+        )
+        .unwrap();
+    assert_eq!(made.status, StatusCode::CREATED);
+    assert_eq!(made.edited, Some(vec![note.clone()]));
+    let map = made.body["image_id"].as_str().unwrap().to_string();
+    let data = format!(
+        "data:image/png;base64,{}",
+        vault.get(&all, &to(&format!("/{map}")))["data"]
+            .as_str()
+            .unwrap()
+    );
+    let end = vault
+        .call(&all, Method::POST, &to(""), json!({ "data": data }))
+        .unwrap();
+    // The same file is kept once.
+    assert_eq!(end.body["image_id"], json!(map));
+    assert_eq!(
+        vault.get(&all, &format!("/v1/notes/{note}"))["content"],
+        json!(format!(
+            "First day\n\n![The old map](asset:mindstream/{map})\n\nSecond day\nin the rain\n\n\
+             ![](asset:mindstream/{map})\n"
+        ))
+    );
+
+    let whole = vault.get(&all, &to(&format!("/{map}")));
+    assert_eq!(shown(&whole), ("image/png", 3000, 30));
+    let small = vault.get(&all, &to(&format!("/{map}?max_size=1500")));
+    assert_eq!(shown(&small), ("image/jpeg", 1500, 15));
+    let fits = vault.get(&all, &to(&format!("/{map}?max_size=3000")));
+    assert_eq!(shown(&fits), ("image/png", 3000, 30));
+
+    for (query, file, why) in [
+        ("?after=Third", &large[..], REASON_TEXT_NOT_FOUND),
+        ("?after=day", &large, REASON_TEXT_REPEATED),
+        ("", &large[..200], "invalid"),
+        ("", b"{\"data\": \"bm8gaW1hZ2U=\"}", "invalid"),
+        ("", b"", "invalid"),
+    ] {
+        let sent = vault.send(&all, Method::POST, &to(query), file);
+        assert_eq!(reason(sent), why, "{query}");
+    }
+}
+
+#[test]
+fn images_stay_within_the_token() {
+    let vault = Vault::new();
+    let shared = vault.folder("Shared", None);
+    let all = token(None, ALL);
+    let private = vault.note("Private", None, "x", true);
+    let open = vault.note("Open", Some(&shared), "x", true);
+    let classic = vault.note("Classic", Some(&shared), "x", false);
+    let to = |note: &str| format!("/v1/notes/{note}/images");
+    let file = png(4, 4);
+    let made = vault
+        .send(&all, Method::POST, &to(&private), &file)
+        .unwrap();
+    let image = made.body["image_id"].as_str().unwrap();
+
+    let agent = token(Some(&[&shared]), ALL);
+    let look = |note: &str| {
+        vault.call(
+            &agent,
+            Method::GET,
+            &format!("{}/{image}", to(note)),
+            Value::Null,
+        )
+    };
+    assert_eq!(reason(look(&private)), "not_found");
+    // Of the same space, but not in this note.
+    assert_eq!(reason(look(&open)), "not_found");
+    for (token, note, why) in [
+        (&agent, &private, "not_found"),
+        (&agent, &classic, REASON_NOT_EDITABLE),
+        (&token(None, &[Permission::Read]), &open, REASON_PERMISSION),
+    ] {
+        assert_eq!(
+            reason(vault.send(token, Method::POST, &to(note), &file)),
+            why
+        );
+    }
+}
+
+#[test]
+fn a_handwritten_note_shows_its_text_and_its_pages() {
+    use mindstream_storage_core::{handwriting, yrs_doc};
+    let vault = Vault::new();
+    let all = token(None, ALL);
+    let note = vault.note("Sketch", None, "", false);
+    let line = vec![(10.0, 10.0), (200.0, 40.0)];
+    let state =
+        yrs_doc::ink_note_for_tests(&[("a", vec![line.clone()]), ("b", vec![line]), ("c", vec![])]);
+    let read = |conn: &mut Connection| -> AppResult<()> {
+        conn.execute(
+            "UPDATE notes SET note_kind = 'ink', yrs_state = ?2 WHERE id = ?1",
+            rusqlite::params![note, state],
+        )?;
+        handwriting::set_active_recognizer(conn, Some("reader"))?;
+        let signature = handwriting::subject(conn, "reader", &note, None)?
+            .unwrap()
+            .pages[0]
+            .signature
+            .clone();
+        handwriting::set_recognized_text(conn, "reader", &note, "a", &signature, "Buy milk\n")?;
+        Ok(())
+    };
+    vault.db.with_conn_mut(read).unwrap();
+
+    let path = format!("/v1/notes/{note}");
+    let found = vault.get(&all, &path);
+    let text = found["content"].as_str().unwrap();
+    assert!(text.starts_with("Page 1\n\nBuy milk\n\nPage 2 ("), "{text}");
+    assert!(text.ends_with("Page 3 (blank)"), "{text}");
+    assert_eq!(
+        (&found["pages"], &found["editable"]),
+        (&json!(3), &json!(false))
+    );
+
+    let page = vault.get(&all, &format!("{path}/pages/2?max_size=100"));
+    assert_eq!(shown(&page).1, 100);
+    let look = |path: String| reason(vault.call(&all, Method::GET, &path, Value::Null));
+    assert_eq!(look(format!("{path}/pages/3")), "invalid");
+    for number in ["0", "4", "x"] {
+        assert_eq!(look(format!("{path}/pages/{number}")), "not_found");
+    }
+    let typed = vault.note("Typed", None, "x", true);
+    assert_eq!(look(format!("/v1/notes/{typed}/pages/1")), "invalid");
 }

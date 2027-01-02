@@ -1,6 +1,10 @@
 //! The commands for notes and folders. They are calls to the local API: with a
 //! token by its port like any program, without one as the vault's owner.
 
+use std::io::Read;
+use std::path::Path;
+
+use base64::prelude::{Engine, BASE64_STANDARD};
 use mindstream_host::admin::Request;
 use mindstream_host::api::client::{path, Client};
 use mindstream_host::api::DEFAULT_PORT;
@@ -181,6 +185,45 @@ impl Api {
                 self.change(note["id"].as_str().unwrap_or_default(), change)
                     .await
             }
+            NoteCommand::Attach {
+                note,
+                file,
+                alt,
+                after,
+            } => {
+                let data = BASE64_STANDARD.encode(bytes(&file)?);
+                let id = self.note_id(&note).await?;
+                let query: Vec<_> = [("alt", alt), ("after", after)]
+                    .into_iter()
+                    .filter_map(|(name, value)| Some((name, value?)))
+                    .collect();
+                let to = path(&["notes", &id, "images"], &query);
+                let changed = self.ask("POST", to, json!({ "data": data })).await?;
+                Ok((changed, |note| print::note("Changed", note)))
+            }
+            NoteCommand::SaveImage {
+                note,
+                image,
+                page,
+                output,
+            } => {
+                let id = self.note_id(&note).await?;
+                let (kind, which) = match (image, page) {
+                    (Some(image), _) => ("images", image),
+                    (None, page) => ("pages", page.unwrap_or(1).to_string()),
+                };
+                let which = which.rsplit('/').next().unwrap_or_default();
+                let found = self.get(&["notes", &id, kind, which], &[]).await?;
+                let file = BASE64_STANDARD
+                    .decode(found["data"].as_str().unwrap_or_default())
+                    .map_err(|err| AppError::InvalidArg(err.to_string()))?;
+                let failed = |err| AppError::InvalidArg(format!("{}: {err}", output.display()));
+                std::fs::write(&output, &file).map_err(failed)?;
+                let saved = json!({ "path": output, "mime_type": found["mime_type"] });
+                Ok((saved, |file| {
+                    format!("Saved {}", print::plain(&file["path"]))
+                }))
+            }
             NoteCommand::Move { note, folder, to } => {
                 let folder = folder.or(to).unwrap_or_default();
                 let folder = match folder.as_str() {
@@ -274,4 +317,13 @@ fn content(text: Text) -> AppResult<Option<String>> {
     let read = std::fs::read_to_string(&file);
     read.map(Some)
         .map_err(|err| AppError::InvalidArg(format!("{}: {err}", file.display())))
+}
+
+fn bytes(file: &Path) -> AppResult<Vec<u8>> {
+    if file.as_os_str() == "-" {
+        let mut all = Vec::new();
+        std::io::stdin().read_to_end(&mut all)?;
+        return Ok(all);
+    }
+    std::fs::read(file).map_err(|err| AppError::InvalidArg(format!("{}: {err}", file.display())))
 }

@@ -38,6 +38,8 @@ keyring-core = "1"
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 # The local API, see `api`. Phones let no other app in.
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain", "protected"] }

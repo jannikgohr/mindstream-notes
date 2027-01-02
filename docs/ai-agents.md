@@ -105,17 +105,26 @@ syncs to the agent.
 
 ## What the agent can do
 
-| Tool                       | Permission     |
-| -------------------------- | -------------- |
-| List folders and notes     | read           |
-| Search and read notes      | read           |
-| Create notes and folders   | write          |
-| Change notes and move them | read and write |
-| Move notes to the trash    | trash          |
+| Tool                                             | Permission     |
+| ------------------------------------------------ | -------------- |
+| List folders and notes                           | read           |
+| Search and read notes                            | read           |
+| Look at images and at pages of handwritten notes | read           |
+| Create notes and folders                         | write          |
+| Change notes and move them                       | read and write |
+| Put images into notes                            | read and write |
+| Move notes to the trash                          | trash          |
 
 The agent sees only the tools its token allows. Before it changes a text that
 someone else wrote, the note's version history keeps the old text. It cannot
 delete anything for good, share folders or change settings.
+
+To add an image, the agent runs a command that Mindstream gives it, which sends the
+file from the disk. An agent that cannot run commands cannot add images. Seeing
+one takes a model that reads images.
+
+Of handwritten notes it gets the text that a handwriting plugin has read, and a picture of
+each page. It cannot write in them.
 
 It can read every kind of note, but change the text only of
 [notes for the Folio editor](local-api.md#changing-a-note). The notes it creates

@@ -133,6 +133,21 @@ fn notes_are_written_found_and_changed() {
     assert_eq!(text("Plan"), json!("New.\n"));
     assert!(device.refusal(&["edit", "Plan"]).contains("--find"));
 
+    // One white pixel.
+    let gif =
+        b"GIF89a\x01\0\x01\0\x80\0\0\xff\xff\xff\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
+    let (image, copy) = (device.path().join("a.gif"), device.path().join("b.gif"));
+    std::fs::write(&image, gif).unwrap();
+    let attached = device.json(&["attach", "Plan", image.to_str().unwrap(), "--alt", "Dot"]);
+    let shown = attached["image_id"].as_str().unwrap();
+    assert_eq!(
+        text("Plan"),
+        json!(format!("New.\n\n![Dot](asset:mindstream/{shown})\n"))
+    );
+    device.json(&["save-image", "Plan", shown, "-o", copy.to_str().unwrap()]);
+    assert_eq!(std::fs::read(copy).unwrap(), gif);
+    device.json(&["edit", "Plan", "--content", "New."]);
+
     device.json(&["create", "Plan"]);
     assert!(device.refusal(&["read", "Plan"]).contains(id));
     device.json(&["move", "Garden/Plan", "Garden/Beds"]);
@@ -269,10 +284,8 @@ fn an_agent_works_with_notes_through_its_tools() {
     assert_eq!(found["result"]["supportedVersions"][0], json!("2026-07-28"));
     let list = modern.ask("tools/list", known.clone());
     assert_eq!(list["result"]["resultType"], json!("complete"));
-    assert_eq!(
-        names(&list),
-        ["list_folders", "list_notes", "search_notes", "read_note"]
-    );
+    assert!(names(&list).contains(&"read_note".into()));
+    assert!(!names(&list).contains(&"edit_note".into()));
     let later = modern.ask("tools/list", json!({ "_meta": meta("2099-01-01") }));
     assert_eq!(later["error"]["code"], json!(-32022));
     let gone = modern.ask("ping", known);

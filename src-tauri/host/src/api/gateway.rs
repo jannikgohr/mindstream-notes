@@ -2,8 +2,10 @@
 //! tries for its port. The one that gets it hands each call on to the process
 //! that has the token's vault open, which checks the token again.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
@@ -11,11 +13,15 @@ use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{header, HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
+use etebase::utils::{randombytes, to_base64};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
 use super::client::Client;
-use super::{bearer, endpoint, failure, from_this_machine, mcp, read_body, Running, MAX_BODY};
+use super::{
+    bearer, endpoint, failure, from_this_machine, mcp, read_body, unavailable, Running, MAX_BODY,
+};
 use crate::api_tokens;
 use crate::error::{AppError, AppResult};
 use crate::profiles;
@@ -25,6 +31,21 @@ pub const REASON_VAULT_CLOSED: &str = "vault_not_open";
 /// How soon the port is tried again while another program has it.
 const RETRY: Duration = Duration::from_secs(5);
 
+/// How long an upload's address takes a file.
+const UPLOAD_LASTS: Duration = Duration::from_secs(600);
+const MAX_UPLOADS: usize = 100;
+
+/// An address that takes one file without a token. An agent's program keeps
+/// the token to itself, and its model cannot write out a file it has on disk.
+struct Upload {
+    /// What the file is posted to, with the token that asked.
+    path: String,
+    token: String,
+    until: Instant,
+}
+
+type Uploads = Arc<Mutex<HashMap<String, Upload>>>;
+
 #[derive(Clone)]
 pub(super) struct Gateway {
     root: PathBuf,
@@ -33,6 +54,7 @@ pub(super) struct Gateway {
     client: reqwest::Client,
     /// Where it listens, for the calls that the agent's tools make.
     port: u16,
+    uploads: Uploads,
     running: Running,
 }
 
@@ -43,6 +65,7 @@ impl Gateway {
             own,
             client: endpoint::client()?,
             port: 0,
+            uploads: Uploads::default(),
             running,
         })
     }
@@ -111,7 +134,91 @@ impl Gateway {
         if uri.path() != "/v1" && !uri.path().starts_with("/v1/") {
             return Err(AppError::NotFound(format!("there is no {}", uri.path())));
         }
-        let token = api_tokens::find(&self.root, bearer(&headers)?)?;
+        if method == Method::POST {
+            if uri.path() == "/v1/uploads" {
+                let token = bearer(&headers)?;
+                api_tokens::find(&self.root, token)?;
+                return Ok(Json(self.new_upload(token, &read_body(body)?)?).into_response());
+            }
+            if let Some(id) = uri.path().strip_prefix("/v1/uploads/") {
+                return self.upload(id, read_body(body)?).await;
+            }
+        }
+        let path = uri.path_and_query().map_or("/", |path| path.as_str());
+        self.send(method, path, bearer(&headers)?, read_body(body)?)
+            .await
+    }
+
+    fn new_upload(&self, token: &str, body: &[u8]) -> AppResult<Value> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct NewUpload {
+            path: String,
+        }
+        let NewUpload { path } = serde_json::from_slice(body)
+            .map_err(|err| AppError::InvalidArg(format!("the request body: {err}")))?;
+        let takes_files = path.parse::<Uri>().is_ok_and(|uri| {
+            let parts: Vec<_> = uri.path().split('/').collect();
+            matches!(parts[..], ["", "v1", "notes", _, "images"])
+        });
+        if !takes_files {
+            return Err(AppError::InvalidArg(format!("{path} takes no file")));
+        }
+        let id =
+            to_base64(&randombytes(24)).map_err(|err| AppError::InvalidArg(err.to_string()))?;
+        let url = format!("http://127.0.0.1:{}/v1/uploads/{id}", self.port);
+        let mut uploads = self.uploads()?;
+        if uploads.len() >= MAX_UPLOADS {
+            return Err(unavailable(
+                "too many uploads are waiting; send those first",
+            ));
+        }
+        let upload = Upload {
+            path,
+            token: token.into(),
+            until: Instant::now() + UPLOAD_LASTS,
+        };
+        uploads.insert(id, upload);
+        Ok(json!({ "url": url, "expires_in": UPLOAD_LASTS.as_secs() }))
+    }
+
+    /// Those that still take a file.
+    fn uploads(&self) -> AppResult<std::sync::MutexGuard<'_, HashMap<String, Upload>>> {
+        let mut uploads = self
+            .uploads
+            .lock()
+            .map_err(|_| unavailable("the list of uploads is broken; restart the program"))?;
+        uploads.retain(|_, upload| upload.until > Instant::now());
+        Ok(uploads)
+    }
+
+    async fn upload(&self, id: &str, file: Bytes) -> AppResult<Response> {
+        let upload = self.uploads()?.remove(id);
+        let upload = upload.ok_or_else(|| {
+            AppError::NotFound("this address took its file or is too old; ask for a new one".into())
+        })?;
+        let sent = self
+            .send(Method::POST, &upload.path, &upload.token, file)
+            .await;
+        // So that another try can follow one that failed.
+        if !sent
+            .as_ref()
+            .is_ok_and(|answer| answer.status().is_success())
+        {
+            self.uploads()?.insert(id.into(), upload);
+        }
+        sent
+    }
+
+    /// Have the process answer that has the token's vault open.
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        secret: &str,
+        body: Bytes,
+    ) -> AppResult<Response> {
+        let token = api_tokens::find(&self.root, secret)?;
         let closed = || AppError::Refused {
             reason: REASON_VAULT_CLOSED,
             message: "the token's vault is not open; open it in the app or with `mindstream serve`"
@@ -123,14 +230,11 @@ impl Gateway {
             let vault = profiles::profile_dir(&self.root, &token.vault_id);
             endpoint::of(&vault)?.ok_or_else(closed)?.port
         };
-        let path = uri.path_and_query().map_or("/", |path| path.as_str());
-        let mut call = self
+        let call = self
             .client
             .request(method, format!("http://127.0.0.1:{port}{path}"))
-            .body(read_body(body)?);
-        if let Some(token) = headers.get(header::AUTHORIZATION) {
-            call = call.header(header::AUTHORIZATION, token);
-        }
+            .bearer_auth(secret)
+            .body(body);
         let answer = call.send().await.map_err(|err| {
             log::warn!("[api] the vault {} does not answer: {err}", token.vault_id);
             closed()

@@ -4,6 +4,7 @@
 
 pub mod client;
 pub mod endpoint;
+mod files;
 pub mod gateway;
 pub mod mcp;
 pub mod notes;
@@ -32,7 +33,8 @@ use crate::ui_settings::{self, API_SETTINGS};
 use gateway::Gateway;
 
 pub const DEFAULT_PORT: u16 = 3736;
-const MAX_BODY: usize = 5 * 1024 * 1024;
+/// Holds the largest file as base64.
+const MAX_BODY: usize = 36 * 1024 * 1024;
 const RETRY: Duration = Duration::from_secs(30);
 
 const REASON_NO_TOKEN: &str = "token_missing";
@@ -367,7 +369,7 @@ fn read_body(body: Result<Bytes, BytesRejection>) -> AppResult<Bytes> {
         if err.status() == StatusCode::PAYLOAD_TOO_LARGE {
             AppError::Refused {
                 reason: REASON_TOO_LARGE,
-                message: "a request can hold at most 5 MB".into(),
+                message: "a file can have at most 25 MB".into(),
             }
         } else {
             AppError::InvalidArg(err.body_text())

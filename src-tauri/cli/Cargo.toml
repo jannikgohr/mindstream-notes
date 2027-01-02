@@ -17,6 +17,7 @@ dev-environment = ["mindstream-host/dev-environment"]
 mindstream-host = { path = "../host" }
 mindstream-storage-core = { path = "../storage-core" }
 etebase = { path = "../../vendor/etebase-rs", features = ["networking"] }
+base64 = "0.22"
 clap = { version = "4", features = ["derive", "env"] }
 # Where the system keeps an app's data, by the crate Tauri asks too.
 dirs = "6"
